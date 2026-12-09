@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Particionado · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="particionado">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 06 DE 14</span><h1>Particionado: repartir los datos entre muchas máquinas</h1><p class="lede">Tres réplicas del carrito protegen los datos de una caída, pero cada réplica guarda todo. Cuando la app de Café Ejemplo tenga más carritos que los que caben en un servidor, o más peticiones que las que un servidor atiende, copiar no alcanza: hay que repartir. Este capítulo explica las dos maneras de partir las claves (por rango o por hash), la idea que permite agregar un nodo moviendo solo una parte de los datos (el hashing consistente, con su anillo calculado de verdad en el laboratorio), cómo rebalancear sin apagar nada, qué hacer con la clave que todos piden a la vez y cómo sabe una petición adónde ir. Termina con la versión 3 del almacén: cinco nodos y cada clave en tres de ellos.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Por qué particionar: más datos y más carga de los que caben en un nodo</h2><div class="prose"><p>En el capítulo 5 cada réplica guardaba <i>todos</i> los datos. Eso resuelve la disponibilidad, pero no el tamaño ni la carga: tres réplicas de un conjunto que no cabe en un disco siguen sin caber, y tres réplicas que atienden lecturas siguen recibiendo todas las escrituras. La app de Café Ejemplo, con millones de clientes, tiene dos límites que replicar no mueve:</p><ul><li><b>Capacidad:</b> el total de carritos, puntos y existencias supera lo que un servidor guarda en disco o en memoria.</li><li><b>Rendimiento:</b> las escrituras entran todas por cada réplica. Si un servidor aguanta 10.000 operaciones por segundo (una cifra de ejemplo) y la hora pico trae 200.000, hacen falta al menos veinte servidores que se <i>repartan</i> las operaciones, no veinte copias de lo mismo.</li></ul><p>La solución es el <b>particionado</b> (<i>partitioning</i>, o <i>sharding</i>): partir el conjunto de claves en trozos llamados <b>particiones</b> (<i>partitions</i>, o <i>shards</i>) y poner cada trozo en un nodo distinto. Cada clave pertenece a una sola partición, y cada nodo guarda y atiende solo la suya. La capacidad y el rendimiento crecen con el número de nodos, siempre que el reparto sea parejo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Un archivo con millones de fichas no cabe en un mueble. Se compran veinte muebles y se pone una regla en la puerta: «de la A a la C, mueble 1; de la D a la F, mueble 2…». Quien busca una ficha mira la regla y va directo al mueble correcto, sin abrir los otros diecinueve. La regla es todo el problema: tiene que repartir las fichas parejo (no todos los apellidos empiezan con A), seguir funcionando cuando se compra un mueble más y ser tan simple que cualquiera sepa aplicarla.</p></div><div class="prose"><p>Un aviso de vocabulario: <b>partición</b> se usa para dos cosas sin relación. La <b>partición de red</b> (<i>network partition</i>) de los capítulos 2 y 5 es que dos grupos de nodos no se puedan hablar; la <b>partición de datos</b> de este capítulo es un trozo del conjunto de claves. En este capítulo, «partición» sin más es la de datos.</p><p>Particionar y replicar se combinan: cada partición tiene sus propias réplicas, y así funcionan Cassandra, MongoDB, Kafka y Spanner. El capítulo 5 trató de cómo se copia una partición; este, de cómo se reparte el conjunto. Tiene un precio. Una operación que toca claves de dos particiones (la transferencia de puntos de Simón Ríos a Cecilia Salazar) ya no es local: exige coordinar a dos nodos, y es el tema del capítulo 11. Y las consultas por algo que no es la clave (todos los carritos que contienen un Capuchino) tienen dos caminos costosos: o se hace un <b>índice secundario local</b> en cada partición y la consulta se manda a todas y se juntan las respuestas (<i>scatter-gather</i>), o se mantiene un <b>índice secundario global</b>, partido a su vez, cuya actualización cruza particiones.</p></div></section>
+<section><h2>Por rango de claves y por hash: consultas por rango frente a carga pareja</h2><div class="prose"><p>Hay dos maneras básicas de decidir a qué partición va una clave.</p><p><b>Por rango</b> (<i>key-range partitioning</i>): se ordenan las claves y se reparte el orden en tramos contiguos, como las letras del archivo. Es lo que hacen Bigtable y su imitador de código abierto HBase, y las bases <b>SQL</b> (<i>Structured Query Language</i>) distribuidas CockroachDB, TiKV y Spanner, y es una opción de MongoDB. Su gran ventaja es que las claves vecinas viven juntas: una <b>consulta por rango</b> (<i>range query</i>), como «los carritos del 1 al 20», toca una sola partición, y los datos dentro de ella están ordenados. Su peligro son los <b>puntos calientes</b> (<i>hot spots</i>): si la clave sigue el tiempo (<code>pedido:2026-03-31T10:15…</code>), todas las escrituras de hoy caen en el último rango y un solo nodo trabaja mientras los demás esperan. Se arregla anteponiendo algo que reparta, como el identificador del cliente o de la sucursal, a costa de perder el orden global por fecha.</p><p><b>Por hash</b> (<i>hash partitioning</i>): se aplica una función de <i>hash</i> (huella o resumen de longitud fija) a la clave y se reparte el espacio de valores del <i>hash</i>. Una buena función dispersa las claves vecinas por todas partes, así que reparte la carga pareja aunque las claves sean secuenciales. Es la elección de Dynamo, Cassandra, Redis Cluster, la opción <i>hashed</i> de MongoDB y Kafka (que usa el <i>hash</i> de la clave del mensaje). El precio: se pierde el orden. «Los carritos del 1 al 20» ya no están juntos y la consulta debe preguntar a todos los nodos.</p></div><figure class="fig fig-comparacion" id="06-diagrama-1"><div class="lienzo"><svg viewBox="0 0 880 430" style="min-width:760px" role="img" aria-label="Dos formas de repartir las claves entre tres nodos. Arriba, por rango de claves en orden del texto: n1 guarda las que van de la a a la m (carrito:…), n2 de la m a la s (puntos:…) y n3 de la s en adelante (stock:…); las claves puntos:10 a puntos:19 caen todas en n2, así que una consulta por rango toca un solo nodo, pero las claves secuenciales como las fechas cargan siempre la última partición. Abajo, por hash: el espacio de hash de 0 a 2 a la 32 se parte en tres tramos iguales; puntos:1 a puntos:8 se reparten por todos (tres en n1, cuatro en n2, una en n3) y la carga es pareja, pero puntos:10 a puntos:19 caen en los tres nodos y una consulta por rango debe preguntar a todos." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b61-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b61-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b61-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b61-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b61-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b61-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b61-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">POR RANGO DE CLAVES: LAS VECINAS VIVEN JUNTAS</text>
+<rect x="20" y="38" width="270" height="70" rx="6" class="c-fis"/>
+<text x="155" y="69.5" class="t t-s t-b" text-anchor="middle">n1 · de la a a la m</text>
+<text x="155" y="84.5" class="t t-s t-m" text-anchor="middle">carrito:1 … carrito:60</text>
+<rect x="305" y="38" width="270" height="70" rx="6" class="c-enl"/>
+<text x="440" y="69.5" class="t t-s t-b" text-anchor="middle">n2 · de la m a la s</text>
+<text x="440" y="84.5" class="t t-s t-m" text-anchor="middle">puntos:1, puntos:10 … puntos:19, puntos:2 …</text>
+<rect x="590" y="38" width="270" height="70" rx="6" class="c-tra"/>
+<text x="725" y="69.5" class="t t-s t-b" text-anchor="middle">n3 · de la s en adelante</text>
+<text x="725" y="84.5" class="t t-s t-m" text-anchor="middle">stock:3:14 …</text>
+<rect x="305" y="116" width="270" height="22" rx="11" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+<text x="440" y="131" class="t t-s t-b" text-anchor="middle">puntos:10 a puntos:19: un solo nodo</text>
+<text x="20" y="164" class="t t-s t-m" text-anchor="start">Consulta por rango barata y ordenada. Pero con claves como pedido:2026-03-31… todas las escrituras de hoy caen en el último rango</text>
+<text x="20" y="180" class="t t-s t-m" text-anchor="start">y ese nodo trabaja solo (una partición caliente, hot spot). Texto en orden alfabético: puntos:1 &lt; puntos:10 &lt; … &lt; puntos:19 &lt; puntos:2.</text>
+<text x="20" y="218" class="t t-xs t-b t-m" text-anchor="start">POR HASH: EL ESPACIO DE 0 A 2³² SE PARTE EN TRES TRAMOS IGUALES</text>
+<rect x="20" y="270" width="280" height="28" rx="0" class="c-fis"/>
+<text x="160" y="289" class="t t-s t-b" text-anchor="middle">n1 · hash de 0/3 a 1/3</text>
+<rect x="300" y="270" width="280" height="28" rx="0" class="c-enl"/>
+<text x="440" y="289" class="t t-s t-b" text-anchor="middle">n2 · hash de 1/3 a 2/3</text>
+<rect x="580" y="270" width="280" height="28" rx="0" class="c-tra"/>
+<text x="720" y="289" class="t t-s t-b" text-anchor="middle">n3 · hash de 2/3 a 3/3</text>
+<line x1="42.1019" y1="266" x2="42.1019" y2="265" class="ln"/>
+<circle cx="42.1019" cy="270" r="4" class="caja" style="fill:var(--ink)"/>
+<text x="42.1019" y="262" class="t t-xs t-b" text-anchor="middle">puntos:7</text>
+<line x1="54.1793" y1="266" x2="54.1793" y2="251" class="ln"/>
+<circle cx="54.1793" cy="270" r="4" class="caja" style="fill:var(--ink)"/>
+<text x="54.1793" y="248" class="t t-xs t-b" text-anchor="middle">puntos:5</text>
+<line x1="119.626" y1="266" x2="119.626" y2="265" class="ln"/>
+<circle cx="119.626" cy="270" r="4" class="caja" style="fill:var(--ink)"/>
+<text x="119.626" y="262" class="t t-xs t-b" text-anchor="middle">puntos:6</text>
+<line x1="427.823" y1="266" x2="427.823" y2="265" class="ln"/>
+<circle cx="427.823" cy="270" r="4" class="caja" style="fill:var(--ink)"/>
+<text x="427.823" y="262" class="t t-xs t-b" text-anchor="middle">puntos:8</text>
+<line x1="462.663" y1="266" x2="462.663" y2="251" class="ln"/>
+<circle cx="462.663" cy="270" r="4" class="caja" style="fill:var(--ink)"/>
+<text x="462.663" y="248" class="t t-xs t-b" text-anchor="middle">puntos:4</text>
+<line x1="533.835" y1="266" x2="533.835" y2="237" class="ln"/>
+<circle cx="533.835" cy="270" r="4" class="caja" style="fill:var(--ink)"/>
+<text x="533.835" y="234" class="t t-xs t-b" text-anchor="middle">puntos:3</text>
+<line x1="567.888" y1="266" x2="567.888" y2="265" class="ln"/>
+<circle cx="567.888" cy="270" r="4" class="caja" style="fill:var(--ink)"/>
+<text x="567.888" y="262" class="t t-xs t-b" text-anchor="middle">puntos:1</text>
+<line x1="836.734" y1="266" x2="836.734" y2="265" class="ln"/>
+<circle cx="836.734" cy="270" r="4" class="caja" style="fill:var(--ink)"/>
+<text x="836.734" y="262" class="t t-xs t-b" text-anchor="middle">puntos:2</text>
+<text x="20" y="330" class="t t-s t-m" text-anchor="start">La carga se reparte: tres claves en n1, cuatro en n2 y una en n3, sin importar el orden en que se crearon.</text>
+<text x="20" y="348" class="t t-s t-m" text-anchor="start">Pero puntos:10 a puntos:19 caen una en n1, cinco en n2 y cuatro en n3: una consulta por rango debe preguntar a todos los nodos.</text>
+<text x="20" y="380" class="t t-s t-b" text-anchor="start">Cada manera cede algo: el rango conserva el orden y arriesga las partes calientes; el hash reparte parejo y pierde el orden.</text>
+<text x="20" y="404" class="t t-s t-m" text-anchor="start">Las posiciones son el MurmurHash3 real de cada clave (semilla 0), partido en tres tramos iguales.</text>
+</svg></div><figcaption><b>Por rango y por hash con tres nodos.</b> Arriba, por rango del texto: <code>n1</code> guarda de la «a» a la «m» (los <code>carrito:…</code>), <code>n2</code> de la «m» a la «s» (los <code>puntos:…</code>) y <code>n3</code> de la «s» en adelante (<code>stock:…</code>); las claves <code>puntos:10</code> a <code>puntos:19</code> están juntas en <code>n2</code> y la consulta por rango toca un solo nodo, pero las claves secuenciales cargan siempre la última partición. Abajo, por hash: el espacio de 0 a 2³² se parte en tres tramos iguales y las claves <code>puntos:1</code> a <code>puntos:8</code> caen en sus posiciones reales de MurmurHash3, una función de <i>hash</i> no criptográfica rápida (tres en <code>n1</code>, cuatro en <code>n2</code>, una en <code>n3</code>); la carga es pareja, pero <code>puntos:10</code> a <code>puntos:19</code> caen en los tres nodos.</figcaption></figure><div class="prose"><div class="tbl"><table><thead><tr><th></th><th>Por rango</th><th>Por hash</th></tr></thead><tbody><tr><td>Claves vecinas</td><td>Juntas</td><td>Dispersas</td></tr><tr><td>Consulta por rango</td><td>Barata (una o pocas particiones)</td><td>Costosa (a todas)</td></tr><tr><td>Carga con claves secuenciales</td><td>Un punto caliente</td><td>Pareja</td></tr><tr><td>Dónde se ve</td><td>Bigtable, HBase, CockroachDB, Spanner</td><td>Dynamo, Cassandra, Redis Cluster</td></tr></tbody></table></div><p>Hay un término medio muy usado. Cassandra y DynamoDB usan una <b>clave compuesta</b>: la primera parte, la <b>clave de partición</b> (<i>partition key</i>), se pasa por <i>hash</i> para elegir el nodo, y la segunda, las <b>columnas de agrupamiento</b> (<i>clustering columns</i>), ordena las filas <i>dentro</i> de la partición. Así los pedidos de un cliente (misma clave de partición) están juntos y ordenados por fecha, pero los clientes se dispersan (ya lo vimos en el <a href="https://aaramirez.github.io/bases-de-datos/13-bases-nosql.html" target="_blank" rel="noopener">capítulo 13 de Bases de datos</a>).</p><p>Queda por decidir cómo se parte el espacio de <i>hash</i>. La idea más simple, <b><code>hash mod N</code></b> (el nodo número <code>hash % N</code> de una lista de <code>N</code> nodos), reparte parejo pero tiene un defecto grave que explica la sección siguiente.</p></div></section>
+<section><h2><i>Hashing</i> consistente (Karger y otros, 1997) y los nodos virtuales</h2><div class="prose"><p>Con <code>hash mod N</code>, al pasar de 5 a 6 nodos cambia el divisor, y el nodo de casi toda clave cambia con él. Con 120 claves de ejemplo (<code>puntos:1</code> a <code>puntos:60</code> y <code>carrito:1</code> a <code>carrito:60</code>) y la función MurmurHash3 de 32 bits con semilla 0, <b>99 de 120 (el 82,5 %) cambian de nodo</b>. En teoría se mueven <span class="math">n/(n+1) = 5/6 \approx 83{,}3\,\%</span>. Un clúster que al crecer debe copiar cuatro quintos de sus datos no puede crecer en caliente. Lo ideal sería mover solo lo que el nodo nuevo necesita guardar: <span class="math">1/6 \approx 16{,}7\,\%</span>.</p><p>El <b>hashing consistente</b> (<i>consistent hashing</i>, de David Karger y colegas, 1997, concebido para repartir páginas web entre cachés) lo logra con una idea geométrica. El espacio de <i>hash</i> de 32 bits, de <span class="math">0</span> a <span class="math">2^{32}-1</span>, se dibuja como un <b>anillo</b> (<i>ring</i>): después del mayor valor se vuelve al 0. Cada nodo recibe una o más posiciones, sus <b>fichas</b> (<i>tokens</i>), calculadas con el mismo <i>hash</i>: el nodo <code>nK</code> pone una ficha en <code>murmur3("nK#0")</code>, otra en <code>murmur3("nK#1")</code> y así. Una clave pertenece a la <b>primera ficha igual o mayor que su <i>hash</b></i>, dando la vuelta al final.</p></div><div class="enunciado enunciado-definicion" id="c6-anillo"><p class="enunciado-t"><b>Definición 6.1</b> <span class="nombre">(anillo de hashing consistente)</span></p><p>Dado un conjunto de nodos y un número <span class="math">V</span> de <b>nodos virtuales</b> (<i>virtual nodes</i>, o <i>vnodes</i>) por nodo, el anillo es la lista ordenada de las fichas <span class="math">(\operatorname{murmur3}(\texttt{nK\#}i),\ \texttt{nK})</span> para cada nodo <span class="math">\texttt{nK}</span> y cada <span class="math">i = 0,\dots,V-1</span>. El <b>dueño</b> de una clave es el nodo de la primera ficha con posición mayor o igual que el <i>hash</i> de la clave (volviendo al principio si no hay). La <b>lista de preferencia</b> (<i>preference list</i>) de tamaño <span class="math">N</span> son los primeros <span class="math">N</span> nodos <i>distintos</i> que se encuentran al recorrer el anillo desde ese punto en el sentido de las agujas del reloj: el dueño y las réplicas de la clave.</p></div><figure class="fig fig-esquema" id="06-diagrama-2"><div class="lienzo"><svg viewBox="0 0 880 500" style="min-width:760px" role="img" aria-label="El anillo de hashing consistente con cinco nodos y ocho nodos virtuales cada uno, 40 fichas en total. El espacio de hash de 0 a 2 a la 32 forma un círculo con el cero arriba, y cada tramo del anillo se pinta del color del nodo dueño de la ficha que lo cierra. Se marcan cuatro claves del almacén sobre su posición: puntos:2 a las 97 por ciento del círculo, dueña n2, con réplicas n2, n3 y n5; puntos:15, dueña n1, con n1, n5 y n3; carrito:15, dueña n1, con n1, n4 y n5; y stock:3:14, dueña n3, con n3, n5 y n1. La lista de réplicas son los siguientes nodos distintos en el sentido de las agujas del reloj." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b62-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b62-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b62-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b62-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b62-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b62-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b62-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">ANILLO DE HASHING CONSISTENTE: 5 NODOS, 8 NODOS VIRTUALES CADA UNO (V = 8)</text>
+<path d="M285.1 112.1 A150 150 0 0 1 328.3 117.0" class="s-enl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M328.3 117.0 A150 150 0 0 1 356.9 127.7" class="s-apl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M356.9 127.7 A150 150 0 0 1 361.8 130.3" class="s-apl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M361.8 130.3 A150 150 0 0 1 363.5 131.2" class="s-tra" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M363.5 131.2 A150 150 0 0 1 379.7 141.8" class="s-fis" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M379.7 141.8 A150 150 0 0 1 382.8 144.1" class="s-apl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M382.8 144.1 A150 150 0 0 1 395.3 155.1" class="s-fis" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M395.3 155.1 A150 150 0 0 1 409.5 171.3" class="s-red" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M409.5 171.3 A150 150 0 0 1 411.2 173.6" class="s-enl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M411.2 173.6 A150 150 0 0 1 435.5 225.7" class="s-red" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M435.5 225.7 A150 150 0 0 1 439.9 256.0" class="s-red" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M439.9 256.0 A150 150 0 0 1 438.8 280.7" class="s-fis" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M438.8 280.7 A150 150 0 0 1 436.9 292.5" class="s-red" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M436.9 292.5 A150 150 0 0 1 427.9 321.0" class="s-fis" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M427.9 321.0 A150 150 0 0 1 395.0 369.1" class="s-tra" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M395.0 369.1 A150 150 0 0 1 384.0 378.9" class="s-enl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M384.0 378.9 A150 150 0 0 1 383.8 379.1" class="s-apl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M383.8 379.1 A150 150 0 0 1 383.8 379.1" class="s-fis" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M383.8 379.1 A150 150 0 0 1 367.4 390.5" class="s-tra" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M367.4 390.5 A150 150 0 0 1 305.7 411.2" class="s-enl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M305.7 411.2 A150 150 0 0 1 293.6 412.0" class="s-fis" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M293.6 412.0 A150 150 0 0 1 293.2 412.0" class="s-tra" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M293.2 412.0 A150 150 0 0 1 277.5 411.5" class="s-enl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M277.5 411.5 A150 150 0 0 1 269.9 410.6" class="s-red" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M269.9 410.6 A150 150 0 0 1 232.1 400.4" class="s-red" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M232.1 400.4 A150 150 0 0 1 205.5 386.0" class="s-apl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M205.5 386.0 A150 150 0 0 1 165.6 345.8" class="s-apl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M165.6 345.8 A150 150 0 0 1 151.8 320.4" class="s-red" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M151.8 320.4 A150 150 0 0 1 144.7 299.2" class="s-fis" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M144.7 299.2 A150 150 0 0 1 140.7 276.3" class="s-tra" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M140.7 276.3 A150 150 0 0 1 140.6 248.7" class="s-fis" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M140.6 248.7 A150 150 0 0 1 140.8 246.7" class="s-apl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M140.8 246.7 A150 150 0 0 1 143.0 232.3" class="s-enl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M143.0 232.3 A150 150 0 0 1 198.4 143.2" class="s-enl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M198.4 143.2 A150 150 0 0 1 202.0 140.5" class="s-tra" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M202.0 140.5 A150 150 0 0 1 244.4 119.1" class="s-tra" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M244.4 119.1 A150 150 0 0 1 260.3 115.0" class="s-tra" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M260.3 115.0 A150 150 0 0 1 283.4 112.1" class="s-enl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M283.4 112.1 A150 150 0 0 1 283.8 112.1" class="s-red" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<path d="M283.8 112.1 A150 150 0 0 1 285.1 112.1" class="s-apl" style="fill:none;stroke-width:20;stroke-linecap:butt"/>
+<line x1="325.242" y1="128.576" x2="331.371" y2="105.372" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="351.505" y1="138.464" x2="362.201" y2="116.979" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="356.045" y1="140.83" x2="367.531" y2="119.757" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="357.58" y1="141.68" x2="369.333" y2="120.754" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="372.519" y1="151.389" x2="386.87" y2="132.153" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="375.331" y1="153.544" x2="390.171" y2="134.682" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="386.847" y1="163.691" x2="403.689" y2="146.593" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="399.923" y1="178.568" x2="419.04" y2="164.058" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="401.463" y1="180.636" x2="420.848" y2="166.486" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="423.897" y1="228.6" x2="447.184" y2="222.791" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="427.888" y1="256.434" x2="451.868" y2="255.466" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="426.918" y1="279.244" x2="450.73" y2="282.243" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="425.115" y1="290.07" x2="448.613" y2="294.952" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="416.867" y1="316.302" x2="438.931" y2="325.746" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="386.632" y1="360.52" x2="403.438" y2="377.654" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="376.447" y1="369.569" x2="391.481" y2="388.276" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="376.27" y1="369.71" x2="391.273" y2="388.443" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="376.253" y1="369.724" x2="391.253" y2="388.458" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="361.181" y1="380.225" x2="373.561" y2="400.786" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="304.42" y1="399.245" x2="306.928" y2="423.113" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="293.307" y1="399.96" x2="293.882" y2="423.953" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="292.938" y1="399.969" x2="293.45" y2="423.963" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="278.463" y1="399.517" x2="276.457" y2="423.433" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="271.505" y1="398.755" x2="268.288" y2="422.538" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="236.772" y1="389.322" x2="227.515" y2="411.465" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="212.302" y1="376.048" x2="198.79" y2="395.883" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="175.55" y1="339.105" x2="155.646" y2="352.515" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="162.877" y1="315.701" x2="140.769" y2="325.041" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="156.322" y1="296.268" x2="133.074" y2="302.227" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="152.63" y1="275.174" x2="128.74" y2="277.465" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="152.541" y1="249.796" x2="128.635" y2="247.673" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="152.716" y1="247.956" x2="128.841" y2="245.514" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="154.736" y1="234.659" x2="131.211" y2="229.904" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="205.754" y1="152.7" x2="191.102" y2="133.691" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="209.066" y1="150.225" x2="194.99" y2="130.786" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="248.006" y1="130.545" x2="240.703" y2="107.683" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="262.631" y1="126.741" x2="257.871" y2="103.218" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="283.92" y1="124.134" x2="282.862" y2="100.157" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="284.33" y1="124.117" x2="283.344" y2="100.137" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<line x1="285.525" y1="124.073" x2="284.747" y2="100.085" class="ln" style="stroke:var(--card);stroke-width:2"/>
+<text x="290" y="258" class="t t-s t-b" text-anchor="middle">2³² posiciones</text>
+<text x="290" y="274" class="t t-s t-m" text-anchor="middle">de 0 a 4.294.967.295</text>
+<text x="290" y="90" class="t t-s t-b" text-anchor="middle">0</text>
+<line x1="290" y1="96" x2="290" y2="100" class="ln"/>
+<circle cx="264.027" cy="114.266" r="7" class="caja" style="fill:var(--card);stroke:var(--ink);stroke-width:3"/>
+<line x1="264.027" y1="114.266" x2="258.833" y2="84.7189" class="ln" style="stroke:var(--ink)"/>
+<text x="252.833" y="88.7189" class="t t-s t-b" text-anchor="end">puntos:2</text>
+<circle cx="369.399" cy="134.738" r="7" class="caja" style="fill:var(--card);stroke:var(--ink);stroke-width:3"/>
+<line x1="369.399" y1="134.738" x2="385.279" y2="109.285" class="ln" style="stroke:var(--ink)"/>
+<text x="391.279" y="113.285" class="t t-s t-b" text-anchor="start">puntos:15</text>
+<circle cx="150.693" cy="317.619" r="7" class="caja" style="fill:var(--card);stroke:var(--ink);stroke-width:3"/>
+<line x1="150.693" y1="317.619" x2="122.831" y2="328.743" class="ln" style="stroke:var(--ink)"/>
+<text x="116.831" y="332.743" class="t t-s t-b" text-anchor="end">carrito:15</text>
+<circle cx="260.275" cy="409.025" r="7" class="caja" style="fill:var(--card);stroke:var(--ink);stroke-width:3"/>
+<line x1="260.275" y1="409.025" x2="254.33" y2="438.43" class="ln" style="stroke:var(--ink)"/>
+<text x="254.33" y="452.43" class="t t-s t-b" text-anchor="middle">stock:3:14</text>
+<text x="580" y="60" class="t t-xs t-b t-m" text-anchor="start">Nodos (color de su tramo)</text>
+<rect x="580" y="70" width="50" height="24" rx="12" class="c-fis"/>
+<text x="605" y="87" class="t t-s t-b" text-anchor="middle">n1</text>
+<rect x="638" y="70" width="50" height="24" rx="12" class="c-enl"/>
+<text x="663" y="87" class="t t-s t-b" text-anchor="middle">n2</text>
+<rect x="696" y="70" width="50" height="24" rx="12" class="c-red"/>
+<text x="721" y="87" class="t t-s t-b" text-anchor="middle">n3</text>
+<rect x="754" y="70" width="50" height="24" rx="12" class="c-tra"/>
+<text x="779" y="87" class="t t-s t-b" text-anchor="middle">n4</text>
+<rect x="812" y="70" width="50" height="24" rx="12" class="c-apl"/>
+<text x="837" y="87" class="t t-s t-b" text-anchor="middle">n5</text>
+<text x="580" y="128" class="t t-s t-m" text-anchor="start">Cada clave pertenece a la primera ficha igual o mayor</text>
+<text x="580" y="144" class="t t-s t-m" text-anchor="start">que su hash (dando la vuelta al final). Las réplicas son</text>
+<text x="580" y="160" class="t t-s t-m" text-anchor="start">los siguientes nodos distintos en el sentido del reloj.</text>
+<text x="580" y="196" class="t t-xs t-b t-m" text-anchor="start">clave</text>
+<text x="690" y="196" class="t t-xs t-b t-m" text-anchor="start">hash</text>
+<text x="780" y="196" class="t t-xs t-b t-m" text-anchor="start">N = 3</text>
+<text x="580" y="220" class="t t-s t-b t-mono" text-anchor="start">puntos:2</text>
+<text x="690" y="220" class="t t-s t-mono" text-anchor="start">4.176.007.016</text>
+<text x="780" y="220" class="t t-s t-b t-mono" text-anchor="start">n2 n3 n5</text>
+<text x="580" y="248" class="t t-s t-b t-mono" text-anchor="start">puntos:15</text>
+<text x="690" y="248" class="t t-s t-mono" text-anchor="start">381.299.749</text>
+<text x="780" y="248" class="t t-s t-b t-mono" text-anchor="start">n1 n5 n3</text>
+<text x="580" y="276" class="t t-s t-b t-mono" text-anchor="start">carrito:15</text>
+<text x="690" y="276" class="t t-s t-mono" text-anchor="start">2.961.564.575</text>
+<text x="780" y="276" class="t t-s t-b t-mono" text-anchor="start">n1 n4 n5</text>
+<text x="580" y="304" class="t t-s t-b t-mono" text-anchor="start">stock:3:14</text>
+<text x="690" y="304" class="t t-s t-mono" text-anchor="start">2.283.846.615</text>
+<text x="780" y="304" class="t t-s t-b t-mono" text-anchor="start">n3 n5 n1</text>
+<text x="580" y="352" class="t t-s t-m" text-anchor="start">puntos:2 (97,2 % del círculo) cae entre la ficha de n4</text>
+<text x="580" y="368" class="t t-s t-m" text-anchor="start">(4.158.493.837) y la siguiente, de n2 (4.264.839.985):</text>
+<text x="580" y="384" class="t t-s t-m" text-anchor="start">su dueño es n2. Siguen, en el sentido del reloj, n3 y n5.</text>
+<text x="580" y="420" class="t t-s t-m" text-anchor="start">Con solo cinco fichas (V = 1) los tramos serían muy</text>
+<text x="580" y="436" class="t t-s t-m" text-anchor="start">desiguales; con ocho por nodo, más parejos.</text>
+</svg></div><figcaption><b>El anillo del almacén: cinco nodos, ocho fichas cada uno.</b> Un círculo con el 0 arriba y las 40 fichas repartidas; cada tramo se pinta del color del nodo cuya ficha lo cierra. Se marcan cuatro claves: <code>puntos:2</code> (hash 4.176.007.016, casi al final del círculo), <code>puntos:15</code>, <code>carrito:15</code> y <code>stock:3:14</code>. Una tabla da, para cada una, su lista de preferencia con <span class="math">N = 3</span>: <code>puntos:2</code> en <code>n2</code>, <code>n3</code>, <code>n5</code>; <code>puntos:15</code> en <code>n1</code>, <code>n5</code>, <code>n3</code>; <code>carrito:15</code> en <code>n1</code>, <code>n4</code>, <code>n5</code>; <code>stock:3:14</code> en <code>n3</code>, <code>n5</code>, <code>n1</code>.</figcaption></figure><div class="prose"><p>Sigamos una clave. <code>puntos:2</code> tiene <i>hash</i> 4.176.007.016 (<code>0xF8E8CF68</code>), a las 97,2 % del círculo. La ficha anterior en el anillo es de <code>n4</code> (4.158.493.837) y la siguiente de <code>n2</code> (4.264.839.985), así que su dueño es <code>n2</code>. Seguimos en el sentido de las agujas: los siguientes nodos distintos son <code>n3</code> y <code>n5</code>. Esa es su lista de preferencia, y es la que usará el almacén.</p></div><div class="enunciado enunciado-teorema" id="c6-movimiento"><p class="enunciado-t"><b>Teorema 6.2</b> <span class="nombre">(movimiento mínimo del anillo)</span></p><p>Se agrega un nodo a un anillo de <span class="math">n</span> nodos. Entonces: (a) una clave solo puede cambiar de dueño a favor del nodo nuevo, nunca entre nodos viejos (<b>monotonía</b>, <i>monotonicity</i>); (b) si las posiciones de las fichas y de las claves son uniformes e independientes, la fracción esperada de claves que cambian de dueño es <span class="math">1/(n+1)</span>.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c6-movimiento">Teorema 6.2</a></summary><p>(a) El dueño de una clave es la primera ficha que se encuentra a partir de su <i>hash</i>. Agregar un nodo solo inserta fichas nuevas: las viejas siguen en su lugar. Si ninguna ficha nueva cae entre el <i>hash</i> de la clave y su dueño anterior, la primera ficha encontrada sigue siendo la misma. Si alguna cae, la primera que se encuentra es una nueva, y por tanto el dueño nuevo es el nodo agregado. (b) Las fichas de todos los nodos se sortean igual, así que los <span class="math">n+1</span> nodos son intercambiables: cada uno tiene la misma parte esperada del círculo, <span class="math">1/(n+1)</span>. Las claves que se mueven son exactamente las que caen en los tramos del nodo nuevo, y con claves uniformes la fracción esperada de claves es la fracción esperada del círculo. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>Con una sola ficha por nodo, el teorema se cumple solo <i>en promedio</i>: el sorteo de cinco posiciones deja tramos muy desiguales. Con <span class="math">V = 1</span> y las 120 claves, la carga en los cinco nodos es <code>n1</code> 27, <code>n2</code> 43, <code>n3</code> 8, <code>n4</code> 28 y <code>n5</code> 14, cuando lo perfecto es 24 para cada uno. La solución es dar a cada nodo <b>muchas fichas</b>: los <b>nodos virtuales</b> de Dynamo y Cassandra. Cada nodo físico aparece en muchos puntos del anillo, los tramos se vuelven pequeños y numerosos, y las desigualdades se promedian. Un nodo más potente puede recibir más fichas que uno chico.</p><p>Los números del almacén, con <span class="math">V = 8</span> (el valor del curso), son los del diagrama: 40 fichas y, al agregar <code>n6</code>, <b>23 de las 120 claves (19,2 %) cambian de dueño</b> frente a las 99 de <code>hash mod N</code>. Con <span class="math">V = 1</span> son 14 (11,7 %) y con <span class="math">V = 64</span>, 16 (13,3 %): las cifras fluctúan alrededor de lo ideal, 20 claves (16,7 %).</p></div><figure class="fig fig-comparacion" id="06-diagrama-3"><div class="lienzo"><svg viewBox="0 0 880 330" style="min-width:760px" role="img" aria-label="Cuántas de 120 claves (puntos:1 a puntos:60 y carrito:1 a carrito:60) cambian de nodo al pasar de cinco a seis nodos. Con hash módulo N se mueven 99, el 82,5 por ciento. Con hashing consistente se mueven 14 (11,7 por ciento) con una ficha por nodo, 23 (19,2 por ciento) con ocho fichas por nodo y 16 (13,3 por ciento) con sesenta y cuatro. Lo ideal es 1/6, el 16,7 por ciento, marcado con una línea punteada." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b63-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b63-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b63-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b63-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b63-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b63-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b63-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CLAVES QUE CAMBIAN DE NODO AL AGREGAR n6 (DE 5 A 6 NODOS, 120 CLAVES)</text>
+<text x="158" y="77" class="t t-s t-b" text-anchor="end">hash mod N</text>
+<rect x="170" y="52" width="462" height="34" rx="4" class="c-fis"/>
+<text x="644" y="74" class="t t-s t-b" text-anchor="start">99 de 120 (82,5 %)</text>
+<text x="158" y="129" class="t t-s t-b" text-anchor="end">anillo, V = 1</text>
+<rect x="170" y="104" width="65.3333" height="34" rx="4" class="c-enl"/>
+<text x="275.333" y="126" class="t t-s t-b" text-anchor="start">14 de 120 (11,7 %)</text>
+<text x="158" y="181" class="t t-s t-b" text-anchor="end">anillo, V = 8</text>
+<rect x="170" y="156" width="107.333" height="34" rx="4" class="c-enl"/>
+<text x="289.333" y="178" class="t t-s t-b" text-anchor="start">23 de 120 (19,2 %)</text>
+<text x="158" y="233" class="t t-s t-b" text-anchor="end">anillo, V = 64</text>
+<rect x="170" y="208" width="74.6667" height="34" rx="4" class="c-enl"/>
+<text x="275.333" y="230" class="t t-s t-b" text-anchor="start">16 de 120 (13,3 %)</text>
+<line x1="263.333" y1="40" x2="263.333" y2="258" class="ln ln-d" style="stroke:var(--accent);stroke-width:2"/>
+<text x="263.333" y="276" class="t t-s t-b" text-anchor="middle" style="fill:var(--accent)">ideal: 1/6 = 20 claves (16,7 %)</text>
+<text x="170" y="300" class="t t-xs t-m" text-anchor="middle">0</text>
+<text x="730" y="300" class="t t-xs t-m" text-anchor="middle">120 claves</text>
+<text x="20" y="320" class="t t-s t-m" text-anchor="start">Con hash módulo N casi todo cambia de dueño porque cambia el divisor; en el anillo solo se mueven las claves que caen en el nodo nuevo.</text>
+</svg></div><figcaption><b>Claves que cambian de nodo al pasar de 5 a 6 nodos, de 120.</b> Cuatro barras: <code>hash mod N</code>, 99 (82,5 %); anillo con <span class="math">V = 1</span>, 14 (11,7 %); con <span class="math">V = 8</span>, 23 (19,2 %); con <span class="math">V = 64</span>, 16 (13,3 %). Una línea punteada marca lo ideal: 1/6, es decir, 20 claves (16,7 %).</figcaption></figure><div class="lab" id="06-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un anillo de hashing consistente: agrega y quita nodos y mira qué fracción de las claves se mueve, comparada con <code>hash mod N</code></h3></div><p class="hint">Pulsa «n6 · fuera» con los valores por omisión (cinco nodos, V = 8): 23 de las 120 claves (19,2 %) se mueven con el anillo y 99 (82,5 %) con <code>hash mod N</code>. Cambia V a 1 y a 64 y repite: debes ver 14 y 16. Quita después un nodo cualquiera y mira que, en el anillo, solo se mueven las claves de ese nodo. En la caja «Consulta una clave» escribe <code>puntos:2</code>, <code>puntos:15</code>, <code>carrito:15</code> o <code>stock:3:14</code> y comprueba sus listas de preferencia.</p><style>
+[id="06-lab-1"] .c6l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:2px 0 4px}
+[id="06-lab-1"] .c6l1-lienzo{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
+[id="06-lab-1"] .c6l1-lienzo svg{display:block;width:100%;min-width:520px;height:auto;font-family:var(--f-display)}
+[id="06-lab-1"] .c6l1-tg{display:flex;flex-wrap:wrap;gap:6px}
+[id="06-lab-1"] .c6l1-tg button{display:inline-flex;align-items:center;gap:6px}
+[id="06-lab-1"] .c6l1-tg i{display:inline-block;width:11px;height:11px;border-radius:50%}
+[id="06-lab-1"] .c6l1-consulta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:500 .86rem var(--f-display)}
+[id="06-lab-1"] .c6l1-consulta input{font:500 .9rem var(--f-mono);padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);min-width:0;width:12em;max-width:100%}
+</style>
+<div class="opciones">
+  <label>Nodos virtuales por nodo (V)
+    <select id="c6l1-v">
+      <option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8" selected>8</option><option value="16">16</option><option value="32">32</option><option value="64">64</option><option value="128">128</option>
+    </select>
+  </label>
+</div>
+<span class="c6l1-rot">Agrega o quita nodos (cada clic compara contra la configuración anterior)</span>
+<div class="c6l1-tg" id="c6l1-tg" role="group" aria-label="Nodos del anillo"></div>
+<div class="btns" role="group" aria-label="Acciones"><button type="button" id="c6l1-rs">Reiniciar (n1 a n5, V = 8)</button></div>
+<div class="c6l1-lienzo"><svg id="c6l1-svg" viewBox="0 0 760 380" role="img" aria-label="Anillo de hashing consistente: tramos de cada nodo y las 120 claves del almacén sobre el anillo, con las que cambiaron de nodo resaltadas"></svg></div>
+<div class="c6l1-consulta"><label for="c6l1-k">Consulta una clave:</label><input type="text" id="c6l1-k" value="puntos:2" autocomplete="off" spellcheck="false" aria-label="Clave a consultar"></div>
+<div class="readout texto" id="c6l1-out" aria-live="polite"><span>Pulsa un nodo para agregarlo o quitarlo.</span></div>
+<p class="hint">Las 120 claves son <code>puntos:1</code> a <code>puntos:60</code> y <code>carrito:1</code> a <code>carrito:60</code>. La función es MurmurHash3 de 32 bits con semilla 0 sobre la clave en UTF-8; las fichas del nodo <code>nK</code> son <code>murmur3('nK#0')</code> a <code>murmur3('nK#V-1')</code>. Con <code>hash mod N</code> el nodo de la clave es el que ocupa la posición <code>hash mod N</code> de la lista de nodos ordenada por nombre. El anillo gira desde el 0 (arriba) en el sentido de las agujas del reloj; las claves están en el círculo interior, coloreadas con su dueño, y las que cambiaron de nodo llevan un borde negro.</p></div><div class="prose"><p>Falta contestar qué tan parejo reparte el anillo según <span class="math">V</span>. El segundo laboratorio lo mide de dos maneras: contando las claves que recibe cada nodo y midiendo qué parte del círculo le toca. Con <b>pocas claves</b> la comparación engaña: con 120, ni <span class="math">V = 64</span> las reparte parejo (<code>n2</code> recibe 36 de 120 cuando lo perfecto es 24), en parte por el azar del muestreo. Con <b>más claves</b> se ve la tendencia:</p><div class="tbl"><table><thead><tr><th>Claves</th><th><span class="math">V = 1</span> (más cargado / promedio)</th><th><span class="math">V = 8</span></th><th><span class="math">V = 64</span></th><th><span class="math">V = 256</span></th></tr></thead><tbody><tr><td>120</td><td>1,79</td><td>1,75</td><td>1,50</td><td>1,42</td></tr><tr><td>1.200</td><td>2,08</td><td>1,52</td><td>1,15</td><td>1,14</td></tr><tr><td>12.000</td><td>2,19</td><td>1,53</td><td>1,19</td><td>1,15</td></tr></tbody></table></div><p>Un nodo con <span class="math">V = 1</span> puede recibir más del doble del promedio; con <span class="math">V = 64</span>, un 15 a 20 % más. Aun así el reparto no llega a ser perfecto: los tramos del círculo son aleatorios, y la desigualdad baja despacio al crecer <span class="math">V</span>. Más fichas también hacen más lentas las reparaciones y el rebalanceo; es un compromiso, no un «cuanto más, mejor».</p></div><div class="lab" id="06-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Cambia el número de nodos virtuales y mira cómo se empareja la carga entre los servidores</h3></div><p class="hint">Mueve el deslizador de V (de 1 a 256) con 120 claves: con V = 8 los cinco nodos reciben 21, 42, 25, 20 y 12. Sube a 1.200 y a 12.000 claves y mira cómo la barra de las claves se acerca a la del anillo. Observa también que la gráfica de la derecha, la parte del anillo que le toca a cada nodo, no depende del número de claves, y que baja despacio al subir V.</p><style>
+[id="06-lab-2"] .c6l2-lienzo{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
+[id="06-lab-2"] .c6l2-lienzo svg{display:block;width:100%;min-width:560px;height:auto;font-family:var(--f-display)}
+</style>
+<div class="ctls">
+  <div class="ctl"><label for="c6l2-v">Nodos virtuales por nodo (V)</label><output id="c6l2-v-o"></output><input type="range" id="c6l2-v" min="0" max="8" step="1" value="3"></div>
+</div>
+<div class="opciones">
+  <label>Claves que se reparten
+    <select id="c6l2-k">
+      <option value="60" selected>120 (puntos:1-60 y carrito:1-60)</option>
+      <option value="600">1.200</option>
+      <option value="6000">12.000</option>
+    </select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Atajos">
+  <button type="button" id="c6l2-a1">V = 1</button>
+  <button type="button" id="c6l2-a8">V = 8</button>
+  <button type="button" id="c6l2-a64">V = 64</button>
+  <button type="button" id="c6l2-a256">V = 256</button>
+</div>
+<div class="c6l2-lienzo"><svg id="c6l2-svg" viewBox="0 0 760 270" role="img" aria-label="Dos gráficas de barras para los cinco nodos: a la izquierda cuántas claves recibe cada uno, a la derecha qué parte del anillo le toca"></svg></div>
+<div class="readout texto" id="c6l2-out" aria-live="polite"><span>Mueve el deslizador.</span></div>
+<p class="hint">Cinco nodos, <code>n1</code> a <code>n5</code>, en el anillo de MurmurHash3 de 32 bits (semilla 0). A la izquierda se cuentan las claves que caen en cada nodo; a la derecha, la fracción del círculo que le toca, que no depende de las claves. Con pocas claves hay además azar de muestreo: por eso conviene subir el número de claves. La línea punteada es el reparto perfecto (1/5).</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El anillo del almacén en Python: las listas de preferencia y las claves que se mueven</h3></div><p>Vas a calcular con la biblioteca <code>mmh3</code> (MurmurHash3) el mismo anillo del diagrama y repetir la cuenta de claves movidas. Usa la carpeta de práctica <code>distribuidos</code> del capítulo 5 (si no la tienes, créala con <code>mkdir</code> y crea ahí un entorno virtual con <code>python -m venv .venv</code>). Instala la biblioteca en el entorno:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>cd $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\python -m pip install mmh3</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install mmh3</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda el programa como <code>anillo_mmh3.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import bisect</span>
+<span class="ln"></span>
+<span class="ln">import mmh3</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def murmur3(clave):</span>
+<span class="ln">    return mmh3.hash(clave, 0, signed=False)         # MurmurHash3 de 32 bits, semilla 0</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def anillo(nodos, v):</span>
+<span class="ln">    return sorted((murmur3(f"{n}#{i}"), n) for n in nodos for i in range(v))</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def preferencia(toks, clave, n=3):</span>
+<span class="ln">    posiciones = [t for t, _ in toks]</span>
+<span class="ln">    i = bisect.bisect_left(posiciones, murmur3(clave)) % len(toks)</span>
+<span class="ln">    lista = []</span>
+<span class="ln">    while len(lista) &lt; n:</span>
+<span class="ln">        nodo = toks[i % len(toks)][1]</span>
+<span class="ln">        if nodo not in lista:</span>
+<span class="ln">            lista.append(nodo)</span>
+<span class="ln">        i += 1</span>
+<span class="ln">    return lista</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">cinco = ["n1", "n2", "n3", "n4", "n5"]</span>
+<span class="ln">anillo5 = anillo(cinco, 8)</span>
+<span class="ln">print("40 fichas en el anillo; las tres primeras:", anillo5[:3])</span>
+<span class="ln">for clave in ["puntos:2", "puntos:15", "carrito:15", "stock:3:14"]:</span>
+<span class="ln">    print(f"{clave:&lt;11} hash {murmur3(clave):&gt;10}  réplicas: {preferencia(anillo5, clave)}")</span>
+<span class="ln"></span>
+<span class="ln">claves = [f"puntos:{i}" for i in range(1, 61)] + [f"carrito:{i}" for i in range(1, 61)]</span>
+<span class="ln">for v in (1, 8, 64):</span>
+<span class="ln">    antes, despues = anillo(cinco, v), anillo(cinco + ["n6"], v)</span>
+<span class="ln">    movidas = sum(preferencia(antes, c, 1) != preferencia(despues, c, 1) for c in claves)</span>
+<span class="ln">    print(f"V={v:&lt;2}: al agregar n6 se mueven {movidas} de {len(claves)} claves ({movidas / len(claves):.1%})")</span>
+<span class="ln">movidas = sum(murmur3(c) % 5 != murmur3(c) % 6 for c in claves)</span>
+<span class="ln">print(f"hash mod N, de 5 a 6 nodos: se mueven {movidas} de {len(claves)} claves ({movidas / len(claves):.1%})")</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 38 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.venv\Scripts\python anillo_mmh3.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python anillo_mmh3.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Cambia el 8 de <code>anillo(cinco, 8)</code> por 1 y mira cómo cambian las listas de preferencia.</span></li><li><span>Agrega <code>"n6"</code> a la lista <code>cinco</code> y vuelve a imprimir las listas: ¿qué clave cambió de réplicas?</span></li><li><span>Cambia 60 por 600 en los dos <code>range</code> de <code>claves</code> y mira cuántas claves se mueven ahora.</span></li></ol><p><b>Qué observar:</b> que <code>puntos:2</code> da <code>['n2', 'n3', 'n5']</code>, <code>puntos:15</code> da <code>['n1', 'n5', 'n3']</code>, <code>carrito:15</code> da <code>['n1', 'n4', 'n5']</code> y <code>stock:3:14</code> da <code>['n3', 'n5', 'n1']</code>; que al agregar <code>n6</code> se mueven 14, 23 y 16 claves con V = 1, 8 y 64 (Python escribe 11.7 %, con punto) frente a 99 de 120 (82.5 %) con <code>hash mod N</code>; y que <code>hash mod N</code> mueve casi todo aunque la función de <i>hash</i> sea buena: lo que importa es cómo se usa su resultado.</p></div></section>
+<section><h2>Rebalancear sin detener el sistema</h2><div class="prose"><p>Los clústeres crecen, se encogen y pierden nodos. El <b>rebalanceo</b> (<i>rebalancing</i>) es mover particiones entre nodos para que la carga y los datos queden parejos. Tiene tres requisitos: después, la carga debe repartirse bien; durante, el sistema debe seguir leyendo y escribiendo; y debe mover <b>solo lo necesario</b>, para no saturar la red ni los discos. <code>hash mod N</code> incumple el tercero (mueve 82,5 %); el anillo cumple los tres.</p><p>Hay tres estrategias de particiones, y los sistemas reales combinan ideas:</p><ul><li><b>Número fijo de particiones, muchas más que nodos.</b> Se crean, por ejemplo, 16.384 particiones desde el principio y lo que se mueve entre nodos son particiones enteras. Es el caso de Redis Cluster (16.384 ranuras), de Elasticsearch (el número de fragmentos primarios se fija al crear el índice), de Kafka (particiones por tema) y de Couchbase. Es simple, pero el número tiene que elegirse bien desde el principio.</li><li><b>Particiones dinámicas.</b> Una partición que crece demasiado se <b>parte</b> en dos, y dos pequeñas se <b>unen</b>. Es lo que hacen Bigtable y HBase (con los <i>tablets</i> y <i>regions</i>), CockroachDB y MongoDB (con los <i>chunks</i>). Se adapta a los datos, no al número de nodos.</li><li><b>Proporcional a los nodos.</b> Cada nodo tiene un número fijo de fichas, y al llegar uno nuevo toma fichas de los demás. Es el anillo de Cassandra.</li></ul><p>El proceso para agregar un nodo es parecido en todas, y lo muestra el diagrama: el nodo nuevo anuncia sus fichas; los dueños actuales de los tramos que pasan a él le <b>transmiten</b> esos datos en segundo plano, con un límite de velocidad para no ahogar la producción; mientras tanto, el dueño oficial sigue siendo el viejo, que atiende las lecturas y sigue recibiendo las escrituras, y las copia también al nodo nuevo para que no se pierda ninguna; cuando el nodo nuevo está al día, el mapa de dueños cambia <b>de una sola vez</b>, las peticiones empiezan a ir al nodo nuevo y los viejos borran lo que ya no les toca. Si hubiera un momento en que dos nodos se creyeran dueños de la misma clave, aparecería un problema parecido al cerebro dividido del capítulo 5; por eso hay dos caminos para el mapa. Uno es <b>atómico y acordado</b>: el cambio de dueño lo decide un servicio de coordinación (capítulos 9 y 13) y todos ven el mismo mapa. El otro es <b>eventual y tolerado con redirecciones</b>: el mapa se propaga por rumor (capítulo 4) y quien tiene un mapa viejo recibe una redirección (más abajo).</p></div><figure class="fig fig-flujo" id="06-diagrama-4"><div class="lienzo"><svg viewBox="0 0 880 340" style="min-width:760px" role="img" aria-label="Rebalanceo al agregar el nodo n6 sin detener el sistema. ① n6 se une y anuncia sus fichas a n1 y n2. ② n1 y n2 le transmiten en segundo plano las claves de los tramos que pasan a n6 (líneas punteadas). ③ Mientras tanto un put de c1 sobre una clave que se está moviendo va a n1, que sigue siendo el dueño, y también se copia a n6; una lectura sigue contestándola n1. ④ Cuando termina la transferencia, n6 avisa y el mapa cambia: ⑤ las lecturas de c1 van ahora a n6. ⑥ n1 y n2 borran las claves que ya no les tocan." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b64-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b64-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b64-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b64-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b64-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b64-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b64-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">EL NODO NUEVO RECIBE SUS DATOS MIENTRAS EL SISTEMA SIGUE ATENDIENDO</text>
+<rect x="14" y="51" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="68" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="120" y1="64" x2="860" y2="64" class="vida"/>
+<rect x="14" y="109" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="126" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="120" y1="122" x2="860" y2="122" class="vida"/>
+<rect x="14" y="167" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="184" class="t t-s t-b" text-anchor="middle">n2</text>
+<line x1="120" y1="180" x2="860" y2="180" class="vida"/>
+<rect x="14" y="225" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="242" class="t t-s t-b" text-anchor="middle">n6 (nuevo)</text>
+<line x1="120" y1="238" x2="860" y2="238" class="vida"/>
+<circle cx="140" cy="238" r="5" class="c-fis"/>
+<text x="130" y="257" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">① n6 se une y anuncia sus fichas</text>
+<line x1="150" y1="238" x2="200" y2="122" class="ln" marker-end="url(#b64-r)"/>
+<line x1="155" y1="238" x2="215" y2="180" class="ln" marker-end="url(#b64-r)"/>
+<line x1="240" y1="122" x2="520" y2="238" class="ln ln-d" marker-end="url(#b64-t)"/>
+<line x1="250" y1="180" x2="540" y2="238" class="ln ln-d" marker-end="url(#b64-t)"/>
+<line x1="290" y1="64" x2="335" y2="122" class="ln" marker-end="url(#b64-e)"/>
+<text x="306.5" y="87" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">③ put</text>
+<line x1="340" y1="122" x2="400" y2="238" class="ln" marker-end="url(#b64-e)"/>
+<text x="395" y="213" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">y a n6</text>
+<line x1="420" y1="64" x2="455" y2="122" class="ln" marker-end="url(#b64-m)"/>
+<text x="428" y="81.2" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">get</text>
+<line x1="458" y1="122" x2="495" y2="64" class="ln" marker-end="url(#b64-e)"/>
+<text x="484.5" y="93" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">valor</text>
+<circle cx="545" cy="238" r="5" class="c-enl"/>
+<text x="545" y="257" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">④ listo</text>
+<line x1="550" y1="238" x2="600" y2="122" class="ln" marker-end="url(#b64-r)"/>
+<line x1="555" y1="238" x2="615" y2="180" class="ln" marker-end="url(#b64-r)"/>
+<circle cx="600" cy="64" r="5" class="c-enl"/>
+<text x="608" y="54" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">⑤ nuevo mapa</text>
+<line x1="640" y1="64" x2="700" y2="238" class="ln" marker-end="url(#b64-m)"/>
+<text x="652" y="110.2" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">get</text>
+<line x1="705" y1="238" x2="760" y2="64" class="ln" marker-end="url(#b64-e)"/>
+<text x="740.5" y="155" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">valor</text>
+<circle cx="780" cy="122" r="5" class="c-fis"/>
+<text x="780" y="141" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">⑥ borra lo movido</text>
+<circle cx="800" cy="180" r="5" class="c-fis"/>
+<text x="800" y="199" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">⑥ borra lo movido</text>
+<text x="20" y="304" class="t t-s t-m" text-anchor="start">② Las líneas punteadas son la transferencia en segundo plano de las claves que pasan a n6, desde n1 y n2.</text>
+<text x="20" y="324" class="t t-s t-m" text-anchor="start">Durante la transferencia el dueño oficial sigue siendo el viejo; el cambio de dueño es un solo paso al final.</text>
+</svg></div><figcaption><b>Agregar <code>n6</code> sin detener el almacén.</b> Cuatro líneas de tiempo: el cliente <code>c1</code> y los nodos <code>n1</code>, <code>n2</code> y <code>n6</code> (nuevo). ① <code>n6</code> se une y anuncia sus fichas a <code>n1</code> y <code>n2</code>. ② Los dueños anteriores le transmiten, en segundo plano (líneas punteadas), las claves de los tramos que pasan a <code>n6</code>. ③ Un <code>put</code> de <code>c1</code> en una clave que se está moviendo va a <code>n1</code>, que sigue siendo el dueño, y también se copia a <code>n6</code>; un <code>get</code> lo contesta <code>n1</code>. ④ <code>n6</code> avisa que está listo. ⑤ El mapa cambia y <code>c1</code> empieza a leer de <code>n6</code>. ⑥ <code>n1</code> y <code>n2</code> borran lo que ya no les toca.</figcaption></figure><div class="prose"><p>¿Rebalancear solo o con un humano? Algunos sistemas lo hacen <b>automático</b> (rápido y sin intervención), pero junto con un detector de fallas es peligroso: un nodo lento por exceso de carga parece muerto, el sistema reparte su carga entre los demás, los sobrecarga y desata una cascada. Muchos sistemas proponen el cambio de mapa y esperan que un operador lo apruebe, o limitan cuánto se mueve a la vez. Y con réplicas hay más movimiento: al agregar <code>n6</code> al almacén con <span class="math">N = 3</span>, <b>60 de las 120 claves</b> (la mitad, <span class="math">N/6</span>) tienen ahora una réplica en <code>n6</code>, y la lista de <code>puntos:15</code> pasó de <code>n1</code>, <code>n5</code>, <code>n3</code> a <code>n1</code>, <code>n5</code>, <code>n6</code>.</p></div></section>
+<section><h2>Claves calientes y cómo repartirlas</h2><div class="prose"><p>El <i>hash</i> reparte parejo <b>las claves</b>, no <b>la carga</b>. Si una sola clave recibe la mitad de las peticiones, cae en un solo nodo (más sus réplicas) sin importar cuántos nodos haya. Es el caso de la cuenta con millones de seguidores, del producto en oferta que todos ponen en el carrito o de un contador global que cada petición incrementa. Agregar nodos no ayuda.</p><p>Hay cuatro maneras de atacarlo, de más simple a más costosa:</p><ol class="steps"><li><span><b>Una caché delante.</b> Si la clave se lee mucho más de lo que se escribe, una caché la sirve sin tocar al nodo (<a href="https://aaramirez.github.io/backend/10-caches-y-segundo-plano.html" target="_blank" rel="noopener">Backend y APIs</a>).</span></li><li><span><b>Repartir las lecturas entre las réplicas</b> de la clave, a cambio de leer datos algo viejos (capítulo 5).</span></li><li><span><b>Partir la clave en varias.</b> Se le agrega un sufijo al azar: en lugar de <code>promo:hoy</code>, se escribe en <code>promo:hoy#0</code>, <code>promo:hoy#1</code>, <code>promo:hoy#2</code> o <code>promo:hoy#3</code>, elegido al azar en cada escritura. Con el anillo de <span class="math">V = 8</span>, esas cuatro claves caen en <code>n2</code>, <code>n2</code>, <code>n5</code> y <code>n4</code>: la carga, que era toda de <code>n2</code>, queda mitad en <code>n2</code>, un cuarto en <code>n5</code> y un cuarto en <code>n4</code>. El costo es que <b>leer</b> exige consultar las cuatro y juntar los resultados, así que solo sirve para datos que se pueden combinar: un contador (se suman), un conjunto (se unen). Los <b>CRDT</b> (<i>Conflict-free Replicated Data Types</i>, tipos de datos replicados sin conflicto) del <a href="12-crdt.html">capítulo 12</a> son los tipos de datos hechos para eso.</span></li><li><span><b>Aceptar que es una sola.</b> El último Pastel de zanahoria de Mirador (<code>stock:3:14</code>) no se puede dividir en cuatro: es un dato con una regla («nunca menos de cero») que exige un orden único de las compras. Para esos casos hace falta consenso (capítulo 9) o transacciones (capítulo 11), no más trozos.</span></li></ol><p>Los puntos calientes por rango se resuelven de otro modo: prefijar la clave con un número de cubeta (<code>17#pedido:2026-03-31…</code>) que reparta las escrituras de un mismo instante, o partir antes de tiempo el rango que se está calentando. Algunos sistemas detectan los rangos calientes y los parten solos.</p></div></section>
+<section><h2>Encaminar una petición: quién sabe dónde está cada clave</h2><div class="prose"><p>Con las claves repartidas, una petición <code>get(carrito:15)</code> debe llegar al nodo correcto. Es el problema del <b>encaminamiento</b> (<i>request routing</i>), y tiene tres respuestas:</p><ol class="steps"><li><span><b>Cualquier nodo recibe y reenvía.</b> El cliente habla con un nodo al azar; si no es el dueño, la petición salta al que sí lo es. Todos los nodos conocen el mapa. Es el modo de Dynamo y Cassandra, donde el nodo que recibe actúa de <b>coordinador</b>.</span></li><li><span><b>Una capa de enrutamiento.</b> Un servidor intermedio guarda el mapa y manda cada petición. Es <code>mongos</code> en MongoDB, <code>vtgate</code> en Vitess, o un proxy.</span></li><li><span><b>El cliente conoce el mapa.</b> El cliente guarda la asignación y va directo, sin saltos intermedios. Es Redis Cluster con sus clientes «conscientes del clúster» y Kafka, cuyo cliente pide a un nodo los metadatos de qué nodo lidera cada partición.</span></li></ol></div><figure class="fig fig-esquema" id="06-diagrama-5"><div class="lienzo"><svg viewBox="0 0 880 360" style="min-width:760px" role="img" aria-label="Tres maneras de saber a qué nodo ir con una petición get de carrito:15, cuyo dueño es n1. Izquierda: el cliente le pregunta a cualquier nodo (n3), que no es el dueño y reenvía la petición a n1, que responde. Centro: una capa de enrutamiento con el mapa de particiones recibe la petición y la manda a n1. Derecha: el cliente guarda el mapa y va directo a n1; si el mapa está viejo, el nodo contesta con una redirección, como el MOVED de Redis Cluster, y el cliente actualiza su mapa." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b65-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b65-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b65-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b65-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b65-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b65-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b65-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">TRES MANERAS DE ENCONTRAR AL DUEÑO DE carrito:15</text>
+<rect x="20" y="36" width="260" height="300" rx="10" class="caja"/>
+<text x="150" y="62" class="t t-s t-b" text-anchor="middle">Cualquier nodo reenvía</text>
+<text x="150" y="78" class="t t-xs t-m" text-anchor="middle">Cassandra, Dynamo</text>
+<rect x="310" y="36" width="260" height="300" rx="10" class="caja"/>
+<text x="440" y="62" class="t t-s t-b" text-anchor="middle">Capa de enrutamiento</text>
+<text x="440" y="78" class="t t-xs t-m" text-anchor="middle">mongos de MongoDB, Vitess</text>
+<rect x="600" y="36" width="260" height="300" rx="10" class="caja"/>
+<text x="730" y="62" class="t t-s t-b" text-anchor="middle">El cliente conoce el mapa</text>
+<text x="730" y="78" class="t t-xs t-m" text-anchor="middle">Redis Cluster, Kafka</text>
+<rect x="60" y="120" width="60" height="34" rx="6" class="caja"/>
+<text x="90" y="141" class="t t-s t-b" text-anchor="middle">c1</text>
+<rect x="150" y="200" width="70" height="34" rx="6" class="caja"/>
+<text x="185" y="221" class="t t-s t-b" text-anchor="middle">n3</text>
+<rect x="150" y="280" width="70" height="34" rx="6" class="c-enl"/>
+<text x="185" y="301" class="t t-s t-b" text-anchor="middle">n1 · dueño</text>
+<line x1="110" y1="156" x2="160" y2="198" class="ln" marker-end="url(#b65-m)"/>
+<text x="112" y="176" class="t t-xs" text-anchor="end">① get</text>
+<line x1="185" y1="236" x2="185" y2="278" class="ln" marker-end="url(#b65-m)"/>
+<text x="193" y="262" class="t t-xs" text-anchor="start">② reenvía</text>
+<path d="M222 297 H250 V137 H122" class="ln" marker-end="url(#b65-e)" style="fill:none;"/>
+<text x="240" y="215" class="t t-xs" text-anchor="end">③ valor</text>
+<rect x="340" y="100" width="60" height="34" rx="6" class="caja"/>
+<text x="370" y="121" class="t t-s t-b" text-anchor="middle">c1</text>
+<rect x="430" y="156" width="100" height="40" rx="6" class="c-red"/>
+<text x="480" y="172.5" class="t t-s t-b" text-anchor="middle">enrutador</text>
+<text x="480" y="187.5" class="t t-s t-m" text-anchor="middle">con el mapa</text>
+<rect x="440" y="270" width="80" height="34" rx="6" class="c-enl"/>
+<text x="480" y="291" class="t t-s t-b" text-anchor="middle">n1 · dueño</text>
+<line x1="402" y1="117" x2="428" y2="170" class="ln" marker-end="url(#b65-m)"/>
+<text x="396" y="150" class="t t-xs" text-anchor="end">① get</text>
+<line x1="480" y1="198" x2="480" y2="268" class="ln" marker-end="url(#b65-m)"/>
+<text x="488" y="238" class="t t-xs" text-anchor="start">② al nodo</text>
+<path d="M522 287 H560 V120 H402" class="ln" marker-end="url(#b65-e)" style="fill:none;"/>
+<text x="552" y="220" class="t t-xs" text-anchor="end">③ valor</text>
+<rect x="640" y="100" width="100" height="44" rx="6" class="c-red"/>
+<text x="690" y="118.5" class="t t-s t-b" text-anchor="middle">c1</text>
+<text x="690" y="133.5" class="t t-s t-m" text-anchor="middle">con el mapa</text>
+<rect x="690" y="270" width="80" height="34" rx="6" class="c-enl"/>
+<text x="730" y="291" class="t t-s t-b" text-anchor="middle">n1 · dueño</text>
+<rect x="790" y="190" width="60" height="34" rx="6" class="caja"/>
+<text x="820" y="211" class="t t-s t-b" text-anchor="middle">n4</text>
+<line x1="700" y1="146" x2="715" y2="268" class="ln" marker-end="url(#b65-m)"/>
+<text x="702" y="215" class="t t-xs" text-anchor="end">① get directo</text>
+<path d="M772 287 H800 V122 H742" class="ln" marker-end="url(#b65-e)" style="fill:none;"/>
+<text x="808" y="160" class="t t-xs" text-anchor="start">② valor</text>
+<line x1="742" y1="135" x2="790" y2="195" class="ln ln-d" marker-end="url(#b65-f)"/>
+<text x="820" y="244" class="t t-xs t-m" text-anchor="middle">mapa viejo: n4 dice</text>
+<text x="820" y="258" class="t t-xs t-m" text-anchor="middle">MOVED a n1</text>
+<text x="730" y="326" class="t t-xs t-m" text-anchor="middle">sin saltos de más; hay que cuidar el mapa</text>
+<text x="150" y="326" class="t t-xs t-m" text-anchor="middle">a veces un salto de más</text>
+<text x="440" y="326" class="t t-xs t-m" text-anchor="middle">un salto más; el cliente es simple</text>
+</svg></div><figcaption><b>Tres maneras de saber adónde ir.</b> Tres columnas, cada una con el trayecto de un <code>get</code> de <code>carrito:15</code> cuyo dueño es <code>n1</code>. Izquierda: <code>c1</code> le pregunta a <code>n3</code>, que no es el dueño y lo reenvía a <code>n1</code>; la respuesta vuelve a <code>c1</code>. Centro: <code>c1</code> habla con un enrutador que tiene el mapa y que lo manda a <code>n1</code>. Derecha: <code>c1</code> tiene el mapa y va directo a <code>n1</code>; si el mapa está viejo, el nodo contesta una redirección (<code>MOVED</code>) y el cliente lo actualiza.</figcaption></figure><div class="prose"><p>Queda la pregunta incómoda: ¿cómo se mantiene al día el mapa? Cuando se mueve una partición, los clientes, enrutadores y nodos tienen mapas viejos por un rato. Se resuelve de dos maneras: o los nodos se enteran por <b>rumor</b> (<i>gossip</i>, capítulo 4), como en Dynamo y Cassandra; o el mapa vive en un <b>servicio de coordinación</b> (ZooKeeper o etcd, capítulos 9 y 13) que los demás consultan y observan. Y se tolera el mapa viejo con redirecciones: en Redis Cluster, el nodo que recibe una clave que no es suya contesta <code>-MOVED 3999 127.0.0.1:6381</code> (el número es la ranura y la dirección es el dueño nuevo) y el cliente actualiza su mapa; <code>-ASK</code> redirige solo esa petición al nodo de destino (el cliente le envía <code>ASKING</code>) sin cambiar el mapa, mientras la ranura aún se está moviendo; solo <code>-MOVED</code> actualiza el mapa.</p><p>Redis Cluster usa la estrategia de número fijo de particiones: la clave se pasa por <b>CRC16</b> (una función de suma de verificación) y se toma el resto de dividir entre <b>16.384</b>, lo que da una de 16.384 <b>ranuras</b> (<i>hash slots</i>); cada nodo tiene un conjunto de ranuras. Las claves con una <b>etiqueta</b> entre llaves, como <code>{cliente:15}.carrito</code> y <code>{cliente:15}.puntos</code>, calculan su ranura solo con lo que va dentro, de modo que caen en el mismo nodo y se pueden usar juntas en una operación de varias claves.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Las 16.384 ranuras de Redis Cluster calculadas a mano</h3></div><p>Vas a calcular la ranura de las claves del almacén con la misma fórmula de Redis Cluster (<code>CRC16(clave) mod 16384</code>) y ver qué hacen las etiquetas. No necesitas Redis: Python trae la función en <code>binascii.crc_hqx</code>. Repartiremos las ranuras en tres nodos A, B y C. Guarda el programa como <code>ranuras_redis.py</code> en la carpeta <code>distribuidos</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import binascii</span>
+<span class="ln"></span>
+<span class="ln">RANURAS = 16384</span>
+<span class="ln">NODOS = {"A": range(0, 5461), "B": range(5461, 10923), "C": range(10923, 16384)}</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def ranura(clave):</span>
+<span class="ln">    """CRC16 (variante XMODEM) de la clave módulo 16384; si hay {etiqueta}, solo cuenta lo de adentro."""</span>
+<span class="ln">    i, j = clave.find("{"), clave.find("}")</span>
+<span class="ln">    if i != -1 and j &gt; i + 1:</span>
+<span class="ln">        clave = clave[i + 1:j]</span>
+<span class="ln">    return binascii.crc_hqx(clave.encode(), 0) % RANURAS</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def dueno(clave):</span>
+<span class="ln">    r = ranura(clave)</span>
+<span class="ln">    return next(n for n, rango in NODOS.items() if r in rango)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">print("CRC16 de '123456789':", hex(binascii.crc_hqx(b"123456789", 0)), "(el valor de referencia es 0x31c3)")</span>
+<span class="ln">print("somekey               ranura", ranura("somekey"), "(la documentación de Redis da 11058)")</span>
+<span class="ln">for clave in ["puntos:2", "puntos:15", "carrito:15", "stock:3:14"]:</span>
+<span class="ln">    print(f"{clave:&lt;22} ranura {ranura(clave):&gt;5}  nodo {dueno(clave)}")</span>
+<span class="ln">print("--- con etiquetas {...}, las claves de un mismo cliente caen en la misma ranura")</span>
+<span class="ln">for clave in ["{cliente:15}.carrito", "{cliente:15}.puntos", "cliente:15.carrito", "foo{hash_tag}"]:</span>
+<span class="ln">    print(f"{clave:&lt;22} ranura {ranura(clave):&gt;5}  nodo {dueno(clave)}")</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 26 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.venv\Scripts\python ranuras_redis.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 ranuras_redis.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Agrega tus propias claves a la lista y mira en qué nodo caen.</span></li><li><span>Cambia el reparto <code>NODOS</code> para que <code>C</code> tenga solo la mitad de las ranuras que tiene ahora.</span></li></ol><p><b>Qué observar:</b> que el valor de comprobación de CRC16 es <code>0x31c3</code> y que <code>somekey</code> da 11058 (los dos coinciden con la especificación y la documentación de Redis); que <code>puntos:2</code> cae en la ranura 14042 (nodo C), <code>puntos:15</code> en la 9852 (B), <code>carrito:15</code> en la 11910 (C) y <code>stock:3:14</code> en la 1344 (A); que <code>{cliente:15}.carrito</code> y <code>{cliente:15}.puntos</code> caen en la misma ranura, la 5499, mientras que <code>cliente:15.carrito</code>, sin llaves, cae en otra (la 13051); y que <code>foo{hash_tag}</code> da 2515, otro valor de la documentación.</p></div></section>
+<section><h2>El almacén clave-valor, versión 3: particiones replicadas</h2><div class="prose"><p>La <b>versión 3</b> del almacén une los capítulos 5 y 6: <b>cinco nodos</b>, <code>n1</code> a <code>n5</code>, en un anillo de <i>hashing</i> consistente con <span class="math">V = 8</span>, y cada clave guardada en <span class="math">N = 3</span> de ellos (su lista de preferencia), con <span class="math">R = 2</span> y <span class="math">W = 2</span>. La partición no es un nodo, sino un tramo del anillo con sus tres réplicas.</p><div class="tbl"><table><thead><tr><th>Clave</th><th>Hash</th><th>Réplicas (N = 3)</th></tr></thead><tbody><tr><td><code>puntos:2</code></td><td>4.176.007.016</td><td><code>n2</code>, <code>n3</code>, <code>n5</code></td></tr><tr><td><code>puntos:15</code></td><td>381.299.749</td><td><code>n1</code>, <code>n5</code>, <code>n3</code></td></tr><tr><td><code>carrito:15</code></td><td>2.961.564.575</td><td><code>n1</code>, <code>n4</code>, <code>n5</code></td></tr><tr><td><code>stock:3:14</code></td><td>2.283.846.615</td><td><code>n3</code>, <code>n5</code>, <code>n1</code></td></tr></tbody></table></div><p>Un <code>put</code> va a un nodo cualquiera, el <b>coordinador</b> (<i>coordinator</i>), que calcula la lista de preferencia de la clave y la manda a sus tres réplicas; confirma cuando responden dos. Un <code>get</code> pide a las réplicas y se queda con la versión mayor, igual que en el capítulo 5. Lo nuevo es el <b>quórum relajado</b> (<i>sloppy quorum</i>) <b>con aviso</b> (<i>hinted handoff</i>): si una de las tres réplicas está caída (en la figura, <code>n4</code>), el coordinador deja la copia en el siguiente nodo del anillo que no es réplica (<code>n2</code>) con una nota «esto es para <code>n4</code>», y cuando <code>n4</code> vuelve, <code>n2</code> se la entrega. La nota no cuenta como confirmación: aquí hicieron falta <code>n1</code> y <code>n5</code>.</p></div><figure class="fig fig-flujo" id="06-diagrama-6"><div class="lienzo"><svg viewBox="0 0 880 360" style="min-width:760px" role="img" aria-label="Una escritura de carrito:15 en el almacén versión 3, con cinco nodos, V = 8, N = 3 y W = 2. Las réplicas de carrito:15 son n1, n4 y n5, y el siguiente nodo distinto del anillo es n2. c1 manda el put a n1, que hace de coordinador y lo copia a n4 y n5. n4 está caído: el mensaje no llega (✕). n5 confirma, y con el de n1 son dos confirmaciones, así que n1 contesta OK. Como n4 no respondió, n1 deja el dato con aviso en n2, que lo guarda con una nota para n4. Cuando n4 vuelve, n2 se lo entrega y borra su copia." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b66-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b66-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b66-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b66-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b66-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b66-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b66-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">put(carrito:15) CON n4 CAÍDO: SE CONFIRMA CON n1 Y n5 Y SE DEJA UN AVISO EN n2</text>
+<rect x="14" y="47" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="64" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="120" y1="60" x2="860" y2="60" class="vida"/>
+<rect x="14" y="99" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="116" class="t t-s t-b" text-anchor="middle">n1 · coordina</text>
+<line x1="120" y1="112" x2="860" y2="112" class="vida"/>
+<rect x="14" y="151" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="168" class="t t-s t-b" text-anchor="middle">n4 (caído)</text>
+<line x1="120" y1="164" x2="860" y2="164" class="vida"/>
+<rect x="14" y="203" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="220" class="t t-s t-b" text-anchor="middle">n5</text>
+<line x1="120" y1="216" x2="860" y2="216" class="vida"/>
+<rect x="14" y="255" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="272" class="t t-s t-b" text-anchor="middle">n2 (aviso)</text>
+<line x1="120" y1="268" x2="860" y2="268" class="vida"/>
+<line x1="150" y1="60" x2="200" y2="112" class="ln" marker-end="url(#b66-e)"/>
+<text x="169" y="80" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">put</text>
+<circle cx="202" cy="112" r="5" class="c-enl"/>
+<text x="196" y="131" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aplica</text>
+<line x1="210" y1="112" x2="254" y2="140.6" class="ln" style="stroke:var(--muted)"/>
+<line x1="248" y1="134.6" x2="260" y2="146.6" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<line x1="248" y1="146.6" x2="260" y2="134.6" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<text x="264" y="156.6" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">copia</text>
+<line x1="215" y1="112" x2="300" y2="216" class="ln" marker-end="url(#b66-t)"/>
+<text x="270.75" y="188" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">copia</text>
+<line x1="302" y1="216" x2="380" y2="112" class="ln" marker-end="url(#b66-t)"/>
+<text x="343.2" y="172.4" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">ack</text>
+<line x1="385" y1="112" x2="450" y2="60" class="ln" marker-end="url(#b66-e)"/>
+<text x="421" y="89.2" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">OK (2 de 3)</text>
+<line x1="400" y1="112" x2="480" y2="268" class="ln" marker-end="url(#b66-r)"/>
+<text x="450" y="190" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">guarda para n4</text>
+<circle cx="482" cy="268" r="5" class="c-fis"/>
+<text x="482" y="287" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aviso guardado</text>
+<circle cx="600" cy="164" r="5" class="c-enl"/>
+<text x="600" y="154" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">vuelve</text>
+<line x1="620" y1="268" x2="690" y2="164" class="ln" marker-end="url(#b66-r)"/>
+<text x="665" y="216" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">entrega el aviso</text>
+<circle cx="692" cy="164" r="5" class="c-enl"/>
+<text x="692" y="154" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aplica</text>
+<text x="20" y="340" class="t t-s t-m" text-anchor="start">El aviso (hinted handoff) no cuenta como confirmación: con W = 2 hicieron falta n1 y n5. Sirve para que n4 se ponga al día sin esperar a una reparación completa.</text>
+</svg></div><figcaption><b><code>put(carrito:15)</code> con <code>n4</code> caído.</b> Cinco líneas de tiempo: <code>c1</code>, el coordinador <code>n1</code>, <code>n4</code> (caído), <code>n5</code> y <code>n2</code>. <code>c1</code> manda el <code>put</code> a <code>n1</code>, que lo aplica y lo copia a <code>n4</code> (el mensaje se pierde, ✕) y a <code>n5</code>. <code>n5</code> confirma; con <code>n1</code> son dos de tres, y <code>n1</code> contesta OK a <code>c1</code>. Después <code>n1</code> guarda en <code>n2</code> el dato con un aviso para <code>n4</code>. Cuando <code>n4</code> vuelve, <code>n2</code> se lo entrega y <code>n4</code> lo aplica.</figcaption></figure><div class="prose"><p>Qué ganamos y qué no, respecto de la versión 2:</p><ul><li><b>Capacidad.</b> Cada nodo guarda las claves de tres de cada cinco: con las 120 claves, entre 59 y 79 copias por nodo de las 360 que hay (lo ideal es 72). Los cinco nodos guardan <span class="math">5/3 \approx 1{,}67</span> veces lo que cabe en uno. Con más nodos la proporción mejora: es <span class="math">n/N</span>.</li><li><b>Carga.</b> Las escrituras de claves distintas van a grupos distintos de nodos.</li><li><b>Crecer.</b> Agregar <code>n6</code> mueve las claves que le tocan (60 de 120 reciben una réplica en <code>n6</code>) sin tocar al resto.</li><li><b>Fallas.</b> Si cae un nodo, cada clave conserva al menos dos réplicas y el quórum <span class="math">R = W = 2</span> sigue sirviendo. Si caen dos a la vez, algunas claves se quedan sin quórum: con <code>n2</code> y <code>n3</code> caídos, 36 de las 120 (30 %), entre ellas <code>puntos:2</code>, tienen una sola réplica viva; con <code>n4</code> y <code>n5</code>, 22 (18,3 %). <code>carrito:15</code>, con <code>n1</code>, <code>n4</code> y <code>n5</code>, pierde dos réplicas en el segundo caso.</li><li><b>Lo que sigue faltando.</b> Seguimos sin líder ni orden global; las lecturas con quórum no son linealizables (capítulo 5); y <code>puntos:2</code> y <code>puntos:15</code> ahora viven en grupos distintos de nodos, así que la transferencia de Simón Ríos a Cecilia Salazar es una operación entre dos particiones, que el capítulo 11 resuelve con confirmación en dos fases sobre grupos de Raft. Para <code>stock:3:14</code> hace falta el consenso del capítulo 9.</li></ul></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Particionar es partir el conjunto de claves en trozos y poner cada uno en un nodo distinto para crecer en capacidad y rendimiento; se combina con la replicación, que copia cada trozo. <b>Por rango</b> conserva el orden (consultas por rango baratas) pero arriesga puntos calientes; <b>por hash</b> reparte parejo y pierde el orden. Con <code>hash mod N</code>, agregar un nodo mueve casi todo (99 de 120 claves, 82,5 %); con <b>hashing consistente</b> solo se mueve la parte que le toca al nodo nuevo (alrededor de 1/6), porque las claves solo cambian de dueño a favor del nodo agregado, y los <b>nodos virtuales</b> parejan la carga. Rebalancear es transmitir los datos en segundo plano y cambiar el mapa de una sola vez. Una clave caliente no se arregla con más nodos: se parte en varias, si sus datos se pueden combinar, o se coordina. Y el mapa de dueños debe estar al alcance de quien manda una petición, con redirecciones para tolerar mapas viejos.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué <code>hash mod N</code> mueve el 82,5 % de las claves al pasar de 5 a 6 nodos, y cuánto sería lo ideal?</summary><p>Porque cambia el divisor, y casi todo resto cambia con él (en teoría se mueve <span class="math">n/(n+1) = 5/6</span>). Lo ideal es mover solo lo que le toca al nodo nuevo, <span class="math">1/6 \approx 16{,}7\,\%</span>, unas 20 de las 120 claves.</p></details><details><summary>En el anillo de <span class="math">V = 8</span>, ¿cuál es el dueño de <code>puntos:2</code> y cuáles son sus dos réplicas?</summary><p>Su dueño es <code>n2</code> (la primera ficha igual o mayor que 4.176.007.016, la de 4.264.839.985); sus réplicas son los siguientes nodos distintos del anillo: <code>n3</code> y <code>n5</code>.</p></details><details><summary>¿Por qué al agregar un nodo al anillo una clave nunca pasa de un nodo viejo a otro nodo viejo?</summary><p>Porque agregar un nodo solo inserta fichas nuevas. La primera ficha que una clave encuentra a partir de su <i>hash</i> o es la que ya encontraba o es una nueva, que es del nodo agregado (monotonía).</p></details><details><summary>¿Para qué sirven los nodos virtuales si el anillo ya reparte por <i>hash</i>?</summary><p>Con una sola ficha por nodo los tramos del círculo salen muy desiguales: con <span class="math">V = 1</span> y 120 claves, un nodo recibió 43 y otro 8. Con muchas fichas por nodo los tramos pequeños se promedian y la carga se empareja, y un nodo más potente puede recibir más fichas.</p></details><details><summary>Un contador de visitas recibe 30.000 incrementos por segundo y cada nodo aguanta 10.000. ¿Sirve agregar nodos? ¿Qué sí sirve?</summary><p>No: el <i>hash</i> lleva todos los incrementos de una clave al mismo nodo. Sirve partirla en <span class="math">K</span> claves con sufijo al azar, con <span class="math">K</span> de 8 a 16: cada una recibe de 1.875 a 3.750 por segundo y, en promedio, ningún nodo pasa de 10.000 aunque alguno reciba dos sufijos. Con <span class="math">K = 4</span> no alcanza: dos sufijos en un mismo nodo ya suman 15.000. Se suman al leer, porque un contador se puede combinar.</p></details><details><summary>¿Qué hace un cliente de Redis Cluster que recibe <code>-MOVED 3999 127.0.0.1:6381</code>?</summary><p>Actualiza su mapa (la ranura 3999 ahora es del nodo en esa dirección) y repite la petición contra ese nodo.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el <i>hashing</i> de encuentro (<i>rendezvous hashing</i> o HRW) y el <i>jump consistent hash</i> (Lamping y Veach, 2014), y cuándo se prefieren al anillo?<small>Pista: busca «rendezvous hashing highest random weight» y «jump consistent hash».</small></li><li>¿Por qué Cassandra bajó el número de fichas por nodo por omisión (<code>num_tokens</code>) en la versión 4.0, y qué cambia con un algoritmo de asignación de fichas?<small>Pista: busca «Cassandra num_tokens 16 allocate_tokens_for_keyspace».</small></li><li>En un sistema por rangos como CockroachDB, ¿qué criterios (tamaño, carga) disparan la partición de un rango y cómo se elige el nodo al que va la mitad nueva?<small>Pista: busca «CockroachDB range split load-based rebalancing».</small></li><li>¿Por qué Cassandra desaconseja los índices secundarios clásicos en columnas con muchos valores distintos y qué los reemplaza (vistas materializadas, índices SAI, <i>Storage-Attached Indexes</i>)?<small>Pista: busca «Cassandra secondary index SAI materialized views».</small></li><li>¿Qué pasa si la ventana de actividad del balanceador de MongoDB es corta frente al ritmo de ingreso de una clave de <i>shard</i> monótona?<small>Pista: busca «MongoDB shard key monotonically increasing balancer window».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.cs.princeton.edu/courses/archive/fall09/cos518/papers/chash.pdf" target="_blank" rel="noopener">Karger y otros, «Consistent Hashing and Random Trees» (1997) <small>el artículo original del <i>hashing</i> consistente, en inglés</small></a><a class="vid" href="https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf" target="_blank" rel="noopener">Dynamo: el almacén clave-valor de alta disponibilidad de Amazon <small>el particionado, los nodos virtuales y la lista de preferencia, en inglés</small></a><a class="vid" href="https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html" target="_blank" rel="noopener">Cassandra: Dynamo <small>el anillo, los nodos virtuales y la elección de réplicas, en inglés</small></a><a class="vid" href="https://research.google.com/archive/bigtable-osdi06.pdf" target="_blank" rel="noopener">Bigtable: un sistema de almacenamiento distribuido para datos estructurados <small>el particionado por rango con <i>tablets</i>, en inglés</small></a><a class="vid" href="https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/" target="_blank" rel="noopener">Especificación de Redis Cluster <small>las 16.384 ranuras, las etiquetas y las redirecciones <code>MOVED</code> y <code>ASK</code>, en inglés</small></a><a class="vid" href="https://www.mongodb.com/docs/manual/sharding/" target="_blank" rel="noopener">MongoDB: <i>sharding</i> <small>claves de <i>shard</i> por rango y por <i>hash</i>, <i>chunks</i> y balanceador, en inglés</small></a><a class="vid" href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann, <i>Designing Data-Intensive Applications</i> <small>el capítulo 6 trata el particionado con más detalle, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="06-lab-1"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+function murmur3(str){
+  const d=new TextEncoder().encode(str);let h=0;const c1=0xcc9e2d51,c2=0x1b873593;
+  const n=d.length>>2;
+  for(let i=0;i<n;i++){
+    let k=(d[4*i]|(d[4*i+1]<<8)|(d[4*i+2]<<16)|(d[4*i+3]<<24));
+    k=Math.imul(k,c1);k=(k<<15)|(k>>>17);k=Math.imul(k,c2);
+    h^=k;h=(h<<13)|(h>>>19);h=(Math.imul(h,5)+0xe6546b64)|0;
+  }
+  const t=n*4,r=d.length&3;let k=0;
+  if(r>=3)k^=d[t+2]<<16;
+  if(r>=2)k^=d[t+1]<<8;
+  if(r>=1){k^=d[t];k=Math.imul(k,c1);k=(k<<15)|(k>>>17);k=Math.imul(k,c2);h^=k;}
+  h^=d.length;h^=h>>>16;h=Math.imul(h,0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;
+  return h>>>0;
+}
+const TODOS=['n1','n2','n3','n4','n5','n6','n7','n8'];
+const COLOR={n1:'var(--c-fis)',n2:'var(--c-enl)',n3:'var(--c-red)',n4:'var(--c-tra)',n5:'var(--c-apl)',n6:'var(--ink)',n7:'var(--muted)',n8:'var(--warm)'};
+const CLAVES=[];for(let i=1;i<=60;i++)CLAVES.push('puntos:'+i);for(let i=1;i<=60;i++)CLAVES.push('carrito:'+i);
+const HASH=CLAVES.map(murmur3);
+let activos,antes,V,nota;
+function anillo(nodos,v){
+  const t=[];nodos.forEach(n=>{for(let i=0;i<v;i++)t.push([murmur3(n+'#'+i),n]);});
+  t.sort((a,b)=>a[0]-b[0]);return t;
+}
+function dueno(toks,h,cuantos){
+  let lo=0,hi=toks.length;while(lo<hi){const m=(lo+hi)>>1;if(toks[m][0]>=h)hi=m;else lo=m+1;}
+  const r=[];let i=lo%toks.length;
+  const dist=cuantos>1?new Set(toks.map(x=>x[1])).size:1;
+  while(r.length<cuantos&&r.length<dist){const n=toks[i%toks.length][1];if(r.indexOf(n)<0)r.push(n);i++;}
+  return r;
+}
+function lista(){return TODOS.filter(n=>activos.has(n));}
+function propietarios(nodos,v){const a=anillo(nodos,v);return HASH.map(h=>dueno(a,h,1)[0]);}
+function modN(nodos){return HASH.map(h=>nodos[h%nodos.length]);}
+function el(t,a,txt){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;$('#c6l1-svg').appendChild(e);return e;}
+function pct(x){return (100*x).toFixed(1).replace('.',',')+' %';}
+function botones(){
+  const tg=$('#c6l1-tg');tg.textContent='';
+  TODOS.forEach(n=>{const b=document.createElement('button');b.type='button';const on=activos.has(n);
+    b.setAttribute('aria-pressed',on?'true':'false');
+    const i=document.createElement('i');i.style.background=COLOR[n];b.appendChild(i);b.appendChild(document.createTextNode(n+(on?' · en el anillo':' · fuera')));
+    b.addEventListener('click',()=>alternar(n));tg.appendChild(b);});
+}
+function alternar(n){
+  if(activos.has(n)&&activos.size<=1){nota='El anillo necesita al menos un nodo.';pinta();return;}
+  antes={nodos:lista(),v:V};
+  if(activos.has(n))activos.delete(n);else activos.add(n);
+  nota={n:n,agregado:activos.has(n),antes:antes.nodos};
+  pinta();
+}
+function pinta(){
+  botones();
+  const s=$('#c6l1-svg');s.textContent='';
+  const nodos=lista(),toks=anillo(nodos,V),own=propietarios(nodos,V);
+  let movidas=new Set(),movAnillo=0,movMod=0,base=null;
+  if(nota&&typeof nota==='object'){
+    const nv=propietarios(antes.nodos,V);base=nv;
+    own.forEach((o,i)=>{if(o!==nv[i]){movidas.add(i);movAnillo++;}});
+    const mAntes=modN(antes.nodos),mAhora=modN(nodos);
+    mAhora.forEach((o,i)=>{if(o!==mAntes[i])movMod++;});
+  }
+  const cx=380,cy=190,R=150;
+  const P=(fr,r)=>{const a=2*Math.PI*fr;return [cx+r*Math.sin(a),cy-r*Math.cos(a)];};
+  let prev=toks[toks.length-1][0]-4294967296;
+  toks.forEach(([t,n])=>{
+    const a=P(prev/4294967296,R),b=P(t/4294967296,R),grande=(t-prev)/4294967296>.5?1:0;
+    el('path',{d:'M'+a[0].toFixed(1)+' '+a[1].toFixed(1)+' A'+R+' '+R+' 0 '+grande+' 1 '+b[0].toFixed(1)+' '+b[1].toFixed(1),fill:'none',stroke:COLOR[n],'stroke-width':16,opacity:.9});
+    prev=t;
+  });
+  toks.forEach(([t])=>{const a=P(t/4294967296,R-10),b=P(t/4294967296,R+10);el('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'var(--card)','stroke-width':1.5});});
+  el('text',{x:cx,y:cy-R-18,'text-anchor':'middle','font-size':11,fill:'var(--muted)'},'0');
+  HASH.forEach((h,i)=>{const p=P(h/4294967296,R-26);const mv=movidas.has(i);
+    el('circle',{cx:p[0],cy:p[1],r:mv?5:3.3,fill:COLOR[own[i]],stroke:mv?'var(--ink)':'none','stroke-width':mv?1.8:0});});
+  el('text',{x:cx,y:cy-6,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'var(--ink)'},nodos.length+' nodos · V = '+V);
+  el('text',{x:cx,y:cy+14,'text-anchor':'middle','font-size':12,fill:'var(--muted)'},toks.length+' fichas · 120 claves');
+  const carga={};nodos.forEach(n=>carga[n]=0);own.forEach(o=>carga[o]++);
+  let m='';
+  if(nota&&typeof nota==='object'){
+    const quien=nota.n,ideal=nota.agregado?1/nodos.length:1/nota.antes.length;
+    m=(nota.agregado?'Agregaste ':'Quitaste ')+quien+' ('+nota.antes.length+(nota.agregado?' a ':' a ')+nodos.length+' nodos). Con <b class="warn">hash mod N se mueven '+movMod+' de 120 claves ('+pct(movMod/120)+')</b>; con el <b class="ok">anillo (V = '+V+'), '+movAnillo+' ('+pct(movAnillo/120)+')</b>. Lo ideal es '+(nota.agregado?'1/'+nodos.length:'1/'+nota.antes.length)+' = '+pct(ideal)+'.';
+  }else if(typeof nota==='string'){m=nota;}
+  else m='Anillo con '+nodos.length+' nodos y V = '+V+'. Agrega n6 para ver cuántas claves se mueven.';
+  m+='<br>Claves por nodo con el anillo actual: '+nodos.map(n=>n+' '+carga[n]).join(', ')+'.';
+  const k=$('#c6l1-k').value.trim();
+  if(k){const h=murmur3(k);m+='<br><code>'+k.replace(/[<>&]/g,'')+'</code>: hash '+h+' (0x'+h.toString(16).toUpperCase().padStart(8,'0')+') → réplicas (N = 3): '+dueno(toks,h,3).join(', ')+'.';}
+  $('#c6l1-out').innerHTML='<span>'+m+'</span>';
+}
+function reinicia(){activos=new Set(['n1','n2','n3','n4','n5']);V=8;$('#c6l1-v').value='8';antes=null;nota=null;pinta();}
+$('#c6l1-v').addEventListener('change',e=>{V=+e.target.value;nota='Cambiaste V a '+V+': cada nodo tiene '+V+' fichas y el reparto del anillo es distinto. Agrega o quita un nodo para comparar.';pinta();});
+$('#c6l1-rs').addEventListener('click',reinicia);
+$('#c6l1-k').addEventListener('input',()=>pinta());
+reinicia();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="06-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const VS=[1,2,4,8,16,32,64,128,256];
+function murmur3(str){
+  const d=new TextEncoder().encode(str);let h=0;const c1=0xcc9e2d51,c2=0x1b873593;
+  const n=d.length>>2;
+  for(let i=0;i<n;i++){
+    let k=(d[4*i]|(d[4*i+1]<<8)|(d[4*i+2]<<16)|(d[4*i+3]<<24));
+    k=Math.imul(k,c1);k=(k<<15)|(k>>>17);k=Math.imul(k,c2);
+    h^=k;h=(h<<13)|(h>>>19);h=(Math.imul(h,5)+0xe6546b64)|0;
+  }
+  const t=n*4,r=d.length&3;let k=0;
+  if(r>=3)k^=d[t+2]<<16;
+  if(r>=2)k^=d[t+1]<<8;
+  if(r>=1){k^=d[t];k=Math.imul(k,c1);k=(k<<15)|(k>>>17);k=Math.imul(k,c2);h^=k;}
+  h^=d.length;h^=h>>>16;h=Math.imul(h,0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;
+  return h>>>0;
+}
+const NODOS=['n1','n2','n3','n4','n5'];
+const COLOR={n1:'var(--c-fis)',n2:'var(--c-enl)',n3:'var(--c-red)',n4:'var(--c-tra)',n5:'var(--c-apl)'};
+const cacheH={};
+function hashes(m){
+  if(cacheH[m])return cacheH[m];
+  const r=[];for(let i=1;i<=m;i++)r.push(murmur3('puntos:'+i));for(let i=1;i<=m;i++)r.push(murmur3('carrito:'+i));
+  cacheH[m]=r;return r;
+}
+function el(t,a,txt){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;$('#c6l2-svg').appendChild(e);return e;}
+function coma(x,d){return x.toFixed(d).replace('.',',');}
+function calcula(v,m){
+  const toks=[];NODOS.forEach(n=>{for(let i=0;i<v;i++)toks.push([murmur3(n+'#'+i),n]);});
+  toks.sort((a,b)=>a[0]-b[0]);
+  const hs=toks.map(t=>t[0]);
+  const claves={},arco={};NODOS.forEach(n=>{claves[n]=0;arco[n]=0;});
+  hashes(m).forEach(h=>{let lo=0,hi=hs.length;while(lo<hi){const k=(lo+hi)>>1;if(hs[k]>=h)hi=k;else lo=k+1;}claves[toks[lo%toks.length][1]]++;});
+  let prev=hs[hs.length-1]-4294967296;
+  toks.forEach(([t,n])=>{arco[n]+=(t-prev)/4294967296;prev=t;});
+  return {claves:claves,arco:arco,total:2*m};
+}
+function pinta(){
+  const v=VS[+$('#c6l2-v').value],m=+$('#c6l2-k').value;
+  $('#c6l2-v-o').textContent=v;
+  const r=calcula(v,m),s=$('#c6l2-svg');s.textContent='';
+  const tot=r.total,prom=tot/5;
+  const mxC=Math.max.apply(null,NODOS.map(n=>r.claves[n])),mnC=Math.min.apply(null,NODOS.map(n=>r.claves[n]));
+  const mxA=Math.max.apply(null,NODOS.map(n=>r.arco[n])),mnA=Math.min.apply(null,NODOS.map(n=>r.arco[n]));
+  const escC=Math.max(mxC,prom)*1.15,escA=Math.max(mxA,.2)*1.15;
+  el('text',{x:20,y:20,'font-size':11,'font-weight':700,fill:'var(--muted)','letter-spacing':'.06em'},'CLAVES QUE RECIBE CADA NODO ('+tot.toLocaleString('es')+' EN TOTAL)');
+  el('text',{x:420,y:20,'font-size':11,'font-weight':700,fill:'var(--muted)','letter-spacing':'.06em'},'PARTE DEL ANILLO QUE LE TOCA');
+  const x0=56,w=290,x1=456,w1=250;
+  NODOS.forEach((n,i)=>{
+    const y=40+i*44;
+    el('text',{x:x0-10,y:y+22,'text-anchor':'end','font-size':13,'font-weight':700,fill:'var(--ink)'},n);
+    el('rect',{x:x0,y:y,width:w*r.claves[n]/escC,height:30,rx:4,fill:COLOR[n],opacity:.85});
+    el('text',{x:x0+w*r.claves[n]/escC+6,y:y+20,'font-size':12,'font-family':'var(--f-mono)',fill:'var(--ink)'},r.claves[n]);
+    el('text',{x:x1-10,y:y+22,'text-anchor':'end','font-size':13,'font-weight':700,fill:'var(--ink)'},n);
+    el('rect',{x:x1,y:y,width:w1*r.arco[n]/escA,height:30,rx:4,fill:COLOR[n],opacity:.85});
+    el('text',{x:x1+w1*r.arco[n]/escA+6,y:y+20,'font-size':12,'font-family':'var(--f-mono)',fill:'var(--ink)'},coma(100*r.arco[n],1)+' %');
+  });
+  const xp=x0+w*prom/escC,xa=x1+w1*.2/escA;
+  el('line',{x1:xp,y1:34,x2:xp,y2:258,stroke:'var(--accent)','stroke-width':2,'stroke-dasharray':'5 4'});
+  el('line',{x1:xa,y1:34,x2:xa,y2:258,stroke:'var(--accent)','stroke-width':2,'stroke-dasharray':'5 4'});
+  el('text',{x:xp,y:266,'text-anchor':'middle','font-size':11,fill:'var(--accent)','font-weight':700},'perfecto: '+coma(prom,prom%1?1:0));
+  el('text',{x:xa,y:266,'text-anchor':'middle','font-size':11,fill:'var(--accent)','font-weight':700},'perfecto: 20 %');
+  const razon=mxC/prom,razonA=mxA/.2;
+  const t='V = '+v+' ('+(5*v)+' fichas), '+tot.toLocaleString('es')+' claves: el nodo más cargado recibe <b class="'+(razon>1.3?'warn':'ok')+'">'+coma(razon,2)+' veces el promedio</b> y el menos cargado, '+coma(mnC/prom,2)+'. Por tramos del anillo, el mayor es '+coma(razonA,2)+' veces el reparto perfecto y el menor, '+coma(mnA/.2,2)+'.'+(m===60&&v===8?' Con tan pocas claves el azar de la muestra pesa: sube el número de claves para ver la tendencia.':'');
+  $('#c6l2-out').innerHTML='<span>'+t+'</span>';
+}
+$('#c6l2-v').addEventListener('input',pinta);
+$('#c6l2-k').addEventListener('change',pinta);
+[['a1',0],['a8',3],['a64',6],['a256',8]].forEach(([id,i])=>$('#c6l2-'+id).addEventListener('click',()=>{$('#c6l2-v').value=i;pinta();}));
+pinta();
+})();
+</script>
+</body>
+</html>

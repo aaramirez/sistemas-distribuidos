@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sistemas reales · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="sistemas-reales">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 13 DE 14</span><h1>Sistemas reales: almacenamiento, coordinación y procesamiento</h1><p class="lede">Doce capítulos de piezas sueltas: relojes, quórums, consenso, particiones. Este capítulo abre los artículos y los sistemas que de verdad corren detrás de un buscador, una red social o un clúster de contenedores, y los lee con esas piezas. GFS reparte archivos con un maestro; Dynamo y Cassandra replican sin líder sobre un anillo; Bigtable y Spanner parten por rango y ponen consenso en cada partición; ZooKeeper y etcd guardan los cerrojos y las elecciones de líder; MapReduce lleva el cómputo a los datos y repite lo que falla. Al final, la pregunta incómoda: ¿cómo se comprueba que uno de estos sistemas es correcto? Con historiales, fallas inyectadas, un verificador de linealizabilidad y especificaciones que se pueden revisar.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Sistemas de archivos distribuidos: GFS y HDFS, el maestro y los fragmentos</h2><div class="prose"><p>Un buen punto de partida es el que usó Google en 2003 con <b>GFS</b> (<i>Google File System</i>, sistema de archivos de Google; Ghemawat, Gobioff y Leung, 2003). Su problema era concreto: archivos enormes (gigabytes), escritos casi siempre añadiendo al final y leídos de corrido, en miles de máquinas baratas donde <b>siempre hay alguna rota</b>. Las decisiones de diseño se leen como una lista de las ideas del curso.</p><p><b>Particionar.</b> Cada archivo se corta en <b>fragmentos</b> (<i>chunks</i>) de 64 MB, mucho más que los bloques de un disco, para que el mapa de «qué fragmento está dónde» sea pequeño. <b>Replicar.</b> Cada fragmento se guarda en tres <b>servidores de fragmentos</b> (<i>chunkservers</i>) por omisión, como el N = 3 del <a href="05-replicacion.html">capítulo 5</a>. <b>Coordinar.</b> Un único <b>maestro</b> (<i>master</i>) guarda en memoria los metadatos: los nombres de archivo, qué fragmentos forman cada uno y dónde viven sus réplicas. Los cambios de metadatos se anotan en un registro de operaciones que se replica en otras máquinas, y los servidores de fragmentos le informan al maestro lo que tienen mediante mensajes periódicos de latido (<i>HeartBeat</i>, el detector de fallas del <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a>).</p></div><div class="analogia"><b>Imagínalo así</b><p>El maestro de GFS es el bibliotecario que lleva el catálogo, no el que lleva los libros. Tú le preguntas «¿dónde está el tomo 7?», te dice «estantería 4 de la sede norte», y vas tú mismo a buscarlo. El bibliotecario no ve pasar ningún libro: por eso una sola persona atiende a miles de lectores sin convertirse en cuello de botella.</p></div><div class="prose"><p>La figura sigue una escritura. Lo importante es lo que el maestro <b>no</b> hace: no ve los datos, no los copia ni los ordena. Solo responde quién es el <b>primario</b>, la réplica a la que concede un <b>arriendo</b> (<i>lease</i>, permiso por tiempo limitado) de 60 segundos renovable. El primario es el que fija el orden de las escrituras sobre ese fragmento, y por eso no hace falta consenso en cada una: el orden lo decide una sola máquina mientras dura su arriendo. Es la replicación con líder del capítulo 5, con el líder por fragmento y no para todo el sistema.</p></div><figure class="fig fig-flujo" id="13-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 520" style="min-width:760px" role="img" aria-label="Escritura en GFS, un diagrama espacio-tiempo con cinco líneas: el cliente c1, el maestro y tres servidores de fragmentos n2 (primario), n4 y n5. 1: c1 pregunta al maestro dónde está el fragmento. 2: el maestro responde con el primario y las réplicas. 3: c1 envía los datos a la réplica más cercana, n4, que los reenvía en cadena a n5 y esta al primario n2. 4: c1 envía la orden de escribir al primario. 5: el primario fija un número de serie y se lo pasa a los secundarios. 6: los secundarios responden. 7: el primario confirma a c1. El maestro solo participa en los pasos 1 y 2." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b131-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b131-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b131-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b131-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b131-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b131-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b131-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">ESCRITURA EN GFS: EL MAESTRO DA LA DIRECCIÓN Y SE APARTA; LOS DATOS VAN DIRECTO A LOS SERVIDORES</text>
+<text x="20" y="74" class="t t-b" text-anchor="start">c1</text>
+<text x="20" y="88" class="t t-xs t-m" text-anchor="start">el cliente</text>
+<line x1="130" y1="70" x2="880" y2="70" class="vida" />
+<text x="20" y="139" class="t t-b" text-anchor="start">maestro</text>
+<text x="20" y="153" class="t t-xs t-m" text-anchor="start">metadatos</text>
+<line x1="130" y1="135" x2="880" y2="135" class="vida" />
+<text x="20" y="209" class="t t-b" text-anchor="start">n2</text>
+<text x="20" y="223" class="t t-xs t-m" text-anchor="start">primario (arriendo)</text>
+<line x1="130" y1="205" x2="880" y2="205" class="vida" />
+<text x="20" y="269" class="t t-b" text-anchor="start">n4</text>
+<text x="20" y="283" class="t t-xs t-m" text-anchor="start">secundario</text>
+<line x1="130" y1="265" x2="880" y2="265" class="vida" />
+<text x="20" y="329" class="t t-b" text-anchor="start">n5</text>
+<text x="20" y="343" class="t t-xs t-m" text-anchor="start">secundario</text>
+<line x1="130" y1="325" x2="880" y2="325" class="vida" />
+<line x1="150" y1="70" x2="205" y2="135" class="ln s-red" marker-end="url(#b131-red)" />
+<circle cx="165" cy="112" r="9" class="k-warm"/>
+<text x="165" y="116" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<line x1="225" y1="135" x2="280" y2="70" class="ln s-red" marker-end="url(#b131-red)" />
+<circle cx="268" cy="112" r="9" class="k-warm"/>
+<text x="268" y="116" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<line x1="320" y1="70" x2="395" y2="265" class="ln s-tra ln-d" marker-end="url(#b131-tra)" />
+<line x1="405" y1="265" x2="440" y2="325" class="ln s-tra ln-d" marker-end="url(#b131-tra)" />
+<line x1="450" y1="325" x2="492" y2="205" class="ln s-tra ln-d" marker-end="url(#b131-tra)" />
+<circle cx="335" cy="110" r="9" class="k-warm"/>
+<text x="335" y="114" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">3</text>
+<line x1="470" y1="70" x2="520" y2="205" class="ln s-red" marker-end="url(#b131-red)" />
+<circle cx="485" cy="120" r="9" class="k-warm"/>
+<text x="485" y="124" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">4</text>
+<line x1="550" y1="205" x2="600" y2="265" class="ln s-enl" marker-end="url(#b131-enl)" />
+<line x1="550" y1="205" x2="620" y2="325" class="ln s-enl" marker-end="url(#b131-enl)" />
+<circle cx="565" cy="235" r="9" class="k-warm"/>
+<text x="565" y="239" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<line x1="640" y1="265" x2="690" y2="205" class="ln s-enl" marker-end="url(#b131-enl)" />
+<line x1="660" y1="325" x2="710" y2="205" class="ln s-enl" marker-end="url(#b131-enl)" />
+<circle cx="690" cy="258" r="9" class="k-warm"/>
+<text x="690" y="262" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<line x1="740" y1="205" x2="800" y2="70" class="ln s-red" marker-end="url(#b131-red)" />
+<circle cx="780" cy="120" r="9" class="k-warm"/>
+<text x="780" y="124" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">7</text>
+<circle cx="150" cy="70" r="4" class="k-red"/>
+<circle cx="280" cy="70" r="4" class="k-red"/>
+<circle cx="320" cy="70" r="4" class="k-red"/>
+<circle cx="470" cy="70" r="4" class="k-red"/>
+<circle cx="800" cy="70" r="4" class="k-red"/>
+<circle cx="205" cy="135" r="4" class="k-red"/>
+<circle cx="225" cy="135" r="4" class="k-red"/>
+<circle cx="520" cy="205" r="4" class="k-red"/>
+<circle cx="550" cy="205" r="4" class="k-red"/>
+<circle cx="710" cy="205" r="4" class="k-red"/>
+<circle cx="740" cy="205" r="4" class="k-red"/>
+<circle cx="600" cy="265" r="4" class="k-red"/>
+<circle cx="640" cy="265" r="4" class="k-red"/>
+<circle cx="620" cy="325" r="4" class="k-red"/>
+<circle cx="660" cy="325" r="4" class="k-red"/>
+<rect x="520" y="108" width="240" height="40" rx="6" class="caja" />
+<text x="640.0" y="124.5" class="t t-s t-b" text-anchor="middle">El maestro no ve los datos</text>
+<text x="640.0" y="139.5" class="t t-s" text-anchor="middle">solo nombres, fragmentos y réplicas</text>
+<circle cx="29" cy="371" r="9" class="k-red"/>
+<text x="29" y="375" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<text x="46" y="375" class="t t-s" text-anchor="start">El cliente pregunta al maestro qué fragmento toca y dónde viven sus réplicas</text>
+<circle cx="29" cy="388" r="9" class="k-red"/>
+<text x="29" y="392" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<text x="46" y="392" class="t t-s" text-anchor="start">El maestro responde: primario n2 (tiene un arriendo de 60 s renovable), réplicas n4 y n5</text>
+<circle cx="29" cy="405" r="9" class="k-red"/>
+<text x="29" y="409" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">3</text>
+<text x="46" y="409" class="t t-s" text-anchor="start">Los datos van a la réplica más cercana (n4) y se reenvían en cadena a n5 y n2 (punteado: aún sin aplicar)</text>
+<circle cx="29" cy="422" r="9" class="k-red"/>
+<text x="29" y="426" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">4</text>
+<text x="46" y="426" class="t t-s" text-anchor="start">El cliente pide al primario que los escriba</text>
+<circle cx="29" cy="439" r="9" class="k-red"/>
+<text x="29" y="443" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<text x="46" y="443" class="t t-s" text-anchor="start">El primario les da un número de serie y ordena a los secundarios aplicarlos en ese orden</text>
+<circle cx="29" cy="456" r="9" class="k-red"/>
+<text x="29" y="460" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<text x="46" y="460" class="t t-s" text-anchor="start">Los secundarios avisan que terminaron</text>
+<circle cx="29" cy="473" r="9" class="k-red"/>
+<text x="29" y="477" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">7</text>
+<text x="46" y="477" class="t t-s" text-anchor="start">El primario responde al cliente; si algún secundario falló, el cliente reintenta</text>
+</svg></div><figcaption><b>Escritura en GFS.</b> Cinco líneas, una por proceso, con el tiempo hacia la derecha: el cliente <code>c1</code>, el maestro y tres servidores de fragmentos (<code>n2</code> es el primario). ① <code>c1</code> pregunta al maestro; ② el maestro responde primario y réplicas; ③ <code>c1</code> envía los datos a la réplica más cercana (<code>n4</code>), que los reenvía en cadena a <code>n5</code> y esta a <code>n2</code> (punteado: todavía no se aplican); ④ pide la escritura al primario; ⑤ el primario asigna un número de serie y lo pasa a los secundarios; ⑥ ellos responden; ⑦ el primario confirma. El maestro solo aparece en ①②. Debajo de la figura, cada paso con su texto.</figcaption></figure><div class="prose"><p>Un detalle revela cuánto cede GFS a cambio de simplicidad: el modelo de consistencia es <b>relajado</b>. La operación estrella, añadir un registro al final (<i>record append</i>), garantiza que el dato queda escrito <b>al menos una vez</b> de forma atómica, pero puede haber duplicados y relleno entre registros. Las aplicaciones lo toleran escribiendo registros con identificador y sumas de verificación y filtrando repetidos al leer: es la idempotencia del <a href="01-que-es-un-sistema-distribuido.html">capítulo 1</a> puesta en el formato del archivo. El maestro único es, a la vez, la virtud (metadatos fáciles de razonar) y el riesgo.</p><p><b>HDFS</b> (<i>Hadoop Distributed File System</i>), el sistema de archivos de Hadoop, copió la arquitectura con otros nombres: el <b>NameNode</b> hace de maestro, los <b>DataNodes</b> guardan <b>bloques</b> de 128 MB por omisión, replicados tres veces. Su política de colocación pone una réplica en el nodo que escribe y las otras dos en un mismo <i>rack</i> distinto (el armario que agrupa servidores con un mismo punto de red), para que la caída de un rack entero no se lleve las tres. Su punto débil histórico fue el mismo, un NameNode caído dejaba el sistema sin nombres, y se arregló con una pareja activo-pasivo cuyo cambio lo decide un servicio de coordinación con consenso (sección 4).</p></div></section>
+<section><h2>Dynamo y Cassandra: sin líder, <i>hashing</i> consistente y relojes vectoriales</h2><div class="prose"><p>Si GFS es el sistema con jefe, <b>Dynamo</b> (DeCandia y otros, 2007) es su opuesto. Amazon necesitaba un almacén para cosas como el carrito de compras, donde lo inaceptable no es un dato levemente viejo sino <b>rechazar una escritura</b>. Cuenta el artículo que el objetivo era responder dentro de 300 ms para el 99,9 % de las peticiones, y que para lograrlo cede la consistencia fuerte. Cada decisión es una pieza del curso.</p><ul><li><b>Particionado:</b> <i>hashing</i> consistente con nodos virtuales (<a href="06-particionado.html">capítulo 6</a>). Cada clave tiene una <b>lista de preferencia</b> (<i>preference list</i>): los siguientes nodos distintos del anillo.</li><li><b>Replicación sin líder:</b> cualquier réplica de la lista acepta escrituras. Se configuran N, R y W, y la combinación típica del artículo es (3, 2, 2): el quórum del <a href="05-replicacion.html">capítulo 5</a>.</li><li><b>Versiones:</b> cada valor lleva un <b>reloj vectorial</b> (<a href="03-tiempo-y-relojes.html">capítulo 3</a>). Si dos escrituras son concurrentes, Dynamo no elige: devuelve <b>las dos</b> («hermanas») y la aplicación las reúne. En el carrito, la reunión es la unión de los productos, con el defecto conocido de que un producto quitado puede reaparecer: es un <b>CRDT</b> (<i>Conflict-free Replicated Data Type</i>, tipo de dato replicado sin conflictos) de conjunto sin marcas, el problema del <a href="12-crdt.html">capítulo 12</a>.</li><li><b>Disponibilidad ante fallas:</b> un <b>cuórum laxo</b> (<i>sloppy quorum</i>) cuenta como réplicas a los primeros nodos <i>sanos</i> del anillo, no solo a los de la lista. Si el dueño está caído, otro guarda la escritura con una pista (<i>hinted handoff</i>) y se la entrega cuando vuelve.</li><li><b>Reparación:</b> lectura con reparación y <b>antientropía</b> con árboles de Merkle, que comparan réplicas sin enviar los datos.</li><li><b>Membresía:</b> un protocolo de rumor (<i>gossip</i>, <a href="04-difusion-y-estado-global.html">capítulo 4</a>) para saber quién está vivo, sin servidor central.</li></ul></div><figure class="fig fig-esquema" id="13-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 490" style="min-width:760px" role="img" aria-label="Anillo de hashing consistente de cinco nodos con 8 fichas cada uno (40 fichas). La clave stock:3:14 tiene hash 2283846615 y cae entre dos fichas; yendo en el sentido de las agujas del reloj, sus tres réplicas son n3, n5 y n1, que forman su lista de preferencia con N igual a 3. A la derecha, las ideas de Dynamo: quórum con N 3, R 2, W 2, relojes vectoriales, escritura de respaldo con pista, árboles de Merkle y rumor para la membresía." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b132-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b132-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b132-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b132-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b132-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b132-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b132-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">DYNAMO Y CASSANDRA: UN ANILLO, UNA LISTA DE PREFERENCIA POR CLAVE</text>
+<circle cx="250" cy="215" r="140" class="ln" style="fill:none"/>
+<path d="M222.3 352.2 A140 140 0 0 1 114.4 249.8" class="ln s-warm" style="fill:none;stroke-width:4"/>
+<circle cx="285.8" cy="79.6" r="6" class="k-enl"/>
+<circle cx="312.4" cy="89.7" r="6" class="k-apl"/>
+<circle cx="317.0" cy="92.1" r="6" class="k-apl"/>
+<circle cx="318.6" cy="92.9" r="6" class="k-tra"/>
+<circle cx="333.7" cy="102.8" r="6" class="k-red"/>
+<circle cx="336.6" cy="105.0" r="6" class="k-apl"/>
+<circle cx="348.3" cy="115.3" r="6" class="k-red"/>
+<circle cx="361.5" cy="130.4" r="6" class="k-fis"/>
+<circle cx="363.1" cy="132.5" r="6" class="k-enl"/>
+<circle cx="385.8" cy="181.1" r="6" class="k-fis"/>
+<circle cx="389.9" cy="209.4" r="6" class="k-fis"/>
+<circle cx="388.9" cy="232.5" r="6" class="k-red"/>
+<circle cx="387.1" cy="243.5" r="6" class="k-fis"/>
+<circle cx="378.7" cy="270.1" r="6" class="k-red"/>
+<circle cx="348.0" cy="314.9" r="6" class="k-tra"/>
+<circle cx="337.7" cy="324.1" r="6" class="k-enl"/>
+<circle cx="337.5" cy="324.3" r="6" class="k-apl"/>
+<circle cx="337.5" cy="324.3" r="6" class="k-red"/>
+<circle cx="322.2" cy="334.9" r="6" class="k-tra"/>
+<circle cx="264.6" cy="354.2" r="6" class="k-enl"/>
+<circle cx="253.4" cy="355.0" r="6" class="k-red"/>
+<circle cx="253.0" cy="355.0" r="6" class="k-tra"/>
+<circle cx="238.3" cy="354.5" r="6" class="k-enl"/>
+<circle cx="231.2" cy="353.7" r="6" class="k-fis"/>
+<circle cx="196.0" cy="344.2" r="6" class="k-fis"/>
+<circle cx="171.2" cy="330.7" r="6" class="k-apl"/>
+<circle cx="133.9" cy="293.2" r="6" class="k-apl"/>
+<circle cx="121.0" cy="269.5" r="6" class="k-fis"/>
+<circle cx="114.4" cy="249.8" r="6" class="k-red"/>
+<circle cx="110.6" cy="228.4" r="6" class="k-tra"/>
+<circle cx="110.5" cy="202.6" r="6" class="k-red"/>
+<circle cx="110.7" cy="200.8" r="6" class="k-apl"/>
+<circle cx="112.8" cy="187.3" r="6" class="k-enl"/>
+<circle cx="164.5" cy="104.1" r="6" class="k-enl"/>
+<circle cx="167.9" cy="101.6" r="6" class="k-tra"/>
+<circle cx="207.4" cy="81.6" r="6" class="k-tra"/>
+<circle cx="222.2" cy="77.8" r="6" class="k-tra"/>
+<circle cx="243.8" cy="75.1" r="6" class="k-enl"/>
+<circle cx="244.2" cy="75.1" r="6" class="k-fis"/>
+<circle cx="245.5" cy="75.1" r="6" class="k-apl"/>
+<line x1="214.3" y1="391.4" x2="223.8" y2="344.4" class="ln s-warm" marker-end="url(#b132-warm)" />
+<text x="208.3" y="407.4" class="t t-s t-b k-warm" text-anchor="end">stock:3:14</text>
+<text x="208.3" y="422.4" class="t t-xs t-m" text-anchor="end">murmur3 = 2 283 846 615</text>
+<text x="181.5" y="368.5" class="t t-s t-b" text-anchor="end">1.º n3</text>
+<text x="152.8" y="352.9" class="t t-s t-b" text-anchor="end">2.º n5</text>
+<text x="87.1" y="259.2" class="t t-s t-b" text-anchor="end">3.º n1</text>
+<text x="250" y="209" class="t t-b" text-anchor="middle">40 fichas</text>
+<text x="250" y="227" class="t t-s t-m" text-anchor="middle">5 nodos × 8</text>
+<text x="250" y="245" class="t t-xs t-m" text-anchor="middle">sentido de las agujas</text>
+<text x="250" y="258" class="t t-xs t-m" text-anchor="middle">del reloj</text>
+<circle cx="40" cy="470" r="6" class="k-red"/>
+<text x="52" y="474" class="t t-s" text-anchor="start">n1</text>
+<circle cx="86" cy="470" r="6" class="k-enl"/>
+<text x="98" y="474" class="t t-s" text-anchor="start">n2</text>
+<circle cx="132" cy="470" r="6" class="k-fis"/>
+<text x="144" y="474" class="t t-s" text-anchor="start">n3</text>
+<circle cx="178" cy="470" r="6" class="k-tra"/>
+<text x="190" y="474" class="t t-s" text-anchor="start">n4</text>
+<circle cx="224" cy="470" r="6" class="k-apl"/>
+<text x="236" y="474" class="t t-s" text-anchor="start">n5</text>
+<rect x="470" y="60" width="410" height="66" rx="8" class="c-fis" />
+<text x="482" y="80" class="t t-b" text-anchor="start">Lista de preferencia</text>
+<text x="482" y="98" class="t t-s" text-anchor="start">stock:3:14 → n3, n5, n1</text>
+<text x="482" y="113" class="t t-s" text-anchor="start">las N = 3 fichas siguientes de nodos distintos</text>
+<rect x="470" y="136" width="410" height="66" rx="8" class="c-red" />
+<text x="482" y="156" class="t t-b" text-anchor="start">Quórum sin líder</text>
+<text x="482" y="174" class="t t-s" text-anchor="start">N = 3, R = 2, W = 2 (valor típico de Dynamo)</text>
+<text x="482" y="189" class="t t-s" text-anchor="start">R + W &gt; N: lectura y escritura se tocan</text>
+<rect x="470" y="212" width="410" height="66" rx="8" class="c-tra" />
+<text x="482" y="232" class="t t-b" text-anchor="start">Versiones y conflictos</text>
+<text x="482" y="250" class="t t-s" text-anchor="start">reloj vectorial por valor; si dos son concurrentes,</text>
+<text x="482" y="265" class="t t-s" text-anchor="start">la aplicación recibe las dos y las reúne</text>
+<rect x="470" y="288" width="410" height="66" rx="8" class="c-enl" />
+<text x="482" y="308" class="t t-b" text-anchor="start">Nodo caído, red partida</text>
+<text x="482" y="326" class="t t-s" text-anchor="start">cuórum laxo: otro nodo guarda la escritura con una</text>
+<text x="482" y="341" class="t t-s" text-anchor="start">pista y la entrega cuando el dueño vuelve</text>
+<rect x="470" y="364" width="410" height="66" rx="8" class="c-apl" />
+<text x="482" y="384" class="t t-b" text-anchor="start">Reparación y membresía</text>
+<text x="482" y="402" class="t t-s" text-anchor="start">árboles de Merkle para comparar réplicas;</text>
+<text x="482" y="417" class="t t-s" text-anchor="start">rumor (gossip) para saber quién está vivo</text>
+</svg></div><figcaption><b>El anillo de Dynamo y Cassandra con las cifras del curso.</b> Cinco nodos con 8 fichas cada uno (40 puntos de color sobre el círculo). La clave <code>stock:3:14</code> tiene <code>murmur3</code> = 2 283 846 615; avanzando en el sentido de las agujas del reloj, las tres primeras fichas de nodos distintos son de <code>n3</code>, <code>n5</code> y <code>n1</code>: su lista de preferencia con N = 3. A la derecha, cinco ideas del artículo de Dynamo y la pieza del curso que corresponde a cada una.</figcaption></figure><div class="prose"><p><b>Cassandra</b> (Facebook, 2008; hoy de Apache) heredó la arquitectura de Dynamo y el modelo de datos de Bigtable (lo viste del lado del modelado en <a href="https://aaramirez.github.io/bases-de-datos/13-bases-nosql.html" target="_blank" rel="noopener">Bases de datos</a>). Su <b>particionador</b> por omisión calcula la posición de cada clave con una variante de MurmurHash3, de la misma familia que la función del almacén de este curso, y cada operación elige su nivel de consistencia: <code>ONE</code>, <code>QUORUM</code> o <code>ALL</code>. Con tres réplicas, <code>QUORUM</code> al escribir y al leer cumple R + W &gt; N. Pero Cassandra se aparta de Dynamo en algo importante: en vez de relojes vectoriales y hermanas, resuelve los conflictos <b>por celda con la marca de tiempo más grande</b>, el «el último que escribe gana» del <a href="03-tiempo-y-relojes.html">capítulo 3</a>, con todos sus peligros si los relojes de las máquinas difieren. Para las pocas operaciones que necesitan algo más fuerte (insertar si no existe, por ejemplo) ofrece transacciones ligeras que ejecutan una ronda de Paxos por clave (capítulo 8).</p></div></section>
+<section><h2>Bigtable y Spanner: particiones por rango y consenso por partición</h2><div class="prose"><p><b>Bigtable</b> (Chang y otros, 2006) ofrece un modelo distinto: una tabla enorme y dispersa que es, en esencia, un mapa ordenado de (fila, columna, marca de tiempo) a bytes. Las filas se guardan <b>en orden de clave</b>, así que una consulta por rango (todas las filas entre <code>a</code> y <code>f</code>) lee un tramo contiguo. Para repartirlas se cortan por rango en <b>tablets</b> de unos 100 a 200 MB; cada tablet la sirve un solo <b>servidor de tablets</b>, y la durabilidad no la resuelve Bigtable sino GFS, donde guarda sus archivos ordenados y su registro. Dos decisiones merecen atención:</p><ul><li>Un tablet vive en <b>un solo servidor a la vez</b>. No hay réplicas del servicio de lectura que acuerden entre sí; si el servidor cae, otro toma el tablet y reconstruye su estado desde GFS. Eso es sencillo, pero deja una ventana de indisponibilidad.</li><li>La pregunta «¿quién es el único dueño de este tablet?» se resuelve con <b>Chubby</b>, un servicio de cerrojos replicado con Paxos (cinco réplicas). Un servidor de tablets vive mientras conserva su cerrojo en Chubby; el maestro de Bigtable, elegido también mediante Chubby, reparte tablets. La coordinación sale del camino de los datos, como en GFS.</li></ul><p><b>Spanner</b> (Corbett y otros, 2012) da el paso siguiente: pone un <b>grupo de consenso por partición</b>. Cada tablet se replica con una máquina de estado Paxos (<a href="08-consenso-y-paxos.html">capítulo 8</a>): las lecturas y escrituras de una partición están linealizadas por su grupo, y los datos sobreviven a la caída de una réplica sin perderse, con una pausa breve mientras el grupo elige otro líder (en el artículo, el arriendo del líder dura 10 s), mientras haya mayoría. Cuando una transacción toca dos particiones, los líderes de los grupos hacen una <b>confirmación en dos fases</b> (<i>two-phase commit</i>, 2PC) y la decisión del coordinador queda replicada en su propio grupo, para que no sea un punto único de falla. Y para ordenar transacciones en todo el planeta usa <b>TrueTime</b>, la interfaz de reloj con incertidumbre acotada: según el artículo, el error ε es típicamente de unos 4 ms, en una curva en dientes de sierra entre 1 y 7 ms, y cada transacción de escritura espera ese intervalo antes de confirmar (<b>espera de confirmación</b>, <i>commit wait</i>). Todo el mecanismo está en el <a href="11-transacciones-distribuidas.html">capítulo 11</a>; aquí basta ver que es la misma estructura que construimos con el almacén versión 5: particiones A y B, cada una un grupo Raft de tres nodos que comparten máquinas.</p></div><figure class="fig fig-arquitectura" id="13-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Dos formas de repartir y replicar. A la izquierda, Bigtable: las filas ordenadas se cortan por rango en tablets (a a f, f a m, m a z) que sirven tres servidores de tablets, guardan sus archivos en GFS y se coordinan con Chubby, un servicio de consenso. A la derecha, Spanner y los sistemas como CockroachDB o TiKV: cada partición es un grupo de consenso con tres réplicas, la partición A con líder n2 en n2, n3 y n5, y la B con líder n1 en n1, n5 y n3, y una transacción entre las dos usa confirmación en dos fases entre los líderes." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b133-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b133-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b133-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b133-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b133-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b133-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b133-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">PARTICIONES POR RANGO, Y UN GRUPO DE CONSENSO POR PARTICIÓN</text>
+<text x="210" y="52" class="t t-b" text-anchor="middle">Bigtable (2006)</text>
+<text x="660" y="52" class="t t-b" text-anchor="middle">Spanner (2012) y descendientes</text>
+<line x1="450" y1="40" x2="450" y2="410" class="vida" />
+<text x="30" y="82" class="t t-s t-m" text-anchor="start">filas ordenadas por clave:</text>
+<rect x="30" y="92" width="120" height="32" rx="6" class="c-red" />
+<text x="90.0" y="112.0" class="t t-s t-b" text-anchor="middle">tablet a … f</text>
+<line x1="90" y1="124" x2="90" y2="150" class="ln" marker-end="url(#b133-m)" />
+<rect x="30" y="152" width="120" height="40" rx="6" class="c-red" />
+<text x="90.0" y="176.0" class="t t-s t-b" text-anchor="middle">servidor 1</text>
+<line x1="90" y1="192" x2="90" y2="232" class="ln ln-d" marker-end="url(#b133-m)" />
+<rect x="160" y="92" width="120" height="32" rx="6" class="c-enl" />
+<text x="220.0" y="112.0" class="t t-s t-b" text-anchor="middle">tablet f … m</text>
+<line x1="220" y1="124" x2="220" y2="150" class="ln" marker-end="url(#b133-m)" />
+<rect x="160" y="152" width="120" height="40" rx="6" class="c-enl" />
+<text x="220.0" y="176.0" class="t t-s t-b" text-anchor="middle">servidor 2</text>
+<line x1="220" y1="192" x2="220" y2="232" class="ln ln-d" marker-end="url(#b133-m)" />
+<rect x="290" y="92" width="120" height="32" rx="6" class="c-tra" />
+<text x="350.0" y="112.0" class="t t-s t-b" text-anchor="middle">tablet m … z</text>
+<line x1="350" y1="124" x2="350" y2="150" class="ln" marker-end="url(#b133-m)" />
+<rect x="290" y="152" width="120" height="40" rx="6" class="c-tra" />
+<text x="350.0" y="176.0" class="t t-s t-b" text-anchor="middle">servidor 3</text>
+<line x1="350" y1="192" x2="350" y2="232" class="ln ln-d" marker-end="url(#b133-m)" />
+<rect x="30" y="234" width="380" height="34" rx="6" class="c-fis" />
+<text x="220.0" y="255.0" class="t t-s t-b" text-anchor="middle">GFS: SSTables y registro de cada tablet, replicados</text>
+<rect x="30" y="290" width="380" height="42" rx="6" class="c-apl" />
+<text x="220.0" y="307.5" class="t t-s t-b" text-anchor="middle">Chubby (Paxos, 5 réplicas)</text>
+<text x="220.0" y="322.5" class="t t-s" text-anchor="middle">elige al maestro y guarda dónde está cada tablet</text>
+<text x="220" y="360" class="t t-s t-m" text-anchor="middle">Cada tablet vive en un solo servidor a la vez;</text>
+<text x="220" y="375" class="t t-s t-m" text-anchor="middle">la durabilidad y la replicación son de GFS.</text>
+<text x="470" y="82" class="t t-s t-m" text-anchor="start">cada partición = un grupo de consenso (Paxos o Raft)</text>
+<rect x="480" y="96" width="180" height="150" rx="10" class="c-red" />
+<text x="570" y="116" class="t t-b" text-anchor="middle">partición A</text>
+<circle cx="510" cy="170" r="20" class="caja" style="stroke-width:3.2;stroke:var(--accent)"/>
+<text x="510" y="175" class="t t-s t-b" text-anchor="middle">n2</text>
+<text x="510" y="206" class="t t-xs k-red" text-anchor="middle">líder</text>
+<circle cx="570" cy="170" r="20" class="caja" style="stroke-width:1.2;"/>
+<text x="570" y="175" class="t t-s t-b" text-anchor="middle">n3</text>
+<circle cx="630" cy="170" r="20" class="caja" style="stroke-width:1.2;"/>
+<text x="630" y="175" class="t t-s t-b" text-anchor="middle">n5</text>
+<text x="570" y="232" class="t t-xs t-m" text-anchor="middle">quórum de 2 de 3</text>
+<rect x="690" y="96" width="180" height="150" rx="10" class="c-enl" />
+<text x="780" y="116" class="t t-b" text-anchor="middle">partición B</text>
+<circle cx="720" cy="170" r="20" class="caja" style="stroke-width:3.2;stroke:var(--accent)"/>
+<text x="720" y="175" class="t t-s t-b" text-anchor="middle">n1</text>
+<text x="720" y="206" class="t t-xs k-red" text-anchor="middle">líder</text>
+<circle cx="780" cy="170" r="20" class="caja" style="stroke-width:1.2;"/>
+<text x="780" y="175" class="t t-s t-b" text-anchor="middle">n5</text>
+<circle cx="840" cy="170" r="20" class="caja" style="stroke-width:1.2;"/>
+<text x="840" y="175" class="t t-s t-b" text-anchor="middle">n3</text>
+<text x="780" y="232" class="t t-xs t-m" text-anchor="middle">quórum de 2 de 3</text>
+<path d="M570 250 V292 H780 V250" class="ln s-warm" marker-end="url(#b133-warm)" style="fill:none"/>
+<text x="675" y="285" class="t t-s t-b k-warm" text-anchor="middle">2PC: confirmación en dos fases</text>
+<text x="675" y="330" class="t t-s" text-anchor="middle">con TrueTime: espera de confirmación</text>
+<text x="675" y="346" class="t t-s" text-anchor="middle">para ordenar las transacciones entre grupos</text>
+<text x="675" y="380" class="t t-s t-m" text-anchor="middle">Un nodo guarda réplicas de varias particiones</text>
+<text x="675" y="395" class="t t-s t-m" text-anchor="middle">(aquí n3 y n5, como en CockroachDB o TiKV).</text>
+</svg></div><figcaption><b>Dos maneras de repartir y de replicar.</b> A la izquierda, Bigtable: tablets por rango (<code>a…f</code>, <code>f…m</code>, <code>m…z</code>) servidos cada uno por un servidor, con sus archivos en GFS y la coordinación en Chubby. A la derecha, el estilo de Spanner y de sus descendientes (CockroachDB, TiKV): dos particiones, A con líder <code>n2</code> y grupo <code>n2</code>, <code>n3</code>, <code>n5</code>, y B con líder <code>n1</code> y grupo <code>n1</code>, <code>n5</code>, <code>n3</code>. Una transacción entre las dos usa la confirmación en dos fases (<i>two-phase commit</i>, 2PC) entre los líderes.</figcaption></figure><div class="prose"><p>Una clave que crece (una marca de tiempo) manda todas las escrituras recientes al último tablet, que se vuelve caliente; por eso se antepone a la clave un prefijo con su <i>hash</i>, y se pierde el orden global: el equilibrio entre rango y <i>hash</i> del capítulo 6.</p></div></section>
+<section><h2>Servicios de coordinación: ZooKeeper y etcd, cerrojos y elección de líder</h2><div class="prose"><p>Casi todo sistema anterior necesitó, en algún lugar, un pequeño grupo de máquinas que <b>se pongan de acuerdo en pocas cosas importantes</b>: quién es el maestro, qué servidores están vivos, cuál es la configuración vigente. Es poco dato pero muy valioso, y por eso se le dedica un <b>servicio de coordinación</b> (<i>coordination service</i>): un almacén clave-valor diminuto, replicado con consenso, con herramientas para construir cerrojos y elecciones.</p><p><b>ZooKeeper</b> (Hunt y otros, 2010) nació en Yahoo! para eso. Guarda un árbol de <b>znodes</b> (como un sistema de archivos pequeño) y su protocolo de acuerdo, <b>ZAB</b> (<i>ZooKeeper Atomic Broadcast</i>), ordena todas las escrituras. Tres ideas lo hicieron famoso:</p><ul><li>Los znodes <b>efímeros</b> (<i>ephemeral</i>) desaparecen cuando se acaba la sesión de quien los creó: si un servidor se cae, su znode se borra solo, y eso es un detector de fallas gratis.</li><li>Los znodes <b>secuenciales</b> reciben un número que crece, y los <b>vigías</b> (<i>watches</i>) avisan cuando algo cambia, para no preguntar en bucle.</li><li>Las lecturas se atienden en la réplica local y las escrituras pasan por el líder, de modo que las escrituras son linealizables y las lecturas pueden ir algo atrasadas (se puede pedir una sincronización antes de leer): la elección entre frescura y rapidez, hecha en el protocolo.</li></ul><p><b>etcd</b> (nacido en CoreOS, hoy proyecto de la <b>CNCF</b>, <i>Cloud Native Computing Foundation</i>) es el descendiente con Raft. Es el cerebro de Kubernetes (el orquestador que decide en qué servidor corre cada aplicación): todo el estado del clúster vive ahí. Su modelo es un almacén clave-valor con <b>revisión</b> global: cada escritura sube un contador entero que nunca baja, y cada clave recuerda la revisión en que fue creada y modificada. Tiene <b>arriendos</b> con tiempo de vida, vigías sobre claves o prefijos y transacciones de comparar e intercambiar (<code>if</code> sobre revisiones, <code>then</code> y <code>else</code>). Con eso se construyen las dos recetas clásicas.</p><p><b>El cerrojo</b> funciona así. Cada candidato pide un arriendo y crea una clave bajo un prefijo común, ligada al arriendo (<code>cerrojo/pastel/&lt;arriendo&gt;</code>). La clave con la <b>menor revisión de creación</b> es la dueña. Los demás no sondean: vigilan solo la clave inmediatamente anterior a la suya. Si el dueño termina o se cae (su arriendo vence y etcd borra la clave), el siguiente recibe el aviso y pasa a ser el dueño.</p></div><figure class="fig fig-flujo" id="13-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="Cerrojo con etcd o ZooKeeper, un diagrama espacio-tiempo con tres líneas: A, B y el servicio de coordinación (etcd, un grupo Raft). 1: A pide un arriendo de 10 segundos y crea la clave cerrojo/pastel/a, que recibe la revisión 33. 2: etcd responde y A tiene el cerrojo con el token 33. 3: B crea cerrojo/pastel/b, revisión 34. 4: B ve que la 33 está delante y la vigila. 5: A se pausa. 6: el arriendo vence y etcd borra la clave 33. 7: el aviso llega a B, que pasa a tener el cerrojo con el token 34." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b134-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b134-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b134-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b134-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b134-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b134-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b134-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">CERROJO SOBRE UN SERVICIO DE COORDINACIÓN: LA REVISIÓN ES EL TURNO Y EL TOKEN</text>
+<text x="20" y="74" class="t t-b" text-anchor="start">A</text>
+<text x="20" y="88" class="t t-xs t-m" text-anchor="start">proceso (c1)</text>
+<line x1="130" y1="70" x2="880" y2="70" class="vida" />
+<text x="20" y="154" class="t t-b" text-anchor="start">B</text>
+<text x="20" y="168" class="t t-xs t-m" text-anchor="start">proceso (c2)</text>
+<line x1="130" y1="150" x2="880" y2="150" class="vida" />
+<text x="20" y="254" class="t t-b" text-anchor="start">etcd</text>
+<text x="20" y="268" class="t t-xs t-m" text-anchor="start">grupo Raft, n1 a n3</text>
+<line x1="130" y1="250" x2="880" y2="250" class="vida" />
+<line x1="160" y1="70" x2="215" y2="250" class="ln s-red" marker-end="url(#b134-red)" />
+<circle cx="175" cy="120" r="9" class="k-warm"/>
+<text x="175" y="124" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<line x1="235" y1="250" x2="290" y2="70" class="ln s-red" marker-end="url(#b134-red)" />
+<circle cx="280" cy="120" r="9" class="k-warm"/>
+<text x="280" y="124" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<rect x="290" y="61" width="270" height="18" rx="4" class="c-enl" />
+<text x="425" y="74" class="t t-s t-b" text-anchor="middle">A es dueño: token 33</text>
+<line x1="330" y1="150" x2="375" y2="250" class="ln s-red" marker-end="url(#b134-red)" />
+<circle cx="340" cy="190" r="9" class="k-warm"/>
+<text x="340" y="194" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">3</text>
+<line x1="395" y1="250" x2="440" y2="150" class="ln s-red ln-d" marker-end="url(#b134-red)" />
+<circle cx="432" cy="190" r="9" class="k-warm"/>
+<text x="432" y="194" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">4</text>
+<rect x="430" y="82" width="250" height="18" rx="4" class="caja" />
+<text x="555" y="95" class="t t-s" text-anchor="middle">5 · pausa (recolector de basura)</text>
+<circle cx="610" cy="250" r="6" class="k-warm"/>
+<circle cx="610" cy="230" r="9" class="k-warm"/>
+<text x="610" y="234" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<text x="610" y="274" class="t t-s t-b k-warm" text-anchor="middle">arriendo vence: etcd borra la 33</text>
+<line x1="625" y1="250" x2="700" y2="150" class="ln s-red" marker-end="url(#b134-red)" />
+<circle cx="690" cy="190" r="9" class="k-warm"/>
+<text x="690" y="194" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">7</text>
+<rect x="700" y="141" width="180" height="18" rx="4" class="c-enl" />
+<text x="790" y="154" class="t t-s t-b" text-anchor="middle">B dueño: token 34</text>
+<circle cx="29" cy="296" r="9" class="k-red"/>
+<text x="29" y="300" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<text x="46" y="300" class="t t-s" text-anchor="start">A pide un arriendo de 10 s y crea la clave cerrojo/pastel/a: queda con la revisión 33</text>
+<circle cx="29" cy="311" r="9" class="k-red"/>
+<text x="29" y="315" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<text x="46" y="315" class="t t-s" text-anchor="start">etcd responde; A tiene el cerrojo y guarda su token, 33</text>
+<circle cx="29" cy="326" r="9" class="k-red"/>
+<text x="29" y="330" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">3</text>
+<text x="46" y="330" class="t t-s" text-anchor="start">B crea cerrojo/pastel/b: revisión 34, detrás de A</text>
+<circle cx="29" cy="341" r="9" class="k-red"/>
+<text x="29" y="345" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">4</text>
+<text x="46" y="345" class="t t-s" text-anchor="start">B lista las claves, ve que la 33 está delante y la vigila (no consulta en bucle)</text>
+<circle cx="29" cy="356" r="9" class="k-red"/>
+<text x="29" y="360" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<text x="46" y="360" class="t t-s" text-anchor="start">A se pausa más de 10 s: no renueva el arriendo</text>
+<circle cx="29" cy="371" r="9" class="k-red"/>
+<text x="29" y="375" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<text x="46" y="375" class="t t-s" text-anchor="start">El arriendo vence y etcd borra la clave 33</text>
+<circle cx="29" cy="386" r="9" class="k-red"/>
+<text x="29" y="390" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">7</text>
+<text x="46" y="390" class="t t-s" text-anchor="start">El aviso llega a B: ahora es el primero de la fila y tiene el cerrojo con el token 34</text>
+</svg></div><figcaption><b>Un cerrojo sobre etcd.</b> Tres líneas: A, B y el servicio. ① A pide un arriendo de 10 s y crea su clave: queda con la revisión <b>33</b>; ② es el dueño, con el token 33. ③ B crea su clave: revisión <b>34</b>; ④ ve la 33 delante y la vigila. ⑤ A se pausa; ⑥ el arriendo vence y etcd borra la 33; ⑦ B recibe el aviso y pasa a ser el dueño, con el token <b>34</b>. Los números 33 y 34 son los tokens de cercado del <a href="09-raft.html">capítulo 9</a> y del 14.</figcaption></figure><div class="prose"><p>Hay una trampa que ya conoces del capítulo 9 y que este diagrama deja ver con claridad: <b>la fila es justa, pero el cerrojo no es seguro por sí solo</b>. Entre el paso ⑤ y el ⑥, A cree que sigue siendo el dueño; si despierta después del ⑦, tiene un cerrojo que ya no es suyo. La revisión 33 contra la 34 es exactamente el <b>token de cercado</b> que arregla el problema: se envía con cada escritura y el almacén rechaza al que lleve un número menor al más alto que ya vio.</p><p>La <b>elección de líder</b> es el mismo cerrojo con otro nombre: el dueño del cerrojo es el líder, y los demás esperan. Cuando varios servidores de una aplicación necesitan que <i>uno</i> haga cierto trabajo (mandar los correos del día, compactar una tabla), alquilan ese cerrojo a etcd o a ZooKeeper en vez de escribir su propia elección. La razón es la del capítulo 8: un consenso correcto es difícil de escribir, y estos servicios ya han soportado años de fallas reales. Un último aviso de diseño: como son servicios de <b>pocos datos</b> y de <b>tres o cinco nodos</b>, no se usan como base de datos general. Se les pide poco, pero lo que se les pide no puede fallar.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un clúster etcd de tres miembros en tu computador: mira al líder, toma un cerrojo, apaga miembros y mira qué se puede hacer</h3></div><p>Vas a descargar el binario oficial de etcd, levantar tres miembros en <code>localhost</code> con puertos distintos (tu propio clúster, sin Docker ni nada que instalar) y probar lo que enseña el capítulo. Trabajas con <b>seis terminales</b> abiertas en la misma carpeta; la tabla dice cuál hace qué. Si aparece un aviso del cortafuegos, etcd solo escucha en <code>127.0.0.1</code>: puedes cancelarlo. Detener tus propios miembros con Ctrl+C está permitido: es tu clúster.</p><p>Las terminales: M1, M2 y M3 son los tres miembros de etcd (puertos 2379, 22379 y 32379), C es de control y L1 y L2 son dos clientes que se disputan el cerrojo.</p><p>Primero la descarga (una sola vez). El archivo se llama <code>etcd-v3.7.4-&lt;sistema&gt;</code>, de la versión 3.7.4, la última estable que usó este curso. En un Mac con procesador Intel cambia <code>arm64</code> por <code>amd64</code>; en un Linux con procesador ARM (<i>Advanced RISC Machines</i>), <code>amd64</code> por <code>arm64</code>:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac">macOS</button><button type="button" role="tab" data-so="linux">Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>New-Item -ItemType Directory -Force $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Invoke-WebRequest -Uri https://github.com/etcd-io/etcd/releases/download/v3.7.4/etcd-v3.7.4-windows-amd64.zip -OutFile etcd.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Expand-Archive etcd.zip -DestinationPath .</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd etcd-v3.7.4-windows-amd64</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac"><div class="cmd-l"><code>mkdir -p ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -L -o etcd.zip https://github.com/etcd-io/etcd/releases/download/v3.7.4/etcd-v3.7.4-darwin-arm64.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip etcd.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd etcd-v3.7.4-darwin-arm64</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="linux"><div class="cmd-l"><code>mkdir -p ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -L -o etcd.tar.gz https://github.com/etcd-io/etcd/releases/download/v3.7.4/etcd-v3.7.4-linux-amd64.tar.gz</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar xzf etcd.tar.gz</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd etcd-v3.7.4-linux-amd64</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Ahora los tres miembros. Abre las terminales M1, M2 y M3 en esa carpeta y lanza uno en cada una (cada comando se queda corriendo y escribe su registro; no lo cierres). El primero:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.\etcd --name infra1 --data-dir datos-infra1 --listen-client-urls http://127.0.0.1:2379 --advertise-client-urls http://127.0.0.1:2379 --listen-peer-urls http://127.0.0.1:2380 --initial-advertise-peer-urls http://127.0.0.1:2380 --initial-cluster "infra1=http://127.0.0.1:2380,infra2=http://127.0.0.1:22380,infra3=http://127.0.0.1:32380" --initial-cluster-state new</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>./etcd --name infra1 --data-dir datos-infra1 --listen-client-urls http://127.0.0.1:2379 --advertise-client-urls http://127.0.0.1:2379 --listen-peer-urls http://127.0.0.1:2380 --initial-advertise-peer-urls http://127.0.0.1:2380 --initial-cluster "infra1=http://127.0.0.1:2380,infra2=http://127.0.0.1:22380,infra3=http://127.0.0.1:32380" --initial-cluster-state new</code><button type="button" class="copiar">Copiar</button></div></div></div><p>El segundo y el tercero cambian el nombre (<code>infra2</code>, <code>infra3</code>), el directorio de datos (<code>datos-infra2</code>, <code>datos-infra3</code>) y los puertos (cliente 22379 y 32379, entre miembros 22380 y 32380). El segundo, como ejemplo:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.\etcd --name infra2 --data-dir datos-infra2 --listen-client-urls http://127.0.0.1:22379 --advertise-client-urls http://127.0.0.1:22379 --listen-peer-urls http://127.0.0.1:22380 --initial-advertise-peer-urls http://127.0.0.1:22380 --initial-cluster "infra1=http://127.0.0.1:2380,infra2=http://127.0.0.1:22380,infra3=http://127.0.0.1:32380" --initial-cluster-state new</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>./etcd --name infra2 --data-dir datos-infra2 --listen-client-urls http://127.0.0.1:22379 --advertise-client-urls http://127.0.0.1:22379 --listen-peer-urls http://127.0.0.1:22380 --initial-advertise-peer-urls http://127.0.0.1:22380 --initial-cluster "infra1=http://127.0.0.1:2380,infra2=http://127.0.0.1:22380,infra3=http://127.0.0.1:32380" --initial-cluster-state new</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Haz lo mismo para el tercero, con <code>infra3</code>, <code>datos-infra3</code> y los puertos 32379 y 32380. En las terminales C, L1 y L2 (también dentro de la carpeta de etcd) dile a <code>etcdctl</code> dónde están los tres miembros:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>$env:ETCDCTL_ENDPOINTS = "127.0.0.1:2379,127.0.0.1:22379,127.0.0.1:32379"</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>export ETCDCTL_ENDPOINTS=127.0.0.1:2379,127.0.0.1:22379,127.0.0.1:32379</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Ahora, en C, mira quién es el líder y escribe el valor del último pastel (la tabla es ancha: maximiza la ventana):</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.\etcdctl endpoint status --write-out=table</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.\etcdctl put stock:3:14 1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.\etcdctl get stock:3:14 --write-out=fields</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>./etcdctl endpoint status --write-out=table</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcdctl put stock:3:14 1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcdctl get stock:3:14 --write-out=fields</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Busca la columna <code>IS LEADER</code> (hay un <code>true</code>) y <code>RAFT TERM</code> (el término, igual en los tres). En el resultado de <code>get</code> mira <code>CreateRevision</code>, <code>ModRevision</code> y <code>Version</code>; repite el <code>put</code> con otro valor y vuelve a mirar.</span></li><li><span><b>El cerrojo.</b> En L1 pide el cerrojo <code>cerrojo/pastel</code>: imprime el nombre de una clave y se queda <b>sosteniéndolo</b>. En C mira qué hay bajo ese prefijo. Luego en L2 pide el mismo cerrojo: se queda esperando. En C vuelve a mirar. Por último, Ctrl+C en L1.</span></li></ol><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.\etcdctl lock cerrojo/pastel</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.\etcdctl get --prefix cerrojo/pastel --write-out=fields</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>./etcdctl lock cerrojo/pastel</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcdctl get --prefix cerrojo/pastel --write-out=fields</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps" start="3" style="counter-reset:st 2"><li><span><b>Apaga al líder.</b> Con Ctrl+C en la terminal del miembro que era líder, vuelve a pedir el estado en C. El punto del extremo caído muestra un error y los otros dos muestran un nuevo líder.</span></li><li><span><b>Apaga un segundo miembro</b> (queda uno solo, sin mayoría). En C, escribe y lee con un plazo corto, y después lee en modo local:</span></li></ol><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.\etcdctl --command-timeout=3s put stock:3:14 0</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.\etcdctl --command-timeout=3s get stock:3:14</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.\etcdctl --command-timeout=3s get stock:3:14 --consistency=s</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>./etcdctl --command-timeout=3s put stock:3:14 0</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcdctl --command-timeout=3s get stock:3:14</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcdctl --command-timeout=3s get stock:3:14 --consistency=s</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps" start="5" style="counter-reset:st 4"><li><span>Vuelve a lanzar, con exactamente el mismo comando, uno de los dos miembros apagados (reutiliza su directorio de datos) y repite el <code>put</code>. Al terminar, cierra los miembros con Ctrl+C.</span></li></ol><p><b>Qué observar:</b> en el paso 2, que la clave del cerrojo tiene la forma <code>cerrojo/pastel/&lt;número de arriendo&gt;</code> y que su <code>CreateRevision</code> es el <b>token de cercado</b>: la de L2 tiene una revisión mayor que la de L1, y cuando L1 se va, L2 ya no espera y la única clave que queda es la suya (en tu clúster los números serán otros, no 33 y 34). En el paso 3, que el <code>RAFT TERM</code> sube en uno y que <code>IS LEADER</code> cambió de fila: la elección del capítulo 9, con el tiempo de espera de elección por omisión de etcd, de 1 segundo. En el paso 4, que con un solo miembro vivo (sin mayoría) el <code>put</code> <b>falla</b> y que el <code>get</code> normal también: etcd prefiere no contestar a contestar un dato posiblemente viejo (la lectura linealizable necesita a la mayoría); solo el <code>get</code> con <code>--consistency=s</code> contesta, desde la copia local, y puede devolver un valor atrasado. Es el teorema <b>CAP</b> (<i>Consistency, Availability, Partition tolerance</i>), con un clúster que tú puedes romper. En el paso 5, que el miembro que vuelve recupera el estado y que el <code>put</code> funciona otra vez en cuanto hay mayoría.</p></div></section>
+<section><h2>MapReduce (2004) como caso: mover el cómputo a los datos y reejecutar tareas fallidas</h2><div class="prose"><p>Después del almacenamiento, el cómputo. El problema que atacó <b>MapReduce</b> (Dean y Ghemawat, 2004) es contar, ordenar o resumir terabytes de datos repartidos en miles de máquinas, <b>sin que el programador piense en fallas</b>. La idea es obligarle a escribir solo dos funciones puras:</p><ul><li><code>map(clave, valor)</code> lee un trozo de la entrada y emite pares intermedios <code>(clave', valor')</code>. Para contar palabras, emite <code>(palabra, 1)</code> por cada palabra.</li><li><code>reduce(clave', lista de valores)</code> combina todos los valores de una misma clave intermedia. Para contar palabras, los suma.</li></ul><p>Entre las dos, el sistema hace el <b>reparto</b> (<i>shuffle</i>): decide qué trabajador de <code>reduce</code> recibe cada clave con <code>hash(clave') mod R</code>, el mismo reparto por <i>hash</i> del capítulo 6, de modo que todos los pares de «café» llegan al mismo lugar. Dos ideas hacen práctico el esquema. <b>Mover el cómputo a los datos</b>: el maestro intenta que cada <code>map</code> corra en la máquina (o el rack) que ya tiene su trozo de entrada en GFS, para que la red no sea el cuello de botella. Y <b>funciones deterministas</b>: como <code>map</code> y <code>reduce</code> no tienen efectos fuera de su salida, ejecutarlas dos veces da lo mismo, y repetir una tarea es siempre seguro. Es la idempotencia del capítulo 1, impuesta por el modelo.</p></div><figure class="fig fig-flujo" id="13-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:760px" role="img" aria-label="MapReduce con cuenta de palabras. Ocho fragmentos de entrada F0 a F7 se reparten entre cuatro trabajadores de map w1 a w4, que guardan su salida en su disco local. La función hash(palabra) mod 4 envía cada par a uno de cuatro trabajadores de reduce R0 a R3, que escriben sus archivos de salida en el sistema de archivos distribuido. El trabajador w3 se cae: sus mapas F2 y F6, aunque estuvieran terminados, se repiten en otros trabajadores porque su disco local se perdió, mientras que los reduce terminados no se repiten." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b135-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b135-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b135-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b135-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b135-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b135-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b135-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">MAPREDUCE: MAP, REPARTO POR HASH, REDUCE; SI UN TRABAJADOR CAE, SE REPITE SU TRABAJO</text>
+<text x="70" y="50" class="t t-xs t-b t-m" text-anchor="middle">ENTRADA</text>
+<text x="260" y="50" class="t t-xs t-b t-m" text-anchor="middle">MAP</text>
+<text x="470" y="50" class="t t-xs t-b t-m" text-anchor="middle">REPARTO</text>
+<text x="640" y="50" class="t t-xs t-b t-m" text-anchor="middle">REDUCE</text>
+<text x="810" y="50" class="t t-xs t-b t-m" text-anchor="middle">SALIDA</text>
+<rect x="30" y="62" width="80" height="32" rx="6" class="c-fis" />
+<text x="70.0" y="82.0" class="t t-s t-b" text-anchor="middle">F0</text>
+<rect x="30" y="104" width="80" height="32" rx="6" class="c-fis" />
+<text x="70.0" y="124.0" class="t t-s t-b" text-anchor="middle">F1</text>
+<rect x="30" y="146" width="80" height="32" rx="6" class="c-fis" />
+<text x="70.0" y="166.0" class="t t-s t-b" text-anchor="middle">F2</text>
+<rect x="30" y="188" width="80" height="32" rx="6" class="c-fis" />
+<text x="70.0" y="208.0" class="t t-s t-b" text-anchor="middle">F3</text>
+<rect x="30" y="230" width="80" height="32" rx="6" class="c-fis" />
+<text x="70.0" y="250.0" class="t t-s t-b" text-anchor="middle">F4</text>
+<rect x="30" y="272" width="80" height="32" rx="6" class="c-fis" />
+<text x="70.0" y="292.0" class="t t-s t-b" text-anchor="middle">F5</text>
+<rect x="30" y="314" width="80" height="32" rx="6" class="c-fis" />
+<text x="70.0" y="334.0" class="t t-s t-b" text-anchor="middle">F6</text>
+<rect x="30" y="356" width="80" height="32" rx="6" class="c-fis" />
+<text x="70.0" y="376.0" class="t t-s t-b" text-anchor="middle">F7</text>
+<rect x="200" y="62" width="120" height="76" rx="6" class="c-red" />
+<text x="260.0" y="89.0" class="t t-s t-b" text-anchor="middle">w1</text>
+<text x="260.0" y="104.0" class="t t-s" text-anchor="middle">map de F0 y F4</text>
+<text x="260.0" y="119.0" class="t t-s" text-anchor="middle">salida en su disco</text>
+<line x1="110" y1="78" x2="198" y2="90" class="ln" marker-end="url(#b135-m)" />
+<line x1="110" y1="246" x2="198" y2="110" class="ln" marker-end="url(#b135-m)" />
+<rect x="200" y="146" width="120" height="76" rx="6" class="c-enl" />
+<text x="260.0" y="173.0" class="t t-s t-b" text-anchor="middle">w2</text>
+<text x="260.0" y="188.0" class="t t-s" text-anchor="middle">map de F1 y F5</text>
+<text x="260.0" y="203.0" class="t t-s" text-anchor="middle">salida en su disco</text>
+<line x1="110" y1="120" x2="198" y2="174" class="ln" marker-end="url(#b135-m)" />
+<line x1="110" y1="288" x2="198" y2="194" class="ln" marker-end="url(#b135-m)" />
+<rect x="200" y="230" width="120" height="76" rx="6" class="c-apl" />
+<text x="260.0" y="257.0" class="t t-s t-b" text-anchor="middle">w3</text>
+<text x="260.0" y="272.0" class="t t-s" text-anchor="middle">map de F2 y F6</text>
+<text x="260.0" y="287.0" class="t t-s" text-anchor="middle">salida en su disco</text>
+<line x1="110" y1="162" x2="198" y2="258" class="ln" marker-end="url(#b135-m)" />
+<line x1="110" y1="330" x2="198" y2="278" class="ln" marker-end="url(#b135-m)" />
+<rect x="200" y="314" width="120" height="76" rx="6" class="c-red" />
+<text x="260.0" y="341.0" class="t t-s t-b" text-anchor="middle">w4</text>
+<text x="260.0" y="356.0" class="t t-s" text-anchor="middle">map de F3 y F7</text>
+<text x="260.0" y="371.0" class="t t-s" text-anchor="middle">salida en su disco</text>
+<line x1="110" y1="204" x2="198" y2="342" class="ln" marker-end="url(#b135-m)" />
+<line x1="110" y1="372" x2="198" y2="362" class="ln" marker-end="url(#b135-m)" />
+<line x1="322" y1="100" x2="600" y2="92" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="100" x2="600" y2="176" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="100" x2="600" y2="260" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="100" x2="600" y2="344" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="184" x2="600" y2="92" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="184" x2="600" y2="176" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="184" x2="600" y2="260" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="184" x2="600" y2="344" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="268" x2="600" y2="92" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="268" x2="600" y2="176" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="268" x2="600" y2="260" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="268" x2="600" y2="344" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="352" x2="600" y2="92" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="352" x2="600" y2="176" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="352" x2="600" y2="260" class="ln ln-d" style="opacity:.45"/>
+<line x1="322" y1="352" x2="600" y2="344" class="ln ln-d" style="opacity:.45"/>
+<rect x="360" y="150" width="160" height="46" rx="6" class="caja" />
+<text x="440.0" y="169.5" class="t t-s t-b" text-anchor="middle">hash(palabra) mod 4</text>
+<text x="440.0" y="184.5" class="t t-s" text-anchor="middle">(café, 1) va siempre al mismo R</text>
+<rect x="600" y="68" width="80" height="64" rx="6" class="c-enl" />
+<text x="640.0" y="89.0" class="t t-s t-b" text-anchor="middle">R0</text>
+<text x="640.0" y="104.0" class="t t-s" text-anchor="middle">suma por</text>
+<text x="640.0" y="119.0" class="t t-s" text-anchor="middle">palabra</text>
+<line x1="682" y1="100" x2="738" y2="100" class="ln" marker-end="url(#b135-m)" />
+<rect x="740" y="80" width="120" height="40" rx="6" class="c-fis" />
+<text x="800.0" y="96.5" class="t t-s t-b" text-anchor="middle">part-0</text>
+<text x="800.0" y="111.5" class="t t-s" text-anchor="middle">en el archivo común</text>
+<rect x="600" y="152" width="80" height="64" rx="6" class="c-enl" />
+<text x="640.0" y="173.0" class="t t-s t-b" text-anchor="middle">R1</text>
+<text x="640.0" y="188.0" class="t t-s" text-anchor="middle">suma por</text>
+<text x="640.0" y="203.0" class="t t-s" text-anchor="middle">palabra</text>
+<line x1="682" y1="184" x2="738" y2="184" class="ln" marker-end="url(#b135-m)" />
+<rect x="740" y="164" width="120" height="40" rx="6" class="c-fis" />
+<text x="800.0" y="180.5" class="t t-s t-b" text-anchor="middle">part-1</text>
+<text x="800.0" y="195.5" class="t t-s" text-anchor="middle">en el archivo común</text>
+<rect x="600" y="236" width="80" height="64" rx="6" class="c-enl" />
+<text x="640.0" y="257.0" class="t t-s t-b" text-anchor="middle">R2</text>
+<text x="640.0" y="272.0" class="t t-s" text-anchor="middle">suma por</text>
+<text x="640.0" y="287.0" class="t t-s" text-anchor="middle">palabra</text>
+<line x1="682" y1="268" x2="738" y2="268" class="ln" marker-end="url(#b135-m)" />
+<rect x="740" y="248" width="120" height="40" rx="6" class="c-fis" />
+<text x="800.0" y="264.5" class="t t-s t-b" text-anchor="middle">part-2</text>
+<text x="800.0" y="279.5" class="t t-s" text-anchor="middle">en el archivo común</text>
+<rect x="600" y="320" width="80" height="64" rx="6" class="c-enl" />
+<text x="640.0" y="341.0" class="t t-s t-b" text-anchor="middle">R3</text>
+<text x="640.0" y="356.0" class="t t-s" text-anchor="middle">suma por</text>
+<text x="640.0" y="371.0" class="t t-s" text-anchor="middle">palabra</text>
+<line x1="682" y1="352" x2="738" y2="352" class="ln" marker-end="url(#b135-m)" />
+<rect x="740" y="332" width="120" height="40" rx="6" class="c-fis" />
+<text x="800.0" y="348.5" class="t t-s t-b" text-anchor="middle">part-3</text>
+<text x="800.0" y="363.5" class="t t-s" text-anchor="middle">en el archivo común</text>
+<text x="450" y="408" class="t t-s" text-anchor="middle">w3 (rosa) cae: sus mapas F2 y F6 se repiten aunque ya hubieran terminado, porque su salida</text>
+<text x="450" y="423" class="t t-s" text-anchor="middle">estaba en su disco local; los reduce que ya escribieron su archivo no se repiten.</text>
+<path d="M304 236L316 248M316 236L304 248" class="ln s-warm" style="stroke-width:2.6"/>
+</svg></div><figcaption><b>MapReduce contando palabras.</b> Ocho fragmentos de entrada (<code>F0</code>–<code>F7</code>) se reparten entre cuatro trabajadores de map, que guardan la salida en su <b>disco local</b>. <code>hash(palabra) mod 4</code> envía cada par a uno de cuatro trabajadores de reduce (<code>R0</code>–<code>R3</code>), que escriben sus archivos en el sistema de archivos común. Si <code>w3</code> cae, sus mapas se repiten aunque hubieran terminado, porque su disco se perdió; los reduce ya terminados no.</figcaption></figure><div class="prose"><p>El tratamiento de fallas es la parte que más enseña. El maestro <b>sondea</b> cada trabajador periódicamente (otro detector de fallas con tiempo de espera). Si uno no contesta, sus tareas <b>en curso</b> vuelven a la cola. Y aquí la asimetría: las tareas de <code>map</code> que ya terminó <b>también se repiten</b>, porque su salida estaba en el disco local de una máquina que ya no responde; las de <code>reduce</code> ya terminadas <b>no</b>, porque escribieron en el sistema de archivos común. Para que la repetición no deje basura ni duplicados, cada tarea escribe en un archivo temporal y lo renombra de forma atómica al terminar: si dos copias de una tarea terminan, el último renombrado gana con el mismo contenido. Por último, las <b>tareas de respaldo</b> (<i>backup tasks</i>) atacan al «rezagado» (<i>straggler</i>): una máquina lenta, no caída, que retrasa el final. Cuando el trabajo está casi terminado, el maestro lanza copias de las tareas que faltan en otras máquinas y se queda con la primera que acabe.</p><p>El laboratorio reproduce el esquema: apaga a <code>w3</code> y mira qué se repite.</p></div><div class="lab" id="13-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>MapReduce en la página: cuenta palabras con cuatro trabajadores, apaga uno a la mitad y mira cómo se reasignan sus tareas</h3></div><p class="hint">Cada map dura 3 pasos y cada reduce, 2; sin fallas, el trabajo termina en el paso 8. Aprieta «Paso» cuatro veces, elige <code>w3</code> y aprieta «Apagar ahora». El maestro tarda 2 pasos en notarlo, luego repite los dos mapas de <code>w3</code> (el que estaba en curso y el que ya había terminado) y el trabajo termina en el paso 13. Compara el resultado con el conteo directo: coincide palabra por palabra. Prueba apagar a otro trabajador, o a <code>w3</code> durante los reduce (pasos 6 y 7): sigue repitiendo mapas, porque sus salidas intermedias vivían en el disco local del caído. Apágalo después del paso 8 y ya no hay nada que repetir.</p><style>
+[id="13-lab-1"] .c13l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 4px}
+[id="13-lab-1"] .c13l1-caja{overflow-x:auto;max-width:100%;border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:6px}
+[id="13-lab-1"] svg.c13l1-g{display:block;width:100%;min-width:640px;height:auto;font-family:var(--f-display)}
+[id="13-lab-1"] .c13l1-fila{fill:var(--paper);stroke:var(--line)}
+[id="13-lab-1"] .c13l1-w{fill:var(--ink);font-weight:700;font-size:13px}
+[id="13-lab-1"] .c13l1-ej{fill:var(--muted);font-size:10px;text-anchor:middle}
+[id="13-lab-1"] .c13l1-m{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5}
+[id="13-lab-1"] .c13l1-r{fill:var(--good-soft);stroke:var(--good);stroke-width:1.5}
+[id="13-lab-1"] .c13l1-p{stroke-dasharray:4 3;fill:var(--warm-soft);stroke:var(--warm);stroke-width:1.5}
+[id="13-lab-1"] .c13l1-n{fill:var(--ink);font-size:11px;font-weight:700;text-anchor:middle}
+[id="13-lab-1"] .c13l1-ahora{stroke:var(--warm);stroke-width:1.5;stroke-dasharray:2 3}
+[id="13-lab-1"] .c13l1-ch{display:flex;flex-wrap:wrap;gap:5px;margin:2px 0}
+[id="13-lab-1"] .c13l1-ch span{font:600 .78rem var(--f-mono);padding:2px 8px;border-radius:6px;border:1.5px solid var(--line);background:var(--paper);color:var(--muted)}
+[id="13-lab-1"] .c13l1-ch span.run{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+[id="13-lab-1"] .c13l1-ch span.done{border-color:var(--good);color:var(--good);background:var(--good-soft)}
+[id="13-lab-1"] .c13l1-ch span.rep{border-color:var(--warm);color:var(--warm);background:var(--warm-soft)}
+[id="13-lab-1"] .c13l1-pal{border-collapse:collapse;font:500 .82rem var(--f-mono)}
+[id="13-lab-1"] .c13l1-pal td,[id="13-lab-1"] .c13l1-pal th{padding:2px 10px;border-bottom:1px solid var(--line);text-align:left}
+[id="13-lab-1"] .c13l1-pal th{color:var(--muted)}
+[id="13-lab-1"] .c13l1-ent{margin:0;padding-left:1.1em;font:500 .8rem/1.4 var(--f-mono);color:var(--muted)}
+</style>
+<div class="opciones" style="align-items:end">
+  <label>Apagar al trabajador
+    <select id="c13l1-w"><option value="1">w1</option><option value="2">w2</option><option value="3" selected>w3</option><option value="4">w4</option></select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Controles de MapReduce">
+  <button type="button" class="primary" id="c13l1-paso">Paso</button>
+  <button type="button" id="c13l1-todo">Ejecutar hasta el final</button>
+  <button type="button" id="c13l1-mata">Apagar ahora</button>
+  <button type="button" id="c13l1-rei">Reiniciar</button>
+</div>
+<span class="c13l1-rot">Trabajadores y tiempo (cada columna es un paso de reloj)</span>
+<div class="c13l1-caja"><div id="c13l1-svg"></div></div>
+<span class="c13l1-rot">Tareas</span>
+<div class="c13l1-ch" id="c13l1-mt"></div>
+<div class="c13l1-ch" id="c13l1-rt"></div>
+<span class="c13l1-rot">Resultado de los reduce terminados (las diez palabras más frecuentes)</span>
+<div id="c13l1-res"></div>
+<div class="readout texto" id="c13l1-out" aria-live="polite"></div>
+<span class="c13l1-rot">Los ocho fragmentos de entrada</span>
+<ol class="c13l1-ent" start="0" id="c13l1-ent"></ol>
+<p class="hint">Cada map dura 3 pasos y cada reduce, 2. Los reduce empiezan cuando todos los map están hechos. El maestro tarda 2 pasos en notar que un trabajador no responde (así lo hace el artículo de MapReduce: pregunta cada cierto tiempo). Los map terminados guardan su salida en el disco local del trabajador; los reduce escriben en el sistema de archivos común. Es un modelo simplificado de los pasos y de los tiempos.</p></div><div class="prose"><p>Lo que MapReduce no resuelve es lo que vino después. Su modelo en dos etapas, con cada paso escribiendo a disco, es lento para algoritmos iterativos; los motores que le siguieron (Spark, Flink) mantienen los datos en memoria y encadenan etapas, y se tratan en <a href="https://aaramirez.github.io/ingenieria-de-datos/07-procesamiento-distribuido.html" target="_blank" rel="noopener">Ingeniería de datos</a>. Conservan, sin embargo, la lección de fondo: un cálculo distribuido sobrevive a las fallas si sus tareas son deterministas y se pueden repetir.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un MapReduce de juguete con procesos de Python: mata una tarea a la mitad y mira cómo se repite</h3></div><p>Vas a contar las palabras de ocho fragmentos con un maestro y varios procesos trabajadores. Uno de los trabajadores muere a mitad de su tarea (se simula con una salida brusca) y el maestro la repite. Guarda este programa como <code>mapreduce.py</code> en la carpeta <code>distribuidos</code> (la misma de la práctica anterior; si no la creaste, créala). Necesitas Python 3; no hace falta instalar nada.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import json</span>
+<span class="ln">import os</span>
+<span class="ln">import sys</span>
+<span class="ln">from collections import Counter</span>
+<span class="ln">from multiprocessing import Process</span>
+<span class="ln"></span>
+<span class="ln">ENTRADA = [</span>
+<span class="ln">    "el café sale caliente y el café frío sale con hielo",</span>
+<span class="ln">    "la app guarda el carrito y el carrito vive en el almacén",</span>
+<span class="ln">    "un nodo se cae y otro nodo responde por el nodo caído",</span>
+<span class="ln">    "el cliente pide café y el cliente paga con puntos",</span>
+<span class="ln">    "la caja de Mirador vende el último pastel de zanahoria",</span>
+<span class="ln">    "el almacén guarda tres copias y cada copia guarda el carrito",</span>
+<span class="ln">    "si el nodo no responde el cliente reintenta con la misma clave",</span>
+<span class="ln">    "el café y el pastel salen de la caja de Mirador",</span>
+<span class="ln">]</span>
+<span class="ln">R = 4</span>
+<span class="ln">CARPETA = "salida_mapreduce"</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def reparto(palabra):</span>
+<span class="ln">    h = 0</span>
+<span class="ln">    for c in palabra:</span>
+<span class="ln">        h = (h * 31 + ord(c)) &amp; 0xFFFFFFFF</span>
+<span class="ln">    return h % R</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def tarea_map(i, intento, morir):</span>
+<span class="ln">    cuentas = [Counter() for _ in range(R)]</span>
+<span class="ln">    for palabra in ENTRADA[i].split():</span>
+<span class="ln">        cuentas[reparto(palabra)][palabra] += 1</span>
+<span class="ln">    for r in range(R):</span>
+<span class="ln">        temporal = f"{CARPETA}/map-{i}-{r}.tmp{os.getpid()}"</span>
+<span class="ln">        with open(temporal, "w", encoding="utf-8") as f:</span>
+<span class="ln">            json.dump(cuentas[r], f, ensure_ascii=False)</span>
+<span class="ln">            if morir and intento == 1:</span>
+<span class="ln">                f.flush()</span>
+<span class="ln">                os._exit(1)               # muere a mitad: queda un temporal a medias</span>
+<span class="ln">        os.replace(temporal, f"{CARPETA}/map-{i}-{r}.json")   # renombrado atómico</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def tarea_reduce(r):</span>
+<span class="ln">    total = Counter()</span>
+<span class="ln">    for i in range(len(ENTRADA)):</span>
+<span class="ln">        with open(f"{CARPETA}/map-{i}-{r}.json", encoding="utf-8") as f:</span>
+<span class="ln">            total.update(json.load(f))</span>
+<span class="ln">    temporal = f"{CARPETA}/part-{r}.tmp"</span>
+<span class="ln">    with open(temporal, "w", encoding="utf-8") as f:</span>
+<span class="ln">        json.dump(total, f, ensure_ascii=False)</span>
+<span class="ln">    os.replace(temporal, f"{CARPETA}/part-{r}.json")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == "__main__":</span>
+<span class="ln">    falla = int(sys.argv[1]) if len(sys.argv) &gt; 1 else -1   # qué mapa muere en su primer intento</span>
+<span class="ln">    os.makedirs(CARPETA, exist_ok=True)</span>
+<span class="ln">    for archivo in os.listdir(CARPETA):</span>
+<span class="ln">        os.remove(os.path.join(CARPETA, archivo))</span>
+<span class="ln">    print("fase map")</span>
+<span class="ln">    for i in range(len(ENTRADA)):</span>
+<span class="ln">        intento = 0</span>
+<span class="ln">        while True:</span>
+<span class="ln">            intento += 1</span>
+<span class="ln">            p = Process(target=tarea_map, args=(i, intento, i == falla))</span>
+<span class="ln">            p.start()</span>
+<span class="ln">            p.join()</span>
+<span class="ln">            if p.exitcode == 0:</span>
+<span class="ln">                print(f"  map {i}: terminó en el intento {intento}")</span>
+<span class="ln">                break</span>
+<span class="ln">            print(f"  map {i}: el trabajador murió (código {p.exitcode}); el maestro la repite")</span>
+<span class="ln">    print("fase reduce")</span>
+<span class="ln">    for r in range(R):</span>
+<span class="ln">        p = Process(target=tarea_reduce, args=(r,))</span>
+<span class="ln">        p.start()</span>
+<span class="ln">        p.join()</span>
+<span class="ln">        print(f"  reduce {r}: terminó")</span>
+<span class="ln">    total = Counter()</span>
+<span class="ln">    for r in range(R):</span>
+<span class="ln">        with open(f"{CARPETA}/part-{r}.json", encoding="utf-8") as f:</span>
+<span class="ln">            total.update(json.load(f))</span>
+<span class="ln">    directo = Counter(p for t in ENTRADA for p in t.split())</span>
+<span class="ln">    print("temporales a medias que quedaron:", sum(1 for a in os.listdir(CARPETA) if ".tmp" in a))</span>
+<span class="ln">    print("palabras distintas:", len(total), "· total de palabras:", sum(total.values()))</span>
+<span class="ln">    print("¿coincide con el conteo directo?", total == directo)</span>
+<span class="ln">    print("las tres más frecuentes:", total.most_common(3))</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 84 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>cd $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python mapreduce.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python mapreduce.py 2</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 mapreduce.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 mapreduce.py 2</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>La primera corrida no falla. En la segunda, el mapa 2 muere en su primer intento.</span></li><li><span>Cambia el número (<code>4</code>, <code>7</code>) y mira otra vez. Después, tras una corrida con falla, abre la carpeta <code>salida_mapreduce</code> y busca el archivo temporal huérfano (<code>map-2-0.tmp</code> seguido de un número).</span></li></ol><p><b>Qué observar:</b> que sin fallas hay 8 mapas que terminan en el intento 1, 4 reduces, <b>44 palabras distintas, 89 en total</b> y «el» (15 veces), «y» (6) y «nodo» (4) a la cabeza; que con la falla el maestro anuncia que el mapa 2 murió y que termina en el intento 2, y que el resultado final es <b>idéntico</b>. Los temporales a medias que quedan son basura, pero nadie los lee, porque el reduce solo abre los archivos terminados con el renombrado atómico: esa es la razón de que repetir una tarea sea seguro. Si un mapa escribiera directo en su archivo final y muriera a mitad de la escritura, el reduce podría leer un archivo truncado: por eso cada intento escribe aparte y renombra al terminar.</p></div></section>
+<section><h2>Comprobar: verificación de linealizabilidad, inyección de fallas, Jepsen y especificaciones en TLA+</h2><div class="prose"><p>Con todo lo anterior surge la pregunta práctica: ¿cómo sé que <i>mi</i> sistema (o el que voy a comprar) hace lo que dice? Las pruebas unitarias no sirven: las fallas que importan dependen del orden y del momento en que llegan los mensajes. Hay tres familias de respuesta, de menos a más rigor.</p><p><b>Inyección de fallas.</b> La idea más simple: provocar las fallas a propósito. Apagar procesos al azar (Chaos Monkey, de Netflix, popularizó esto con instancias completas), cortar la red entre nodos, retrasar paquetes, desfasar relojes. Un sistema que nunca se ha visto fallar no sabe fallar bien.</p><p><b>Probar con historiales: Jepsen.</b> Kyle Kingsbury llevó la inyección a una práctica sistemática con <b>Jepsen</b>: un banco de pruebas que arma un clúster, lanza clientes concurrentes que leen y escriben, inyecta fallas con un <b>nemesis</b> (particiones, caídas, relojes) y registra un <b>historial</b>: la lista de operaciones, cada una con su instante de invocación y de respuesta, y si terminó bien, falló o quedó indeterminada. Después, un <b>verificador</b> decide si ese historial es compatible con lo que el sistema promete. Para una promesa de linealizabilidad (<a href="07-modelos-de-consistencia.html">capítulo 7</a>), el verificador busca un orden lineal de las operaciones que respete el tiempo real y haga que cada lectura vea la última escritura anterior. Si no existe, el historial es una <b>prueba</b>: un contraejemplo concreto de una violación. Las operaciones <b>indeterminadas</b> (la escritura cuya respuesta nunca llegó) se tratan como «quizá ocurrió, en algún momento»: es la incertidumbre del capítulo 1 hecha regla de verificación. Jepsen ha encontrado errores de este tipo en muchas bases de datos conocidas, y sus informes públicos se leen como un catálogo de ideas del curso mal aplicadas.</p></div><figure class="fig fig-esquema" id="13-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Circuito de una prueba tipo Jepsen. Un generador produce operaciones para los clientes c1, c2 y c3, que las envían al sistema bajo prueba, tres nodos n1, n2 y n3. Un nemesis inyecta fallas en el sistema: particiones de red, caídas y relojes desfasados. Los clientes registran cada operación en un historial con invocación y respuesta, que puede ser ok, fallida o indeterminada. Un verificador lee el historial y decide si es linealizable; si no, devuelve un contraejemplo." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b136-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b136-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b136-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b136-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b136-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b136-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b136-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">UNA PRUEBA TIPO JEPSEN: GENERADOR, CLIENTES, SISTEMA, NEMESIS, HISTORIAL Y VERIFICADOR</text>
+<rect x="20" y="150" width="120" height="60" rx="6" class="c-fis" />
+<text x="80.0" y="169.0" class="t t-s t-b" text-anchor="middle">Generador</text>
+<text x="80.0" y="184.0" class="t t-s" text-anchor="middle">lecturas y escrituras</text>
+<text x="80.0" y="199.0" class="t t-s" text-anchor="middle">con valores únicos</text>
+<rect x="190" y="70" width="110" height="56" rx="6" class="c-red" />
+<text x="245.0" y="94.5" class="t t-s t-b" text-anchor="middle">c1</text>
+<text x="245.0" y="109.5" class="t t-s" text-anchor="middle">cliente</text>
+<line x1="140" y1="180" x2="188" y2="98" class="ln" marker-end="url(#b136-m)" />
+<rect x="190" y="160" width="110" height="56" rx="6" class="c-red" />
+<text x="245.0" y="184.5" class="t t-s t-b" text-anchor="middle">c2</text>
+<text x="245.0" y="199.5" class="t t-s" text-anchor="middle">cliente</text>
+<line x1="140" y1="180" x2="188" y2="188" class="ln" marker-end="url(#b136-m)" />
+<rect x="190" y="250" width="110" height="56" rx="6" class="c-red" />
+<text x="245.0" y="274.5" class="t t-s t-b" text-anchor="middle">c3</text>
+<text x="245.0" y="289.5" class="t t-s" text-anchor="middle">cliente</text>
+<line x1="140" y1="180" x2="188" y2="278" class="ln" marker-end="url(#b136-m)" />
+<rect x="380" y="70" width="220" height="230" rx="10" class="d-sis" />
+<text x="490" y="92" class="t t-b" text-anchor="middle">Sistema bajo prueba</text>
+<circle cx="490" cy="135" r="24" class="caja"/>
+<text x="490" y="140" class="t t-b" text-anchor="middle">n1</text>
+<circle cx="430" cy="235" r="24" class="caja"/>
+<text x="430" y="240" class="t t-b" text-anchor="middle">n2</text>
+<circle cx="550" cy="235" r="24" class="caja"/>
+<text x="550" y="240" class="t t-b" text-anchor="middle">n3</text>
+<line x1="466" y1="142" x2="444" y2="214" class="ln" />
+<line x1="514" y1="142" x2="536" y2="214" class="ln" />
+<line x1="454" y1="235" x2="526" y2="235" class="ln" />
+<line x1="300" y1="98" x2="380" y2="120" class="ln s-red" marker-end="url(#b136-red)" />
+<line x1="300" y1="188" x2="380" y2="160" class="ln s-red" marker-end="url(#b136-red)" />
+<line x1="300" y1="278" x2="380" y2="200" class="ln s-red" marker-end="url(#b136-red)" />
+<rect x="640" y="70" width="160" height="70" rx="6" class="c-apl" />
+<text x="720.0" y="94.0" class="t t-s t-b" text-anchor="middle">Nemesis</text>
+<text x="720.0" y="109.0" class="t t-s" text-anchor="middle">corta la red, mata nodos,</text>
+<text x="720.0" y="124.0" class="t t-s" text-anchor="middle">desfasa relojes</text>
+<line x1="640" y1="105" x2="602" y2="150" class="ln s-warm ln-d" marker-end="url(#b136-warm)" />
+<rect x="190" y="320" width="410" height="52" rx="6" class="caja" />
+<text x="395.0" y="342.5" class="t t-s t-b" text-anchor="middle">Historial: invoca / ok / falla / indeterminada</text>
+<text x="395.0" y="357.5" class="t t-s" text-anchor="middle">cada operación con su hora de inicio y de fin</text>
+<line x1="245" y1="306" x2="245" y2="318" class="ln ln-d" marker-end="url(#b136-m)" />
+<rect x="640" y="300" width="200" height="72" rx="6" class="c-tra" />
+<text x="740.0" y="317.5" class="t t-s t-b" text-anchor="middle">Verificador</text>
+<text x="740.0" y="332.5" class="t t-s" text-anchor="middle">¿existe un orden lineal que</text>
+<text x="740.0" y="347.5" class="t t-s" text-anchor="middle">explique el historial?</text>
+<text x="740.0" y="362.5" class="t t-s" text-anchor="middle">no: contraejemplo</text>
+<line x1="602" y1="346" x2="638" y2="340" class="ln s-tra" marker-end="url(#b136-tra)" />
+</svg></div><figcaption><b>Una prueba tipo Jepsen.</b> Un generador crea operaciones con valores únicos para los clientes <code>c1</code>, <code>c2</code> y <code>c3</code>; los clientes las envían al sistema (tres nodos); un nemesis corta la red, apaga nodos y desfasa relojes; cada cliente anota en el historial la invocación y la respuesta de cada operación; el verificador lee el historial y decide si existe un orden lineal que lo explique o devuelve un contraejemplo.</figcaption></figure><div class="prose"><p>Buscar ese orden es un problema difícil: verificar la linealizabilidad de un historial es <b>NP-completo</b>, sin una forma rápida conocida de resolverlo en general (Gibbons y Korach, 1997). En la práctica se usan búsquedas con memoria (el algoritmo de Wing y Gong y sus mejoras, en bibliotecas como Knossos o Porcupine) que funcionan bien mientras pocas operaciones estén en vuelo a la vez, y para transacciones, el verificador Elle infiere los ciclos de dependencias en vez de buscar un orden. Y se escriben los valores todos distintos para saber de qué escritura viene cada lectura.</p><p>El segundo laboratorio es un mini Jepsen contra un registro simulado, con cuatro implementaciones del almacén. Empieza con la primera (Raft con la lectura del líder sin confirmar), con la semilla por omisión: el verificador mostrará una lectura imposible. Después cambia a la segunda y compara.</p></div><div class="lab" id="13-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un mini Jepsen: corre clientes contra el almacén del curso, inyecta particiones y deja que el verificador busque una lectura imposible</h3></div><p class="hint">Tres clientes leen y escriben el registro <code>x</code> mientras una partición aísla a <code>n1</code>. Con «Raft: el líder responde las lecturas sin confirmar» y la semilla 7, <code>c1</code> completa la escritura <code>w5</code> (a los 244 ms) y después <code>c3</code> lee 4 de <code>n3</code> (de 411 a 413 ms): <code>n3</code> es el líder nuevo y todavía no confirmó ninguna entrada de su término, así que responde con un estado atrasado. El verificador marca en rojo esa primera lectura que ningún orden explica y lista lo que ya había terminado, con las escrituras a la vista. Cambia a «el líder confirma con la mayoría»: el historial es linealizable, a costa de operaciones sin respuesta durante la elección. Mueve el inicio y la duración de la partición, prueba «Otra semilla», y mira que la implementación «un líder con seguidores asíncronos» falla con algunas semillas (por ejemplo la 9) incluso sin partición. La implementación sin líder con R = W = 2 solo falla con algunas semillas (por ejemplo la 84): R + W &gt; N no garantiza la linealizabilidad.</p><style>
+[id="13-lab-2"] .c13l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 4px}
+[id="13-lab-2"] .c13l2-caja{overflow-x:auto;max-width:100%;border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:6px}
+[id="13-lab-2"] svg.c13l2-g{display:block;width:100%;min-width:700px;height:auto;font-family:var(--f-display)}
+[id="13-lab-2"] .c13l2-fila{stroke:var(--line);stroke-width:1.2;stroke-dasharray:3 5}
+[id="13-lab-2"] .c13l2-c{fill:var(--ink);font-weight:700;font-size:13px}
+[id="13-lab-2"] .c13l2-par{fill:var(--warm-soft);opacity:.75}
+[id="13-lab-2"] .c13l2-pt{fill:var(--warm);font-size:10px;font-weight:700}
+[id="13-lab-2"] .c13l2-w{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5}
+[id="13-lab-2"] .c13l2-r{fill:var(--good-soft);stroke:var(--good);stroke-width:1.5}
+[id="13-lab-2"] .c13l2-i{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3}
+[id="13-lab-2"] .c13l2-m{fill:var(--warm-soft);stroke:var(--warm);stroke-width:3}
+[id="13-lab-2"] .c13l2-l{fill:var(--ink);font-size:11px;font-family:var(--f-mono);text-anchor:middle}
+[id="13-lab-2"] .c13l2-eje{fill:var(--muted);font-size:11px;text-anchor:middle}
+[id="13-lab-2"] .c13l2-ul{margin:4px 0 0;padding-left:1.2em;font:500 .84rem/1.45 var(--f-mono)}
+[id="13-lab-2"] .c13l2-val{font:600 .85rem var(--f-mono);color:var(--muted)}
+[id="13-lab-2"] .opciones label:first-child{flex:1 1 100%}
+[id="13-lab-2"] #c13l2-im{width:100%;max-width:100%}
+</style>
+<div class="opciones" style="align-items:end">
+  <label>Implementación bajo prueba
+    <select id="c13l2-im">
+      <option value="3" selected>Raft: el líder responde las lecturas sin confirmar que sigue mandando</option>
+      <option value="4">Raft: el líder confirma con la mayoría antes de leer</option>
+      <option value="2">Sin líder: escribe en 2 de 3 y lee de 2 de 3</option>
+      <option value="1">Un líder y seguidores asíncronos, lecturas locales</option>
+    </select>
+  </label>
+  <label>La partición aísla a n1 desde (ms): <b id="c13l2-pav">250</b>
+    <input type="range" id="c13l2-pa" min="0" max="800" step="50" value="250">
+  </label>
+  <label>durante (ms; 0 = sin partición): <b id="c13l2-dv">400</b>
+    <input type="range" id="c13l2-du" min="0" max="700" step="50" value="400">
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Controles del mini Jepsen">
+  <button type="button" class="primary" id="c13l2-otra">Otra semilla</button>
+  <button type="button" id="c13l2-rei">Reiniciar</button>
+  <span class="c13l2-val" id="c13l2-sem"></span>
+</div>
+<span class="c13l2-rot">Historial: cada barra va de la invocación a la respuesta (tiempo en ms hacia la derecha)</span>
+<div class="c13l2-caja"><div id="c13l2-svg"></div></div>
+<div class="readout texto" id="c13l2-out" aria-live="polite"></div>
+<p class="hint">Tres clientes (c1 habla con n1, c2 con n2 y c3 con n3) leen y escriben un único registro <code>x</code>, que empieza en 0; cada escritura lleva un valor distinto (1, 2, 3…). El «nemesis» corta a n1 del resto durante el intervalo elegido. Una barra con línea discontinua es una operación que no recibió respuesta a tiempo (100 ms): para una escritura, el resultado es incierto; el verificador acepta que se aplicó o que no. Las latencias, las elecciones (150 a 300 ms, latido de 50 ms) y los clientes son un modelo simplificado y determinista; la semilla fija el azar. El verificador busca un orden lineal que respete el tiempo real, con una búsqueda con memoria (Wing y Gong). Si no existe, busca el primer instante en que el historial deja de ser explicable.</p></div><div class="prose"><p>Estos verificadores prueban <b>ejecuciones</b>: encuentran errores, pero un historial sin violaciones no demuestra que no existan. Para razonar sobre <b>todas</b> las ejecuciones se escriben <b>especificaciones formales</b>. <b>TLA+</b>, de Leslie Lamport, describe un sistema como una máquina de estados y sus propiedades de seguridad y de vivacidad como fórmulas de lógica temporal, que un verificador de modelos explora exhaustivamente para tamaños pequeños (la lógica temporal y la verificación de modelos están en <a href="https://aaramirez.github.io/logica-simbolica/11-modal-y-temporal.html" target="_blank" rel="noopener">Lógica simbólica</a> y <a href="https://aaramirez.github.io/logica-simbolica/12-verificacion-de-modelos.html" target="_blank" rel="noopener">su capítulo 12</a>). Su caso más citado es el de Amazon Web Services (Newcombe y otros, publicado en 2015): ingenieros que escribieron especificaciones de servicios como S3 y DynamoDB y encontraron errores sutiles que ninguna prueba habría hallado, de los que necesitan una secuencia de más de treinta pasos. Raft también tiene una especificación en TLA+ escrita por su autor. La enseñanza es de costo-beneficio: especificar a mano cuesta, y por eso se reserva para los protocolos donde un error sale carísimo (el consenso, la replicación, la confirmación de transacciones), mientras que Jepsen y la inyección de fallas cubren el sistema completo.</p></div><div class="caso"><b>Un caso real</b><p>Un equipo de plataforma adopta una base distribuida y, antes de poner en ella las sesiones, escribe una prueba al estilo de Jepsen: tres clientes que actualizan un registro y un guion que corta la red un minuto. La prueba halla que, al restablecerse la red, una lectura devolvía un valor ya sustituido una vez de cada mil. El proveedor lo confirma y recomienda otro nivel de lectura. El equipo no se enteró en producción: inyectó la falla a propósito.</p></div><div class="ml"><b>En la práctica</b><p>Antes de adoptar un sistema distribuido, escribe la lista de lo que <b>promete</b> (linealizable, causal, eventual; qué pasa con una partición) y comprueba una por una con una prueba que corta la red, apaga nodos y desfasa relojes. Después, vuelve a correr esa prueba en cada actualización mayor. Y para tu propio código, lo mismo: lo que no se ha visto fallar no se sabe que falla bien. El capítulo 14 convierte esta lista en instrucciones para un asistente de inteligencia artificial.</p></div><div class="prose"><p>Para cerrar, la tabla que resume el capítulo. Cada sistema es una combinación de las mismas pocas piezas:</p><div class="tbl"><table><thead><tr><th>Sistema</th><th>Particiona</th><th>Replica</th><th>Coordina / consenso</th><th>Qué cede</th></tr></thead><tbody><tr><td>GFS / HDFS</td><td>fragmentos de 64 MB (128 MB en HDFS)</td><td>3 réplicas; GFS: primario con arriendo, HDFS: tubería de escritura</td><td>maestro único (en HDFS, con réplica)</td><td>consistencia relajada, duplicados</td></tr><tr><td>Dynamo / Cassandra</td><td><i>hashing</i> consistente</td><td>sin líder, quórum</td><td>sin consenso (Paxos solo en transacciones ligeras de Cassandra)</td><td>linealizabilidad, a favor de disponibilidad</td></tr><tr><td>Bigtable</td><td>por rango (tablets)</td><td>la de GFS</td><td>Chubby (Paxos) elige y registra</td><td>disponibilidad breve al mover un tablet</td></tr><tr><td>Spanner</td><td>por rango, grupos</td><td>Paxos por partición</td><td>confirmación en dos fases (2PC) entre grupos + TrueTime</td><td>latencia: la espera de confirmación</td></tr><tr><td>ZooKeeper / etcd</td><td>no particionan</td><td>consenso (ZAB / Raft)</td><td>son el consenso</td><td>tamaño: pocos datos, pocos nodos</td></tr><tr><td>MapReduce</td><td>por fragmentos de entrada</td><td>las de GFS</td><td>maestro que repite tareas</td><td>latencia, a favor de rendimiento</td></tr></tbody></table></div></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Los sistemas reales son <b>combinaciones de las mismas piezas</b>: particionar (por <i>hash</i> con anillo, o por rango con tablets), replicar (con líder, sin líder, o con consenso por partición) y aceptar que algo siempre está fallando. GFS pone un maestro que solo da direcciones y un primario por fragmento; Dynamo y Cassandra renuncian a la consistencia fuerte para no rechazar nunca una escritura; Bigtable y Spanner parten por rango y, en Spanner, ponen consenso en cada partición; ZooKeeper y etcd son el consenso hecho servicio, con cerrojos que deben llevar un token de cercado; MapReduce sobrevive a las fallas porque sus tareas son deterministas y se repiten. Y todo sistema se comprueba con fallas inyectadas, historiales verificados y, donde un error sale caro, una especificación formal.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>En GFS, ¿por qué el maestro no se convierte en el cuello de botella aunque haya un solo maestro?</summary><p>Porque los datos nunca pasan por él: solo responde dónde está cada fragmento, y los clientes leen y escriben directo con los servidores de fragmentos. El primario con arriendo fija el orden de las escrituras de un fragmento sin molestar al maestro.</p></details><details><summary>Con N = 3, R = 2 y W = 2, ¿por qué Dynamo devuelve a veces dos valores «hermanos»?</summary><p>Porque dos escrituras concurrentes (sin relación de «ocurrió antes» en sus relojes vectoriales) no se pueden ordenar. En vez de descartar una al azar, devuelve las dos y la aplicación las reúne, por ejemplo con la unión de los productos del carrito.</p></details><details><summary>En un cerrojo sobre etcd, ¿por qué no basta con que el dueño crea que lo es mientras no ha vencido su arriendo?</summary><p>Porque un proceso pausado puede despertar después de que el arriendo venció y otro tomó el cerrojo, sin darse cuenta. Hay que usar la revisión de la clave como token de cercado y que quien guarda el dato rechace los tokens menores al más alto que ya vio.</p></details><details><summary>Si un trabajador de MapReduce cae después de terminar un <code>map</code>, ¿por qué hay que repetirlo, pero un <code>reduce</code> terminado no?</summary><p>Porque la salida del map está en el disco local de la máquina caída y se perdió, y otros reduce todavía la necesitan; la del reduce está ya en el sistema de archivos común.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué significa «read-index» y «lease read» en las lecturas de Raft de etcd, y en qué se diferencian en la seguridad ante relojes desfasados?<small>Pista: busca «etcd linearizable read ReadIndex lease read».</small></li><li>¿Cómo evitó Colossus las limitaciones de un maestro único de GFS?<small>Pista: busca «Colossus Google file system successor metadata Bigtable».</small></li><li>¿Qué anomalías puede detectar el verificador Elle en una base de datos transaccional que un verificador de linealizabilidad no ve?<small>Pista: busca «Elle Jepsen transactional anomalies G-single».</small></li><li>¿Qué es la simulación determinista (como la de FoundationDB) y qué ventaja tiene frente a inyectar fallas en máquinas reales?<small>Pista: busca «FoundationDB deterministic simulation testing».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://research.google.com/archive/gfs-sosp2003.pdf" target="_blank" rel="noopener">The Google File System <small>Ghemawat, Gobioff y Leung (2003), en inglés</small></a><a class="vid" href="https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf" target="_blank" rel="noopener">Dynamo: Amazon's Highly Available Key-value Store <small>DeCandia y otros (2007), en inglés</small></a><a class="vid" href="https://research.google.com/archive/bigtable-osdi06.pdf" target="_blank" rel="noopener">Bigtable: A Distributed Storage System for Structured Data <small>Chang y otros (2006), en inglés</small></a><a class="vid" href="https://research.google.com/archive/spanner-osdi2012.pdf" target="_blank" rel="noopener">Spanner: Google's Globally-Distributed Database <small>Corbett y otros (2012), en inglés</small></a><a class="vid" href="https://research.google.com/archive/mapreduce-osdi04.pdf" target="_blank" rel="noopener">MapReduce: Simplified Data Processing on Large Clusters <small>Dean y Ghemawat (2004), en inglés</small></a><a class="vid" href="https://www.usenix.org/legacy/event/atc10/tech/full_papers/Hunt.pdf" target="_blank" rel="noopener">ZooKeeper: Wait-free coordination for Internet-scale systems <small>Hunt y otros (2010), en inglés</small></a><a class="vid" href="https://etcd.io/docs/" target="_blank" rel="noopener">Documentación de etcd <small>el servicio de coordinación de las prácticas, en inglés</small></a><a class="vid" href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen <small>análisis públicos de bases de datos distribuidas, con sus historiales, en inglés</small></a><a class="vid" href="https://learntla.com/" target="_blank" rel="noopener">Learn TLA+ <small>una introducción práctica a la especificación formal, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="13-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  function sv(tag,at){const e=document.createElementNS(NS,tag);Object.keys(at||{}).forEach(k=>e.setAttribute(k,at[k]));return e;}
+  function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+  const ENT=[
+   'el café sale caliente y el café frío sale con hielo',
+   'la app guarda el carrito y el carrito vive en el almacén',
+   'un nodo se cae y otro nodo responde por el nodo caído',
+   'el cliente pide café y el cliente paga con puntos',
+   'la caja de Mirador vende el último pastel de zanahoria',
+   'el almacén guarda tres copias y cada copia guarda el carrito',
+   'si el nodo no responde el cliente reintenta con la misma clave',
+   'el café y el pastel salen de la caja de Mirador'];
+  //<logica>
+  const M=8,R=4,DM=3,DR=2,DET=2,NW=4;
+  function hash(p){let x=0;for(let i=0;i<p.length;i++)x=(x*31+p.charCodeAt(i))>>>0;return x%R;}
+  function palabras(t){return t.split(' ');}
+  function mapa(i){const o=[];for(const w of palabras(ENT[i]))o.push([w,1]);return o;}
+  function directo(){const c={};ENT.forEach((_,i)=>palabras(ENT[i]).forEach(w=>{c[w]=(c[w]||0)+1;}));return c;}
+  function nuevo(){
+    const s={t:0,w:[],mt:[],rt:[],seg:[],muertes:[],reej:0};
+    for(let i=1;i<=NW;i++)s.w.push({id:i,vivo:true,muerto:-1,detectado:false,tarea:null,resta:0,seg:null});
+    for(let i=0;i<M;i++)s.mt.push({tipo:'M',i:i,est:'idle',w:0,veces:0});
+    for(let i=0;i<R;i++)s.rt.push({tipo:'R',i:i,est:'idle',w:0,veces:0,salida:null});
+    asigna(s);return s;
+  }
+  function asigna(s){
+    for(const w of s.w){
+      if(w.detectado||w.tarea)continue;
+      let t=s.mt.find(x=>x.est==='idle');
+      if(!t&&s.mt.every(x=>x.est==='done'))t=s.rt.find(x=>x.est==='idle');
+      if(!t)continue;
+      t.est='run';t.w=w.id;t.veces++;if(t.veces>1&&t.tipo==='M')s.reej++;
+      w.tarea=t;w.resta=t.tipo==='M'?DM:DR;
+      w.seg={w:w.id,tipo:t.tipo,i:t.i,ini:s.t,fin:null,est:'run'};s.seg.push(w.seg);
+    }
+  }
+  function fin(s){return s.mt.every(x=>x.est==='done')&&s.rt.every(x=>x.est==='done');}
+  function paso(s){
+    if(fin(s))return false;
+    s.t++;
+    for(const w of s.w){
+      if(!w.vivo||!w.tarea)continue;
+      w.resta--;
+      if(w.resta===0){
+        const t=w.tarea;t.est='done';w.seg.fin=s.t;w.seg.est='ok';
+        if(t.tipo==='R'){const p={};ENT.forEach((_,i)=>mapa(i).forEach(([k,v])=>{if(hash(k)===t.i)p[k]=(p[k]||0)+v;}));t.salida=p;}
+        w.tarea=null;w.seg=null;
+      }
+    }
+    for(const w of s.w){
+      if(!w.vivo&&!w.detectado&&s.t-w.muerto>=DET){
+        w.detectado=true;
+        if(w.tarea){w.tarea.est='idle';w.tarea.w=0;w.seg.fin=s.t;w.seg.est='lost';w.tarea=null;w.seg=null;}
+        if(s.rt.some(x=>x.est==='idle')){
+          for(const t of s.mt)if(t.est==='done'&&t.w===w.id){t.est='idle';t.w=0;
+            s.seg.forEach(g=>{if(g.tipo==='M'&&g.i===t.i&&g.w===w.id&&g.est==='ok')g.est='lost';});}
+        }
+      }
+    }
+    asigna(s);
+    return true;
+  }
+  function apaga(s,id){const w=s.w[id-1];if(!w.vivo)return false;w.vivo=false;w.muerto=s.t;s.muertes.push({w:id,t:s.t});if(w.seg){w.seg.fin=null;}return true;}
+  //</logica>
+  let s=nuevo();
+  function pinta(){
+    const D=directo();
+    const maxT=Math.max(14,s.t+2),cw=34,x0=50,W=x0+maxT*cw+10,H=40+NW*44;
+    const svg=sv('svg',{viewBox:'0 0 '+W+' '+H,'class':'c13l1-g',role:'img','aria-label':'Línea de tiempo de cuatro trabajadores con sus tareas map y reduce'});
+    for(let t=0;t<=maxT;t+=2){const tx=sv('text',{x:x0+t*cw,y:14,'class':'c13l1-ej'});tx.textContent=t;svg.appendChild(tx);}
+    s.w.forEach((w,k)=>{
+      const y=24+k*44;
+      svg.appendChild(sv('rect',{x:x0,y:y,width:maxT*cw,height:38,rx:6,'class':'c13l1-fila',opacity:w.vivo?1:.45}));
+      const tw=sv('text',{x:10,y:y+24,'class':'c13l1-w'});tw.textContent='w'+w.id+(w.vivo?'':' ✕');svg.appendChild(tw);
+    });
+    s.seg.forEach(g=>{
+      const y=24+(g.w-1)*44+4,xa=x0+g.ini*cw;
+      let xb=g.fin!=null?x0+g.fin*cw:x0+s.t*cw;
+      const wk=s.w[g.w-1];if(g.fin==null&&!wk.vivo)xb=x0+wk.muerto*cw;
+      const cl=g.est==='lost'?'c13l1-p':(g.tipo==='M'?'c13l1-m':'c13l1-r');
+      svg.appendChild(sv('rect',{x:xa+1,y:y,width:Math.max(4,xb-xa-2),height:30,rx:5,'class':cl}));
+      const tx=sv('text',{x:(xa+xb)/2,y:y+19,'class':'c13l1-n'});tx.textContent=g.tipo+g.i;svg.appendChild(tx);
+    });
+    s.muertes.forEach(m=>{const y=24+(m.w-1)*44+19,x=x0+m.t*cw;
+      svg.appendChild(sv('path',{d:'M'+(x-6)+' '+(y-6)+'L'+(x+6)+' '+(y+6)+'M'+(x+6)+' '+(y-6)+'L'+(x-6)+' '+(y+6),stroke:'var(--warm)','stroke-width':3,fill:'none'}));});
+    svg.appendChild(sv('line',{x1:x0+s.t*cw,y1:20,x2:x0+s.t*cw,y2:H-4,'class':'c13l1-ahora'}));
+    const g=$('#c13l1-svg');g.textContent='';g.appendChild(svg);
+    [['#c13l1-mt',s.mt],['#c13l1-rt',s.rt]].forEach(([q,arr])=>{
+      const c=$(q);c.textContent='';
+      arr.forEach(t=>{const e=h('span',t.est==='done'?'done':(t.est==='run'?'run':(t.veces>0?'rep':'')),t.tipo+t.i+(t.est==='run'?' en w'+t.w:'')+(t.est==='done'?' ✓':'')+(t.est==='idle'&&t.veces>0?' ↻':''));c.appendChild(e);});
+    });
+    const hechos=s.rt.filter(r=>r.salida);
+    const tot={};hechos.forEach(r=>Object.keys(r.salida).forEach(k=>{tot[k]=r.salida[k];}));
+    const filas=Object.keys(tot).sort((a,b)=>tot[b]-tot[a]||(a<b?-1:1)).slice(0,10);
+    const res=$('#c13l1-res');res.textContent='';
+    if(!filas.length)res.appendChild(h('p','hint','Todavía no terminó ningún reduce.'));
+    else{
+      const tb=h('table','c13l1-pal'),th=h('tr');['palabra','MapReduce','conteo directo'].forEach(x=>th.appendChild(h('th',null,x)));tb.appendChild(th);
+      filas.forEach(k=>{const tr=h('tr');tr.appendChild(h('td',null,k));tr.appendChild(h('td',null,tot[k]));tr.appendChild(h('td',null,D[k]));tb.appendChild(tr);});
+      res.appendChild(tb);
+    }
+    const o=$('#c13l1-out');o.textContent='';const sp=h('span');
+    const vivos=s.w.filter(w=>w.vivo).length;
+    if(fin(s)){
+      let ok=true;const dd=Object.keys(D);dd.forEach(k=>{if(tot[k]!==D[k])ok=false;});
+      sp.innerHTML='<b class="'+(ok?'ok':'warn')+'">Terminó en el paso '+s.t+(ok?': el resultado coincide palabra por palabra con el conteo directo.':': el resultado NO coincide.')+'</b> Se repitieron '+s.reej+' tarea(s) map ('+(s.reej?'las de los trabajadores caídos':'ninguna')+'). Sin fallas el trabajo termina en el paso 8.';
+    }else{
+      const pend=s.w.filter(w=>!w.vivo&&!w.detectado).length;
+      sp.textContent='Paso '+s.t+'. Trabajadores vivos: '+vivos+' de 4. '+(pend?'El maestro todavía no sabe que un trabajador cayó: su tarea sigue «en curso» hasta que pasen 2 pasos sin respuesta. ':'')+'Map hechos: '+s.mt.filter(t=>t.est==='done').length+' de 8; reduce hechos: '+s.rt.filter(t=>t.est==='done').length+' de 4.';
+    }
+    o.appendChild(sp);
+  }
+  const ol=$('#c13l1-ent');ENT.forEach(t=>ol.appendChild(h('li',null,t)));
+  $('#c13l1-paso').addEventListener('click',()=>{paso(s);pinta();});
+  $('#c13l1-todo').addEventListener('click',()=>{let n=0;while(paso(s)&&n++<60);pinta();});
+  $('#c13l1-mata').addEventListener('click',()=>{apaga(s,+$('#c13l1-w').value);pinta();});
+  $('#c13l1-rei').addEventListener('click',()=>{s=nuevo();pinta();});
+  pinta();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="13-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  function sv(tag,at){const e=document.createElementNS(NS,tag);Object.keys(at||{}).forEach(k=>e.setAttribute(k,at[k]));return e;}
+  function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+  //<logica>
+  const TFIN=1100,TINI=800,TOUT=100;
+  function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function simula(cfg){
+    const rnd=mulberry(cfg.seed),impl=cfg.impl,pa=cfg.pa,pb=cfg.dur>0?cfg.pa+cfg.dur:-1;
+    let now=0,seq=0,q=[];const ops=[];let wc=0;
+    function at(t,f){q.push({t:t,s:seq++,f:f});}
+    function cut(a,b,t){return pb>0&&t>=pa&&t<pb&&((a===1)!==(b===1));}
+    function send(a,b,f){if(a===b){f();return;}const t=now+1+Math.floor(rnd()*5);at(t,()=>{if(!cut(a,b,t))f();});}
+    function reply(op,val){at(now+1,()=>{if(op.res!=null)return;op.res=now;op.ok=true;if(op.kind==='r')op.val=val;sig(op.c);});}
+    function sig(c){at(now+20+Math.floor(rnd()*30),()=>inicia(c));}
+    function inicia(c){
+      if(now>TINI)return;
+      const w=rnd()<0.4;const op={id:ops.length,c:c,kind:w?'w':'r',val:w?++wc:null,inv:now,res:null,ok:null,to:false};
+      ops.push(op);
+      at(now+TOUT,()=>{if(op.res==null){op.res=now;op.ok=false;op.to=true;sig(c);}});
+      at(now+1,()=>H(op));
+    }
+    let H;
+    if(impl===1){
+      const val=[0,0,0,0],ver=[0,0,0,0];let vl=0;
+      H=function(op){const hm=op.c;
+        if(op.kind==='r'){reply(op,val[hm]);return;}
+        const aplica=()=>{vl++;val[1]=op.val;ver[1]=vl;const v=vl,x=op.val;
+          [2,3].forEach(k=>send(1,k,()=>{if(v>ver[k]){ver[k]=v;val[k]=x;}}));
+          send(1,hm,()=>reply(op));};
+        if(hm===1)aplica();else send(hm,1,aplica);
+      };
+    }else if(impl===2){
+      const rep=[null,{v:0,ts:0},{v:0,ts:0},{v:0,ts:0}];
+      H=function(op){const hm=op.c;let n=0,done=false,best={v:0,ts:-1};
+        if(op.kind==='w'){const ts=now*10+op.c;
+          [1,2,3].forEach(k=>send(hm,k,()=>{if(ts>rep[k].ts){rep[k]={v:op.val,ts:ts};}send(k,hm,()=>{n++;if(n===2&&!done){done=true;reply(op);}});}));
+        }else{
+          [1,2,3].forEach(k=>send(hm,k,()=>{const r=rep[k];send(k,hm,()=>{n++;if(r.ts>best.ts)best=r;if(n===2&&!done){done=true;reply(op,best.v);}});}));
+        }
+      };
+    }else{
+      const N=[null];for(let k=1;k<=3;k++)N.push({term:1,role:k===1?'L':'F',log:[{t:1,v:null}],commit:1,leader:1,voto:0,gen:0,votos:0,match:{},pend:[],lect:[],lg:0});
+      function estado(n){for(let i=n.commit-1;i>=0;i--)if(n.log[i].v!==null)return n.log[i].v;return 0;}
+      function timer(k){const n=N[k];const g=++n.gen;at(now+150+Math.floor(rnd()*150),()=>{if(n.gen===g&&n.role!=='L')eleccion(k);});}
+      function baja(k,term){const n=N[k];n.term=term;n.role='F';n.voto=0;n.pend=[];n.lect=[];n.lg++;timer(k);}
+      function eleccion(k){const n=N[k];n.term++;n.role='C';n.voto=k;n.votos=1;timer(k);const T=n.term;
+        [1,2,3].filter(j=>j!==k).forEach(j=>send(k,j,()=>{const m=N[j];
+          if(T>m.term){if(m.role==='L'||m.role==='C')baja(j,T);else{m.term=T;m.voto=0;}}
+          const lt=m.log[m.log.length-1].t,ct=n.log[n.log.length-1].t;
+          const ok=T===m.term&&(m.voto===0||m.voto===k)&&(ct>lt||(ct===lt&&n.log.length>=m.log.length));
+          if(ok){m.voto=k;timer(j);}
+          send(j,k,()=>{if(T<N[k].term&&!ok)return;if(!ok){if(m.term>N[k].term)baja(k,m.term);return;}
+            if(N[k].role==='C'&&N[k].term===T){N[k].votos++;if(N[k].votos>=2)lider(k);}});}));}
+      function lider(k){const n=N[k];n.role='L';n.leader=k;n.match={};n.pend=[];n.lect=[];n.log.push({t:n.term,v:null});n.gen++;const g=++n.lg;replica(k);
+        (function lat(){at(now+50,()=>{if(n.role==='L'&&n.lg===g){replica(k);lat();}});})();}
+      function replica(k){const n=N[k],T=n.term,snap=n.log.slice(),cm=n.commit,sent=now;
+        [1,2,3].filter(j=>j!==k).forEach(j=>send(k,j,()=>{const m=N[j];
+          if(T<m.term){send(j,k,()=>{if(m.term>N[k].term)baja(k,m.term);});return;}
+          if(T>m.term||m.role!=='F'){m.term=T;m.role='F';m.voto=0;m.pend=[];m.lect=[];}
+          m.leader=k;m.log=snap.slice();m.commit=Math.min(cm,m.log.length);timer(j);
+          send(j,k,()=>{ack(k,j,T,snap.length,sent);});}));}
+      function ack(k,j,T,len,sent){const n=N[k];if(n.role!=='L'||n.term!==T)return;
+        n.match[j]=Math.max(n.match[j]||0,len);
+        const ls=[n.log.length,n.match[2]||0,n.match[3]||0].sort((a,b)=>b-a),idx=ls[1];
+        if(idx>n.commit&&n.log[idx-1].t===n.term){n.commit=idx;}
+        n.pend=n.pend.filter(p=>{if(n.commit>=p.idx&&n.log[p.idx-1]&&n.log[p.idx-1].v===p.op.val){if(p.hm===k)reply(p.op);else send(k,p.hm,()=>reply(p.op));return false;}return true;});
+        n.lect=n.lect.filter(r=>{if(sent>=r.t){if(r.hm===k)reply(r.op,r.val);else send(k,r.hm,()=>reply(r.op,r.val));return false;}return true;});}
+      function enLider(k,op,hm){const n=N[k];if(n.role!=='L')return;
+        if(op.kind==='w'){n.log.push({t:n.term,v:op.val});n.pend.push({idx:n.log.length,op:op,hm:hm});replica(k);}
+        else if(impl===3){const v=estado(n);if(hm===k)reply(op,v);else send(k,hm,()=>reply(op,v));}
+        else{if(n.commit<1||n.log[n.commit-1].t!==n.term)return;n.lect.push({op:op,hm:hm,t:now,val:estado(n)});replica(k);}}
+      timer(2);timer(3);
+      (function lat(){at(now+50,()=>{if(N[1].role==='L'&&N[1].lg===0){replica(1);lat();}});})();
+      H=function(op){const hm=op.c,n=N[hm];
+        if(n.role==='L')enLider(hm,op,hm);
+        else if(n.leader&&n.leader!==hm){const ld=n.leader;send(hm,ld,()=>enLider(ld,op,hm));}};
+    }
+    for(let c=1;c<=3;c++)at(5*c,()=>inicia(c));
+    while(q.length){q.sort((a,b)=>a.t-b.t||a.s-b.s);const e=q.shift();if(e.t>TFIN)break;now=e.t;e.f();}
+    ops.forEach(o=>{if(o.res==null){o.res=Infinity;o.ok=false;o.to=true;}});
+    return ops;
+  }
+  function lineal(ops,T){
+    const L=[];
+    ops.forEach(o=>{if(o.inv>T)return;
+      if(o.kind==='r'){if(o.ok&&o.res<=T)L.push({id:o.id,k:'r',v:o.val,inv:o.inv,res:o.res});}
+      else if(o.ok&&o.res<=T)L.push({id:o.id,k:'w',v:o.val,inv:o.inv,res:o.res});
+      else L.push({id:o.id,k:'w',v:o.val,inv:o.inv,res:Infinity});});
+    L.sort((a,b)=>a.inv-b.inv);
+    const n=L.length,done=new Uint8Array(n),memo=new Set(),orden=[];let nodos=0,exc=false;
+    let falta=L.filter(o=>o.res<Infinity).length;
+    function rec(estado){
+      if(falta===0)return true;
+      if(++nodos>300000){exc=true;return false;}
+      const key=done.join('')+'|'+estado;if(memo.has(key))return false;
+      let mr=Infinity;for(let i=0;i<n;i++)if(!done[i]&&L[i].res<mr)mr=L[i].res;
+      for(let i=0;i<n;i++){
+        if(done[i]||L[i].inv>mr)continue;
+        const o=L[i];
+        if(o.k==='r'){if(o.v!==estado)continue;done[i]=1;falta--;orden.push(o.id);
+          if(rec(estado))return true;orden.pop();falta++;done[i]=0;}
+        else{done[i]=1;const c=o.res<Infinity;if(c)falta--;orden.push(o.id);
+          if(rec(o.v))return true;orden.pop();if(c)falta++;done[i]=0;}
+        if(exc)return false;
+      }
+      memo.add(key);return false;
+    }
+    const ok=rec(0);
+    return {ok:ok,exc:exc,orden:orden.slice(),nodos:nodos};
+  }
+  function verifica(ops){
+    const comp=ops.filter(o=>o.ok).sort((a,b)=>a.res-b.res);
+    const r=lineal(ops,Infinity);
+    if(r.ok||r.exc)return {ok:r.ok,exc:r.exc,orden:r.orden,culpable:null,nodos:r.nodos};
+    let lo=0,hi=comp.length-1;
+    while(lo<hi){const m=(lo+hi)>>1;if(lineal(ops,comp[m].res).ok)lo=m+1;else hi=m;}
+    return {ok:false,exc:false,orden:null,culpable:comp[lo],nodos:r.nodos};
+  }
+  //</logica>
+  const cfg={impl:3,seed:7,pa:250,dur:400};
+  const DEF={impl:3,seed:7,pa:250,dur:400};
+  function pinta(){
+    $('#c13l2-pav').textContent=cfg.pa;$('#c13l2-dv').textContent=cfg.dur;$('#c13l2-sem').textContent='semilla '+cfg.seed;
+    const ops=simula(cfg),v=verifica(ops);
+    const x0=50,k=0.7,W=x0+TFIN*k+10,H=250;
+    const svg=sv('svg',{viewBox:'0 0 '+W+' '+H,'class':'c13l2-g',role:'img','aria-label':'Historial de lecturas y escrituras de tres clientes sobre el registro x'});
+    if(cfg.dur>0){svg.appendChild(sv('rect',{x:x0+cfg.pa*k,y:20,width:cfg.dur*k,height:190,'class':'c13l2-par'}));
+      const t=sv('text',{x:x0+cfg.pa*k+4,y:32,'class':'c13l2-pt'});t.textContent='n1 aislado';svg.appendChild(t);}
+    for(let t=0;t<=1000;t+=100){const e=sv('text',{x:x0+t*k,y:H-22,'class':'c13l2-eje'});e.textContent=t;svg.appendChild(e);}
+    const yc=[0,64,124,184];
+    for(let c=1;c<=3;c++){svg.appendChild(sv('line',{x1:x0,y1:yc[c]+10,x2:W-6,y2:yc[c]+10,'class':'c13l2-fila'}));
+      const t=sv('text',{x:8,y:yc[c]+15,'class':'c13l2-c'});t.textContent='c'+c;svg.appendChild(t);}
+    ops.forEach(o=>{
+      const xa=x0+o.inv*k,fin=o.res===Infinity?Math.min(o.inv+TOUT,TFIN):o.res,xb=x0+fin*k,y=yc[o.c]-2;
+      let cl=o.kind==='w'?'c13l2-w':'c13l2-r';if(!o.ok)cl='c13l2-i';
+      if(v.culpable&&v.culpable.id===o.id)cl='c13l2-m';
+      svg.appendChild(sv('rect',{x:xa,y:y,width:Math.max(3,xb-xa),height:24,rx:4,'class':cl}));
+      const t=sv('text',{x:(xa+xb)/2,y:y+(xb-xa>26?16:-3),'class':'c13l2-l'});
+      t.textContent=o.kind==='w'?'w'+o.val+(o.ok?'':'?'):(o.ok?'r→'+o.val:'r✕');svg.appendChild(t);
+    });
+    const g=$('#c13l2-svg');g.textContent='';g.appendChild(svg);
+    const out=$('#c13l2-out');out.textContent='';const sp=h('span');
+    const nok=ops.filter(o=>o.ok).length,nto=ops.length-nok;
+    const base='Operaciones: '+ops.length+' ('+nok+' con respuesta, '+nto+' sin respuesta a tiempo). ';
+    if(v.exc){sp.innerHTML='<b class="warn">Sin conclusión:</b> la búsqueda superó su límite de pasos. '+base;}
+    else if(v.ok){sp.innerHTML='<b class="ok">El historial es linealizable.</b> Existe un orden único que respeta el tiempo real y en el que cada lectura ve la última escritura anterior. '+base+(nto?'Las operaciones sin respuesta no son un error: son disponibilidad perdida durante la partición o la elección.':'')+' Pasos de búsqueda: '+v.nodos+'.';}
+    else{
+      const c=v.culpable,fin=ops.filter(o=>o.ok&&o.res<c.inv).sort((a,b)=>b.res-a.res),antes=fin.filter(o=>o.kind==='w').slice(0,2).concat(fin.filter(o=>o.kind==='r').slice(0,1)).sort((a,b)=>b.res-a.res);
+      sp.innerHTML='<b class="warn">Lectura imposible:</b> c'+c.c+' leyó x = '+c.val+' (de '+c.inv+' a '+c.res+' ms), y ningún orden que respete el tiempo real lo explica. Antes de que empezara esa lectura ya habían terminado: '
+        +antes.map(o=>'c'+o.c+' '+(o.kind==='w'?'escribió '+o.val:'leyó '+o.val)+' (a los '+o.res+' ms)').join('; ')+'. '+base+'Estás viendo una violación de la linealizabilidad.';
+    }
+    out.appendChild(sp);
+  }
+  const im=$('#c13l2-im');
+  im.addEventListener('change',()=>{cfg.impl=+im.value;pinta();});
+  $('#c13l2-pa').addEventListener('input',e=>{cfg.pa=+e.target.value;pinta();});
+  $('#c13l2-du').addEventListener('input',e=>{cfg.dur=+e.target.value;pinta();});
+  $('#c13l2-otra').addEventListener('click',()=>{cfg.seed+=1;pinta();});
+  $('#c13l2-rei').addEventListener('click',()=>{Object.assign(cfg,DEF);im.value=String(DEF.impl);$('#c13l2-pa').value=DEF.pa;$('#c13l2-du').value=DEF.dur;pinta();});
+  pinta();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,891 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Consistencia y CAP · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="modelos-de-consistencia">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 07 DE 14</span><h1>Modelos de consistencia, CAP y PACELC</h1><p class="lede">La app de Café Ejemplo agrega un Croissant al carrito del cliente 15 y, un instante después, la caja de Mirador abre ese mismo carrito y no lo ve. ¿Es un error? Depende de lo que el almacén prometió, y «consistente» es la palabra que más promesas distintas esconde. Este capítulo las separa y las ordena de la más fuerte (como si hubiera una sola copia) a la más débil (las copias acaban iguales), define cada una con precisión, muestra cómo se comprueba con un verificador y demuestra el teorema CAP (de *consistency, availability, partition tolerance*: consistencia, disponibilidad y tolerancia a particiones): durante una partición de red hay que elegir entre responder y responder lo correcto. Termina con PACELC, que recuerda que la elección también existe cuando todo funciona, y con la diferencia entre el aislamiento de una transacción y la consistencia de las réplicas.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Qué promete una base de datos cuando dice «consistente»: la confusión de nombres</h2><div class="prose"><p>En el almacén del curso, versión 2 (tres réplicas <code>n1</code>, <code>n2</code> y <code>n3</code> del carrito del cliente 15, <code>carrito:15</code>), el cliente agrega un Croissant desde la app de su teléfono. Lo configuramos con W = 1 y R = 1: confirmar tras una sola réplica y replicar después, la variante con replicación asíncrona. La escritura entra por <code>n1</code>, que confirma enseguida y avisa a las otras dos. Medio segundo después, la caja de Mirador consulta el carrito y le contesta <code>n3</code>, que todavía no recibió el aviso: sin Croissant. Nadie perdió nada, pero dos personas miran el mismo carrito y ven cosas distintas.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una oficina tiene un calendario de pared y cada persona lleva una copia en su teléfono. Cuando alguien anota una reunión en la pared, caben tres expectativas muy diferentes sobre los teléfonos. Una: que <b>todos</b> la muestren al instante, como si el calendario fuera uno solo. Otra: que <b>tarde o temprano</b> todos la muestren. Otra: que <b>quien la anotó</b> al menos la vea en su propio teléfono. Las tres se llaman «estar al día», pero exigen mecanismos distintos y cuestan cosas distintas. En los sistemas distribuidos, cada expectativa es un <b>modelo de consistencia</b>.</p></div><div class="prose"><p>Un <b>modelo de consistencia</b> (<i>consistency model</i>) es un contrato entre el almacén y sus clientes: dice qué <b>historiales</b> (<i>histories</i>) de lecturas y escrituras son posibles. Un historial es la lista de operaciones que los clientes invocaron y las respuestas que recibieron, con el momento de cada invocación y de cada respuesta. Cada operación ocupa un <b>intervalo</b> de tiempo, desde que el cliente la envía hasta que recibe la respuesta, y dos operaciones cuyos intervalos se traslapan son <b>concurrentes</b>. Un modelo fuerte prohíbe casi todos los historiales raros, pero exige que las réplicas se coordinen en cada operación. Uno débil permite más sorpresas y deja que cada réplica conteste sola.</p><p>El problema es que la palabra <b>consistencia</b> (<i>consistency</i>) se usa en al menos cuatro sentidos, y es habitual que un artículo hable de uno y el lector entienda otro.</p></div><figure class="fig fig-esquema" id="07-diagrama-1"><div class="lienzo"><svg viewBox="0 0 880 350" style="min-width:760px" role="img" aria-label="Los cuatro significados de la palabra consistente en sistemas de datos. En ACID, las reglas del negocio se cumplen al terminar cada transacción. En CAP, la linealizabilidad: cada operación parece ocurrir en un instante, como si hubiera una sola copia. En la consistencia eventual, las copias terminan iguales si dejan de llegar escrituras. Y el hashing consistente y el corte consistente no tienen relación con los tres anteriores. La pregunta que aclara todo es: consistente respecto de qué." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m071-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m071-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m071-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m071-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m071-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m071-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m071-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">UNA PALABRA, CUATRO PROMESAS DISTINTAS</text>
+<rect x="20" y="40" width="200" height="190" rx="6" class="c-fis"/>
+<text x="120" y="66" class="t t-s t-b k-fis" text-anchor="middle">ACID: la «C»</text>
+<text x="120" y="96" class="t t-s" text-anchor="middle">Las reglas del negocio se</text>
+<text x="120" y="115" class="t t-s" text-anchor="middle">cumplen al terminar cada</text>
+<text x="120" y="134" class="t t-s" text-anchor="middle">transacción (puntos ≥ 0).</text>
+<text x="120" y="153" class="t t-s" text-anchor="middle">Es sobre una sola base.</text>
+<line x1="36" y1="186" x2="204" y2="186" class="vida"/>
+<text x="120" y="212" class="t t-xs t-m" text-anchor="middle">Bases de datos, cap. 11</text>
+<rect x="235" y="40" width="200" height="190" rx="6" class="c-red"/>
+<text x="335" y="66" class="t t-s t-b k-red" text-anchor="middle">CAP: la «C»</text>
+<text x="335" y="96" class="t t-s" text-anchor="middle">Linealizabilidad: cada</text>
+<text x="335" y="115" class="t t-s" text-anchor="middle">operación parece ocurrir</text>
+<text x="335" y="134" class="t t-s" text-anchor="middle">en un instante, como si</text>
+<text x="335" y="153" class="t t-s" text-anchor="middle">hubiera una sola copia.</text>
+<line x1="251" y1="186" x2="419" y2="186" class="vida"/>
+<text x="335" y="212" class="t t-xs t-m" text-anchor="middle">Este capítulo</text>
+<rect x="450" y="40" width="200" height="190" rx="6" class="c-enl"/>
+<text x="550" y="66" class="t t-s t-b k-enl" text-anchor="middle">Consistencia eventual</text>
+<text x="550" y="96" class="t t-s" text-anchor="middle">Si dejan de llegar</text>
+<text x="550" y="115" class="t t-s" text-anchor="middle">escrituras, todas las copias</text>
+<text x="550" y="134" class="t t-s" text-anchor="middle">acaban con el mismo valor.</text>
+<text x="550" y="153" class="t t-s" text-anchor="middle">Es la promesa más débil.</text>
+<line x1="466" y1="186" x2="634" y2="186" class="vida"/>
+<text x="550" y="212" class="t t-xs t-m" text-anchor="middle">Este capítulo y el 12</text>
+<rect x="665" y="40" width="200" height="190" rx="6" class="c-tra"/>
+<text x="765" y="66" class="t t-s t-b k-tra" text-anchor="middle">Otros «consistentes»</text>
+<text x="765" y="96" class="t t-s" text-anchor="middle">Hashing consistente: reparte</text>
+<text x="765" y="115" class="t t-s" text-anchor="middle">claves (cap. 6). Corte</text>
+<text x="765" y="134" class="t t-s" text-anchor="middle">consistente: un estado global</text>
+<text x="765" y="153" class="t t-s" text-anchor="middle">posible (cap. 4). Otra cosa.</text>
+<line x1="681" y1="186" x2="849" y2="186" class="vida"/>
+<text x="765" y="212" class="t t-xs t-m" text-anchor="middle">Nada que ver con los tres</text>
+<rect x="20" y="252" width="840" height="80" rx="6" class="caja"/>
+<text x="440" y="276" class="t t-s t-b" text-anchor="middle">La pregunta que desambigua: ¿consistente respecto de qué?</text>
+<text x="440" y="298" class="t t-s" text-anchor="middle">de las reglas del negocio (ACID) · del orden real en el tiempo (linealizable)</text>
+<text x="440" y="316" class="t t-s" text-anchor="middle">· del orden que ve cada cliente (secuencial, causal) · de las otras copias (eventual)</text>
+</svg></div><figcaption><b>Una palabra, cuatro promesas distintas.</b> Cuatro tarjetas. La «C» de ACID (atomicidad, consistencia, aislamiento y durabilidad): las reglas del negocio (por ejemplo, que los puntos nunca sean negativos) se cumplen al terminar cada transacción, en una sola base de datos. La «C» de CAP (consistencia, disponibilidad y tolerancia a particiones): la linealizabilidad, que cada operación parezca ocurrir en un instante, como si hubiera una sola copia. La consistencia eventual: si dejan de llegar escrituras, las copias acaban con el mismo valor. Y otros usos del adjetivo, como el <i>hashing</i> consistente (<a href="06-particionado.html">capítulo 6</a>) y el corte consistente (<a href="04-difusion-y-estado-global.html">capítulo 4</a>), que no tienen relación con los anteriores. Debajo, la pregunta que aclara todo: ¿consistente respecto de qué?</figcaption></figure><div class="prose"><p>La «C» de <b>ACID</b> (<i>Atomicity, Consistency, Isolation, Durability</i>: atomicidad, consistencia, aislamiento y durabilidad) es una propiedad de las <b>transacciones</b>: cada una lleva la base de un estado válido a otro válido, y «válido» lo define la aplicación con restricciones como <code>CHECK (puntos &gt;= 0)</code>. Se explica en <a href="https://aaramirez.github.io/bases-de-datos/11-transacciones-y-recuperacion.html" target="_blank" rel="noopener">Bases de datos</a> y no habla de copias. La «C» del teorema <b>CAP</b> (acrónimo de <i>consistency, availability, partition tolerance</i>: consistencia, disponibilidad y tolerancia a particiones), en cambio, habla solo de copias, y es la linealizabilidad de la sección siguiente. La <b>consistencia eventual</b> es una promesa mucho más débil, también sobre copias.</p><p>Para no perderse, hay que preguntar siempre <b>consistente respecto de qué</b>: de las reglas del negocio (ACID), del orden real (linealizabilidad), del orden de cada cliente (secuencial y causal) o de las otras copias (eventual). El capítulo recorre esos modelos, del más fuerte al más débil, y después el teorema que explica por qué no se pueden tener todos a la vez.</p></div></section>
+<section><h2>Linealizabilidad (Herlihy y Wing): como si hubiera una sola copia</h2><div class="prose"><p>La <b>linealizabilidad</b> (<i>linearizability</i>), que Maurice Herlihy y Jeannette Wing formalizaron en 1990, es la garantía más fuerte que se ofrece para una sola pieza de datos: aunque haya muchas copias, el sistema se comporta como si hubiera una y cada operación ocurriera de golpe, en un instante entre su invocación y su respuesta. Se le dice también <b>consistencia fuerte</b> (<i>strong consistency</i>) o <b>consistencia atómica</b> (<i>atomic consistency</i>).</p></div><div class="enunciado enunciado-definicion" id="c7-linealizabilidad"><p class="enunciado-t"><b>Definición 7.1</b> <span class="nombre">(linealizabilidad)</span></p><p>Un historial de lecturas y escrituras sobre un registro (con valor inicial dado) es <b>linealizable</b> si existe un orden total <span class="math">S</span> de todas sus operaciones tal que: 1. <b><span class="math">S</span> es legal</b>: cada lectura devuelve el valor de la última escritura que la precede en <span class="math">S</span> (o el valor inicial, si no hay ninguna). 2. <b><span class="math">S</span> respeta el tiempo real</b>: si la operación <span class="math">a</span> recibió su respuesta antes de que la operación <span class="math">b</span> fuera invocada, entonces <span class="math">a</span> va antes que <span class="math">b</span> en <span class="math">S</span>.</p></div><div class="prose"><p>Dicho de otro modo: a cada operación se le puede poner un <b>punto de linealización</b> (<i>linearization point</i>) dentro de su intervalo, de modo que, leídos de izquierda a derecha, esos puntos forman un historial de un solo registro donde cada lectura ve la última escritura. Las operaciones concurrentes pueden ordenarse de cualquier manera; las que no se traslapan, no.</p></div><figure class="fig fig-flujo" id="07-diagrama-2"><div class="lienzo"><svg viewBox="0 0 880 440" style="min-width:760px" role="img" aria-label="Dos historiales de lecturas y escrituras del registro x, que vale 0 al empezar, dibujados como barras que van de la invocación a la respuesta de cada operación. Arriba, un historial linealizable: c1 escribe 1 entre los tiempos 1 y 5, c2 lee 0 entre 2 y 4 y c3 lee 1 entre 6 y 8; el orden lectura de 0, escritura, lectura de 1 lo justifica. Abajo, uno que no lo es: c1 termina de escribir 1 en el tiempo 3, c3 lee 1, pero c2 empieza a leer en el 5 y devuelve 0, un valor viejo; ningún orden consistente con el tiempo real lo explica." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m072-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m072-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m072-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m072-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m072-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m072-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m072-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LINEALIZABLE O NO: CADA OPERACIÓN ES UNA BARRA, DE LA INVOCACIÓN A LA RESPUESTA</text>
+<text x="20" y="46" class="t t-s t-b k-enl" text-anchor="start">A. Linealizable</text>
+<text x="30" y="82" class="t t-s t-b" text-anchor="start">c1</text>
+<line x1="110" y1="78" x2="860" y2="78" class="vida"/>
+<text x="30" y="122" class="t t-s t-b" text-anchor="start">c2</text>
+<line x1="110" y1="118" x2="860" y2="118" class="vida"/>
+<text x="30" y="162" class="t t-s t-b" text-anchor="start">c3</text>
+<line x1="110" y1="158" x2="860" y2="158" class="vida"/>
+<rect x="202" y="64" width="288" height="28" rx="6" class="c-apl"/>
+<text x="210" y="82" class="t t-s t-b t-mono" text-anchor="start">w(x,1)</text>
+<rect x="274" y="104" width="144" height="28" rx="6" class="c-red"/>
+<text x="282" y="122" class="t t-s t-b t-mono" text-anchor="start">r(x)→0</text>
+<rect x="562" y="144" width="144" height="28" rx="6" class="c-red"/>
+<text x="570" y="162" class="t t-s t-b t-mono" text-anchor="start">r(x)→1</text>
+<circle cx="346" cy="118" r="9" class="c-enl"/>
+<text x="346" y="121.5" class="t t-xs t-b" text-anchor="middle">1</text>
+<circle cx="454" cy="78" r="9" class="c-enl"/>
+<text x="454" y="81.5" class="t t-xs t-b" text-anchor="middle">2</text>
+<circle cx="634" cy="158" r="9" class="c-enl"/>
+<text x="634" y="161.5" class="t t-xs t-b" text-anchor="middle">3</text>
+<line x1="130" y1="182" x2="860" y2="182" class="ln" marker-end="url(#m072-m)" style="stroke-width:1.2"/>
+<text x="860" y="196" class="t t-xs t-m" text-anchor="end">tiempo real</text>
+<text x="440" y="214" class="t t-s" text-anchor="middle">Orden que lo justifica: ① r→0, ② w(x,1), ③ r→1. Cada punto cae dentro de su barra.</text>
+<text x="20" y="246" class="t t-s t-b k-warm" text-anchor="start">B. No linealizable: una lectura devuelve un valor que ya no era el último</text>
+<text x="30" y="282" class="t t-s t-b" text-anchor="start">c1</text>
+<line x1="110" y1="278" x2="860" y2="278" class="vida"/>
+<text x="30" y="322" class="t t-s t-b" text-anchor="start">c2</text>
+<line x1="110" y1="318" x2="860" y2="318" class="vida"/>
+<text x="30" y="362" class="t t-s t-b" text-anchor="start">c3</text>
+<line x1="110" y1="358" x2="860" y2="358" class="vida"/>
+<rect x="202" y="264" width="144" height="28" rx="6" class="c-apl"/>
+<text x="210" y="282" class="t t-s t-b t-mono" text-anchor="start">w(x,1)</text>
+<rect x="418" y="344" width="144" height="28" rx="6" class="c-red"/>
+<text x="426" y="362" class="t t-s t-b t-mono" text-anchor="start">r(x)→1</text>
+<rect x="490" y="304" width="144" height="28" rx="6" class="caja s-warm"/>
+<text x="498" y="322" class="t t-s t-b t-mono" text-anchor="start">r(x)→0</text>
+<line x1="130" y1="382" x2="860" y2="382" class="ln" marker-end="url(#m072-m)" style="stroke-width:1.2"/>
+<text x="860" y="396" class="t t-xs t-m" text-anchor="end">tiempo real</text>
+<line x1="652.2" y1="311" x2="666.2" y2="325" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="652.2" y1="325" x2="666.2" y2="311" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="713.2" y="322" class="t t-s t-b k-warm" text-anchor="start">valor viejo</text>
+<text x="440" y="412" class="t t-s" text-anchor="middle">w terminó en t = 3, y la lectura de c2 empezó en t = 5: tendría que ver 1. Ningún orden sirve.</text>
+</svg></div><figcaption><b>Linealizable o no: cada operación es una barra, de la invocación a la respuesta.</b> Los tres clientes operan sobre <code>x</code>, que vale 0 al empezar. Arriba (A), c1 escribe 1 y su escritura se traslapa con la lectura de c2, que devuelve 0, y con ninguna otra; c3 lee 1 después. Los puntos numerados son los puntos de linealización: caen dentro de cada barra y forman el orden ① r→0, ② w(x,1), ③ r→1. Abajo (B), la escritura de c1 termina en el tiempo 3 y, aun así, c2 lee 0 en un intervalo que empieza en el 5, después de esa respuesta. Como ninguna lectura puede ir antes de una escritura que ya había terminado, no existe un orden que cumpla las dos condiciones y el historial no es linealizable.</figcaption></figure><div class="prose"><p>En B, la condición 2 obliga a que la lectura de c2 vaya después de la escritura; la condición 1 exige entonces que devuelva 1. Obtener 0 es lo que en la práctica se llama una <b>lectura vieja</b> (<i>stale read</i>). Y hay un caso más sutil, la <b>inversión de nuevo a viejo</b> (<i>new-old inversion</i>): c2 lee 1 y, después de que esa lectura terminó, c3 lee 0, aunque la escritura todavía no haya terminado. Cada lectura, sola, tendría sentido; juntas no, porque una vez que alguien vio el valor nuevo nadie puede volver a ver el viejo.</p><p>Para qué sirve esa garantía tan cara lo muestra <b>el último pastel</b>. En Mirador queda un Pastel de zanahoria, <code>stock:3:14</code> vale 1, y dos cajas intentan venderlo a la vez con una operación <b>comparar y cambiar</b> (<i>compare-and-set</i>, CAS, la misma idea de las instrucciones atómicas de <a href="https://aaramirez.github.io/sistemas-operativos/06-sincronizacion.html" target="_blank" rel="noopener">Sistemas operativos</a>): «si el valor es 1, ponlo en 0 y dime si lo lograste». Con un registro linealizable, a lo sumo una de las dos recibe «sí», porque las dos operaciones se ordenan y la segunda ve ya el 0. Sin linealizabilidad, las dos pueden recibir «sí» y el pastel se vende dos veces. Por eso la piden los <b>cerrojos</b> (<i>locks</i>), la elección de líder y cualquier registro del que dependan decisiones: un cerrojo que dos clientes creen tener no sirve. La versión de una sola máquina del último pastel está en <a href="https://aaramirez.github.io/bases-de-datos/12-concurrencia-y-aislamiento.html" target="_blank" rel="noopener">Bases de datos</a>; aquí el problema es que hay varias copias.</p><p>Dos propiedades completan la idea. La linealizabilidad es <b>local</b> (Herlihy y Wing, 1990): un sistema con muchos registros es linealizable si lo es cada registro por separado, lo que permite construir sistemas grandes con piezas verificables. Y tiene un precio que ningún algoritmo evita: cada operación necesita que las copias se pongan de acuerdo antes de contestar, así que, según Lipton y Sandberg y según Attiya y Welch, la suma de las latencias de lectura y de escritura no baja del viaje de ida y vuelta entre ellas, lo que se verá en la sección de PACELC. Hoy la ofrecen etcd (sus lecturas son linealizables por defecto), ZooKeeper (en sus escrituras), Spanner (con el nombre de consistencia externa, <a href="11-transacciones-distribuidas.html">capítulo 11</a>), las transacciones ligeras de Cassandra (basadas en Paxos), DynamoDB (con lectura fuertemente consistente, opcional) y MongoDB (con <i>read concern</i> <code>linearizable</code>).</p><p>Verificar que un historial real es linealizable es un problema de búsqueda: hay que encontrar un orden que cumpla las dos condiciones, y en el peor caso es <b>NP-completo</b> (de los problemas de búsqueda para los que no se conoce un método rápido en general; Gibbons y Korach, 1997). Los verificadores prácticos (Knossos y Porcupine, usados en las pruebas de Jepsen) prueban órdenes con retroceso y descartan los repetidos, igual que la práctica siguiente. El primer laboratorio hace lo mismo en la página, con barras que puedes editar.</p></div><div class="lab" id="07-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un historial de lecturas y escrituras: decide si es linealizable y mira el orden que lo justifica o el que lo contradice</h3></div><p class="hint">Elige uno de los seis historiales de la lista (los mismos de la práctica siguiente), cambia lo que devuelve alguna lectura con su selector y pulsa «Verificar». Si el historial es linealizable, el verificador numera los puntos de linealización sobre las barras y escribe el orden. Si no lo es, marca la operación en que todos los órdenes se atascan y explica por qué. Cambia el modelo de «linealizable» a «secuencial» y mira qué historiales se salvan al ignorar el tiempo real. Empieza con el B (una lectura vieja) y el C (la inversión de nuevo a viejo).</p><style>
+[id="07-lab-1"] .c07l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 4px}
+[id="07-lab-1"] .c07l1-caja{overflow-x:auto;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="07-lab-1"] svg{display:block;width:100%;min-width:760px;height:auto;font-family:var(--f-display)}
+[id="07-lab-1"] .c07l1-t{fill:var(--ink);font-size:12px}
+[id="07-lab-1"] .c07l1-tm{fill:var(--muted);font-size:11px}
+[id="07-lab-1"] .c07l1-tb{font-weight:700}
+[id="07-lab-1"] .c07l1-mono{font-family:var(--f-mono)}
+[id="07-lab-1"] .c07l1-vida{stroke:var(--line);stroke-width:1.2;stroke-dasharray:3 5}
+[id="07-lab-1"] .c07l1-eje{stroke:var(--muted);stroke-width:1.2}
+[id="07-lab-1"] .c07l1-w{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4}
+[id="07-lab-1"] .c07l1-r{fill:var(--card);stroke:var(--muted);stroke-width:1.4}
+[id="07-lab-1"] .c07l1-cas{fill:var(--card);stroke:var(--accent);stroke-width:1.4;stroke-dasharray:5 3}
+[id="07-lab-1"] .c07l1-mal{fill:var(--warm-soft);stroke:var(--warm);stroke-width:2}
+[id="07-lab-1"] .c07l1-pt{fill:var(--good-soft);stroke:var(--good);stroke-width:1.6}
+[id="07-lab-1"] .c07l1-ptn{fill:var(--ink);font-size:11px;font-weight:700}
+[id="07-lab-1"] .c07l1-tabla{border-collapse:collapse;width:100%;font:500 .86rem var(--f-mono)}
+[id="07-lab-1"] .c07l1-tabla th,[id="07-lab-1"] .c07l1-tabla td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+[id="07-lab-1"] .c07l1-tabla th{background:var(--card);font-weight:700}
+[id="07-lab-1"] .c07l1-tabla tr.mal td{background:var(--warm-soft)}
+[id="07-lab-1"] .c07l1-tabla select{width:auto;padding:3px 6px}
+[id="07-lab-1"] .c07l1-tw{overflow-x:auto;max-width:100%}
+[id="07-lab-1"] .c07l1-desc{margin:0;font-size:.92rem}
+</style>
+<div class="opciones">
+  <label>Historial
+    <select id="c07l1-his"></select>
+  </label>
+  <label>Modelo que se comprueba
+    <select id="c07l1-mod">
+      <option value="lineal" selected>Linealizable (respeta el tiempo real)</option>
+      <option value="secuencial">Secuencial (solo el orden de cada cliente)</option>
+    </select>
+  </label>
+</div>
+<p class="c07l1-desc" id="c07l1-desc"></p>
+<div class="btns" role="group" aria-label="Verificador">
+  <button type="button" class="primary" id="c07l1-ver">Verificar</button>
+  <button type="button" id="c07l1-rest">Restaurar el historial</button>
+</div>
+<span class="c07l1-rot">Las operaciones, de la invocación a la respuesta (el tiempo corre hacia la derecha)</span>
+<div class="c07l1-caja"><svg id="c07l1-svg" role="img" aria-label="Barras de las operaciones de cada cliente sobre un eje de tiempo real, con los puntos de linealización numerados cuando el verificador encuentra un orden."></svg></div>
+<span class="c07l1-rot">Lo que devolvió cada operación (cambia una lectura y vuelve a verificar)</span>
+<div class="c07l1-tw"><table class="c07l1-tabla" id="c07l1-tab"></table></div>
+<div class="readout texto" id="c07l1-out" aria-live="polite"></div>
+<p class="hint">El verificador prueba órdenes con retroceso y recuerda los estados ya descartados (la misma búsqueda de la práctica en Python). Una operación puede ir primero si ninguna otra pendiente terminó antes de que ella empezara (modelo linealizable), o si es la primera pendiente de su cliente (modelo secuencial), y si su resultado cuadra con el valor del registro. Los historiales E y F usan <code>stock:3:14</code>, que empieza en 1; los demás usan <code>x</code>, que empieza en 0.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un verificador de linealizabilidad en Python</h3></div><p>Vas a escribir un verificador que prueba órdenes con retroceso, como los de Jepsen pero en 60 líneas, y a pasarle seis historiales sobre el registro <code>x</code> y sobre <code>stock:3:14</code>. Los programas de todo el curso van en la carpeta <code>distribuidos</code> de tu carpeta personal, con un entorno virtual; si ya la tienes, los dos primeros pasos no cambian nada. Necesitas Python 3.10 o más reciente. Si PowerShell bloquea el script de activación, usa <code>.venv\Scripts\python</code> en lugar de <code>python</code>.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>New-Item -ItemType Directory -Force $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>mkdir -p ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda este programa como <code>verificador_lineal.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">from collections import namedtuple</span>
+<span class="ln"></span>
+<span class="ln"># cliente, tipo ('w' escribe, 'r' lee, 'cas' compara y cambia), arg, res, inicio, fin</span>
+<span class="ln">Op = namedtuple("Op", "cliente tipo arg res inicio fin")</span>
+<span class="ln">MAL = object()  # marca: la operación no es posible en este estado</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def aplica(op, estado):</span>
+<span class="ln">    """Estado del registro después de la operación, o MAL si su resultado no cuadra con el estado."""</span>
+<span class="ln">    if op.tipo == "w":</span>
+<span class="ln">        return op.arg</span>
+<span class="ln">    if op.tipo == "r":</span>
+<span class="ln">        return estado if op.res == estado else MAL</span>
+<span class="ln">    esperado, nuevo = op.arg</span>
+<span class="ln">    if estado == esperado:</span>
+<span class="ln">        return nuevo if op.res else MAL</span>
+<span class="ln">    return estado if not op.res else MAL</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def verifica(historial, inicial=0, modo="lineal"):</span>
+<span class="ln">    """Devuelve un orden de índices que justifica el historial, o None si no existe."""</span>
+<span class="ln">    n = len(historial)</span>
+<span class="ln">    fallidos = set()</span>
+<span class="ln"></span>
+<span class="ln">    def busca(hechas, estado, orden):</span>
+<span class="ln">        if len(orden) == n:</span>
+<span class="ln">            return orden</span>
+<span class="ln">        if (hechas, estado) in fallidos:</span>
+<span class="ln">            return None</span>
+<span class="ln">        pendientes = [i for i in range(n) if not hechas &gt;&gt; i &amp; 1]</span>
+<span class="ln">        for i in pendientes:</span>
+<span class="ln">            op = historial[i]</span>
+<span class="ln">            if modo == "lineal":</span>
+<span class="ln">                # tiempo real: no puede ir primero si otra pendiente terminó antes de que esta empezara</span>
+<span class="ln">                if any(historial[j].fin &lt; op.inicio for j in pendientes if j != i):</span>
+<span class="ln">                    continue</span>
+<span class="ln">            else:</span>
+<span class="ln">                # secuencial: solo la primera pendiente de cada cliente (orden del programa)</span>
+<span class="ln">                if any(historial[j].cliente == op.cliente and historial[j].inicio &lt; op.inicio</span>
+<span class="ln">                       for j in pendientes if j != i):</span>
+<span class="ln">                    continue</span>
+<span class="ln">            nuevo = aplica(op, estado)</span>
+<span class="ln">            if nuevo is MAL:</span>
+<span class="ln">                continue</span>
+<span class="ln">            r = busca(hechas | 1 &lt;&lt; i, nuevo, orden + [i])</span>
+<span class="ln">            if r is not None:</span>
+<span class="ln">                return r</span>
+<span class="ln">        fallidos.add((hechas, estado))</span>
+<span class="ln">        return None</span>
+<span class="ln"></span>
+<span class="ln">    return busca(0, inicial, [])</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def descr(op):</span>
+<span class="ln">    if op.tipo == "w":</span>
+<span class="ln">        return f"{op.cliente}: escribe x={op.arg}"</span>
+<span class="ln">    if op.tipo == "r":</span>
+<span class="ln">        return f"{op.cliente}: lee x -&gt; {op.res}"</span>
+<span class="ln">    return f"{op.cliente}: cas({op.arg[0]} -&gt; {op.arg[1]}) -&gt; {op.res}"</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">HISTORIALES = {</span>
+<span class="ln">    "A. escritura y dos lecturas concurrentes": (0, [</span>
+<span class="ln">        Op("c1", "w", 1, None, 1, 5), Op("c2", "r", None, 0, 2, 4), Op("c3", "r", None, 1, 6, 8)]),</span>
+<span class="ln">    "B. lectura vieja después de terminar la escritura": (0, [</span>
+<span class="ln">        Op("c1", "w", 1, None, 1, 3), Op("c3", "r", None, 1, 4, 6), Op("c2", "r", None, 0, 5, 7)]),</span>
+<span class="ln">    "C. c2 ve el valor nuevo y después c3 ve el viejo": (0, [</span>
+<span class="ln">        Op("c1", "w", 1, None, 1, 9), Op("c2", "r", None, 1, 2, 4), Op("c3", "r", None, 0, 5, 7)]),</span>
+<span class="ln">    "D. un cliente lee 1 y luego 0": (0, [</span>
+<span class="ln">        Op("c1", "w", 1, None, 1, 7), Op("c2", "r", None, 1, 3, 4), Op("c2", "r", None, 0, 5, 6)]),</span>
+<span class="ln">    "E. el último pastel, una caja gana y la otra pierde": (1, [</span>
+<span class="ln">        Op("c1", "cas", (1, 0), True, 1, 4), Op("c2", "cas", (1, 0), False, 2, 5)]),</span>
+<span class="ln">    "F. el último pastel, las dos cajas creen que ganaron": (1, [</span>
+<span class="ln">        Op("c1", "cas", (1, 0), True, 1, 4), Op("c2", "cas", (1, 0), True, 2, 5)]),</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">if __name__ == "__main__":</span>
+<span class="ln">    for nombre, (inicial, h) in HISTORIALES.items():</span>
+<span class="ln">        print(nombre)</span>
+<span class="ln">        for modo, rotulo in (("lineal", "linealizable"), ("secuencial", "secuencial ")):</span>
+<span class="ln">            orden = verifica(h, inicial, modo)</span>
+<span class="ln">            if orden is None:</span>
+<span class="ln">                print(f"  {rotulo}: NO")</span>
+<span class="ln">            else:</span>
+<span class="ln">                print(f"  {rotulo}: SI  orden: " + " | ".join(descr(h[i]) for i in orden))</span>
+<span class="ln">        print()</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 86 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python verificador_lineal.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee la salida de cada historial y compárala con el laboratorio anterior.</span></li><li><span>En el historial C, cambia el 0 que lee c3 por un 1 y vuelve a correr.</span></li><li><span>En el F, cambia el resultado de c2 a <code>False</code> y vuelve a correr.</span></li></ol><p><b>Qué observar:</b> que el A es linealizable y secuencial; que el B y el C <b>no</b> son linealizables pero sí secuenciales (basta poner la lectura vieja antes de la escritura, porque el modo secuencial ignora el tiempo real); que el D, donde un mismo cliente lee 1 y luego 0, no es ni siquiera secuencial; y que el F, donde dos cajas creen haber vendido el último pastel, no es posible en ningún registro linealizable. Al cambiar el 0 por un 1 en el C, el historial pasa a ser linealizable.</p></div></section>
+<section><h2>Consistencia secuencial, causal y eventual</h2><div class="prose"><p>Si se renuncia al tiempo real, se obtiene un modelo más débil, la <b>consistencia secuencial</b> (<i>sequential consistency</i>), que Leslie Lamport definió en 1979 para los multiprocesadores.</p></div><div class="enunciado enunciado-definicion" id="c7-secuencial"><p class="enunciado-t"><b>Definición 7.2</b> <span class="nombre">(consistencia secuencial)</span></p><p>Un historial es <b>secuencialmente consistente</b> si existe un orden total legal de todas sus operaciones que respeta el <b>orden del programa</b> de cada cliente: si un cliente hizo <span class="math">a</span> antes que <span class="math">b</span>, <span class="math">a</span> va antes que <span class="math">b</span> en el orden. No se exige nada sobre el tiempo real entre clientes distintos.</p></div><div class="prose"><p>Todos los clientes ven la misma historia, pero esa historia puede ir atrasada respecto del reloj de pared. En el verificador, los historiales B y C lo muestran: la lectura de 0 se coloca antes de la escritura, un orden que contradice el tiempo real pero respeta el de cada cliente. A diferencia de la linealizabilidad, la consistencia secuencial <b>no es local</b>: dos registros secuencialmente consistentes por separado pueden no serlo juntos. Es el modelo que ofrece ZooKeeper en sus lecturas.</p><p>Un paso más abajo está la <b>consistencia causal</b> (<i>causal consistency</i>), que solo exige respetar la causalidad: la relación «ocurrió antes» de Lamport, del <a href="03-tiempo-y-relojes.html">capítulo 3</a>. Una operación <span class="math">a</span> <b>precede causalmente</b> a <span class="math">b</span> si las hizo el mismo cliente en ese orden, si <span class="math">b</span> leyó lo que <span class="math">a</span> escribió, o si hay una cadena de esas relaciones. Las operaciones sin relación son concurrentes y pueden verse en cualquier orden. El ejemplo clásico: la app agrega un Croissant al carrito (escribe <code>x = 1</code>); la caja de Mirador lo lee y, al verlo, aplica un descuento (escribe <code>y = 1</code>); el panel del gerente lee <code>y = 1</code> y después lee <code>x</code>. La escritura de <code>y</code> depende causalmente de la de <code>x</code>, así que con consistencia causal el panel <b>debe</b> ver <code>x = 1</code>. Con consistencia eventual, podría ver <code>y = 1</code> y <code>x = 0</code>: un descuento por un Croissant que «todavía no existe». La causalidad se implementa con los relojes vectoriales del <a href="03-tiempo-y-relojes.html">capítulo 3</a> y la difusión causal del <a href="04-difusion-y-estado-global.html">capítulo 4</a>; MongoDB la ofrece en sus sesiones causales.</p><p>La más débil de la lista es la <b>consistencia eventual</b> (<i>eventual consistency</i>), que Werner Vogels popularizó en 2008 al describir los servicios de Amazon: si dejan de llegar escrituras, tarde o temprano todas las réplicas devuelven el mismo valor. No dice cuánto es «tarde» ni qué se ve mientras tanto: la lectura puede devolver cualquier valor intermedio, incluso uno que retrocede. Y obliga a resolver el caso de dos escrituras concurrentes sobre la misma clave: «el último que escribe gana» (con los problemas del <a href="03-tiempo-y-relojes.html">capítulo 3</a>), guardar ambas versiones y dejar que la aplicación elija (como el carrito de Dynamo, que aparece en <a href="https://aaramirez.github.io/bases-de-datos/13-bases-nosql.html" target="_blank" rel="noopener">Bases de datos</a>) o usar tipos de datos que se mezclan solos (los <b>CRDT</b>, <i>conflict-free replicated data types</i>: tipos de datos replicados sin conflictos, del <a href="12-crdt.html">capítulo 12</a>). La consistencia eventual que además garantiza que dos réplicas que recibieron las mismas escrituras están en el mismo estado se llama <b>fuerte</b> (<i>strong eventual consistency</i>), y se verá en el <a href="12-crdt.html">capítulo 12</a>.</p><p>Cada modelo es más fuerte que el siguiente: todo historial linealizable es secuencial, todo secuencial es causal y todo causal, con una regla de resolución de conflictos (causal+), converge, como pide la eventual. La figura los ordena, con sistemas que los ofrecen hoy y con una pregunta que se contestará en la sección de CAP: cuáles de ellos siguen funcionando cuando la red se parte.</p></div><figure class="fig fig-comparacion" id="07-diagrama-3"><div class="lienzo"><svg viewBox="0 0 880 330" style="min-width:760px" role="img" aria-label="Jerarquía de modelos de consistencia, del más fuerte al más débil. Linealizable: como una sola copia y en tiempo real; no es posible con disponibilidad durante una partición. Secuencial: un orden total que respeta el orden de cada cliente; tampoco. Causal: respeta causa y efecto; sí es posible con disponibilidad. Eventual: las copias convergen si cesan las escrituras; sí. Cada uno implica los de la derecha." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m073-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m073-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m073-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m073-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m073-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m073-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m073-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">DE LA GARANTÍA MÁS FUERTE A LA MÁS DÉBIL: CADA UNA IMPLICA LAS DE LA DERECHA</text>
+<rect x="20" y="44" width="200" height="190" rx="6" class="c-apl"/>
+<text x="120" y="70" class="t t-s t-b k-apl" text-anchor="middle">Linealizable</text>
+<text x="120" y="96" class="t t-s" text-anchor="middle">Como una sola copia,</text>
+<text x="120" y="113" class="t t-s" text-anchor="middle">respetando el tiempo real.</text>
+<line x1="36" y1="130" x2="204" y2="130" class="vida"/>
+<text x="120" y="150" class="t t-xs t-m" text-anchor="middle">Ejemplos</text>
+<text x="120" y="168" class="t t-s" text-anchor="middle">etcd, Spanner,</text>
+<text x="120" y="184" class="t t-s" text-anchor="middle">escrituras de ZooKeeper</text>
+<line x1="36" y1="198" x2="204" y2="198" class="vida"/>
+<text x="120" y="220" class="t t-s t-b k-warm" text-anchor="middle">¿Disponible en partición? No</text>
+<line x1="222" y1="140" x2="233" y2="140" class="ln" marker-end="url(#m073-m)" style="stroke-width:1.4"/>
+<rect x="235" y="44" width="200" height="190" rx="6" class="c-tra"/>
+<text x="335" y="70" class="t t-s t-b k-tra" text-anchor="middle">Secuencial</text>
+<text x="335" y="96" class="t t-s" text-anchor="middle">Un orden total que respeta</text>
+<text x="335" y="113" class="t t-s" text-anchor="middle">el de cada cliente.</text>
+<line x1="251" y1="130" x2="419" y2="130" class="vida"/>
+<text x="335" y="150" class="t t-xs t-m" text-anchor="middle">Ejemplos</text>
+<text x="335" y="168" class="t t-s" text-anchor="middle">Lecturas de ZooKeeper,</text>
+<text x="335" y="184" class="t t-s" text-anchor="middle">memoria de las CPU</text>
+<line x1="251" y1="198" x2="419" y2="198" class="vida"/>
+<text x="335" y="220" class="t t-s t-b k-warm" text-anchor="middle">¿Disponible en partición? No</text>
+<line x1="437" y1="140" x2="448" y2="140" class="ln" marker-end="url(#m073-m)" style="stroke-width:1.4"/>
+<rect x="450" y="44" width="200" height="190" rx="6" class="c-red"/>
+<text x="550" y="70" class="t t-s t-b k-red" text-anchor="middle">Causal</text>
+<text x="550" y="96" class="t t-s" text-anchor="middle">Causa antes que efecto;</text>
+<text x="550" y="113" class="t t-s" text-anchor="middle">lo concurrente, en cualquier orden.</text>
+<line x1="466" y1="130" x2="634" y2="130" class="vida"/>
+<text x="550" y="150" class="t t-xs t-m" text-anchor="middle">Ejemplos</text>
+<text x="550" y="168" class="t t-s" text-anchor="middle">Sesiones causales</text>
+<text x="550" y="184" class="t t-s" text-anchor="middle">de MongoDB</text>
+<line x1="466" y1="198" x2="634" y2="198" class="vida"/>
+<text x="550" y="220" class="t t-s t-b k-enl" text-anchor="middle">¿Disponible en partición? Sí</text>
+<line x1="652" y1="140" x2="663" y2="140" class="ln" marker-end="url(#m073-m)" style="stroke-width:1.4"/>
+<rect x="665" y="44" width="200" height="190" rx="6" class="c-enl"/>
+<text x="765" y="70" class="t t-s t-b k-enl" text-anchor="middle">Eventual</text>
+<text x="765" y="96" class="t t-s" text-anchor="middle">Las copias convergen si</text>
+<text x="765" y="113" class="t t-s" text-anchor="middle">cesan las escrituras.</text>
+<line x1="681" y1="130" x2="849" y2="130" class="vida"/>
+<text x="765" y="150" class="t t-xs t-m" text-anchor="middle">Ejemplos</text>
+<text x="765" y="168" class="t t-s" text-anchor="middle">Dynamo, Cassandra</text>
+<text x="765" y="184" class="t t-s" text-anchor="middle">con ONE</text>
+<line x1="681" y1="198" x2="849" y2="198" class="vida"/>
+<text x="765" y="220" class="t t-s t-b k-enl" text-anchor="middle">¿Disponible en partición? Sí</text>
+<line x1="30" y1="262" x2="850" y2="262" class="ln" marker-end="url(#m073-m)" style="stroke-width:1.4"/>
+<line x1="850" y1="262" x2="30" y2="262" class="ln" marker-end="url(#m073-m)" style="stroke-width:1.4"/>
+<text x="30" y="282" class="t t-s" text-anchor="start">más fácil de programar, más coordinación</text>
+<text x="850" y="282" class="t t-s" text-anchor="end">más rápido y disponible, más sorpresas</text>
+<text x="440" y="312" class="t t-s t-m" text-anchor="middle">Las garantías de sesión (leer lo que escribí, lecturas monótonas) se agregan sobre las más débiles.</text>
+</svg></div><figcaption><b>De la garantía más fuerte a la más débil.</b> Cuatro columnas con flechas hacia la derecha. Linealizable: como una sola copia y respetando el tiempo real; ejemplos: etcd, Spanner y las escrituras de ZooKeeper; no disponible durante una partición. Secuencial: un orden total que respeta el orden de cada cliente; ejemplos: las lecturas de ZooKeeper y la memoria de las CPU; tampoco disponible. Causal: causa antes que efecto y lo concurrente en cualquier orden; ejemplo: las sesiones causales de MongoDB; sí disponible. Eventual: las copias convergen si cesan las escrituras; ejemplos: Dynamo y Cassandra con <code>ONE</code>; sí disponible. Debajo, una doble flecha: de más fácil de programar y más coordinación (izquierda) a más rápido y disponible y más sorpresas (derecha).</figcaption></figure></section>
+<section><h2>Garantías de sesión: leer lo que escribí, lecturas monótonas</h2><div class="prose"><p>Entre la consistencia eventual pura y la causal hay un conjunto de promesas pequeñas y muy útiles: las <b>garantías de sesión</b> (<i>session guarantees</i>), que Douglas Terry y sus colegas definieron en 1994 para Bayou, un almacén replicado pensado para trabajar sin conexión. En vez de prometer algo sobre todos los clientes, prometen algo a <b>un cliente</b> (una sesión) sobre lo que él mismo ve:</p><ul><li><b>Leer lo que escribí</b> (<i>read your writes</i>): si la sesión escribió un valor, sus lecturas posteriores lo ven o ven algo más nuevo. Sin ella, el cliente agrega un Croissant y su propio carrito no lo muestra.</li><li><b>Lecturas monótonas</b> (<i>monotonic reads</i>): una lectura nunca ve un estado más viejo que el de la lectura anterior de la misma sesión. Sin ella, el carrito «retrocede» al cambiar de réplica.</li><li><b>Escrituras monótonas</b> (<i>monotonic writes</i>): las escrituras de la sesión se aplican en el orden en que las hizo.</li><li><b>Las escrituras siguen a las lecturas</b> (<i>writes follow reads</i>): una escritura se aplica después de las escrituras cuyos efectos la sesión había leído.</li></ul><p>Las cuatro juntas equivalen a la consistencia causal. Para implementarlas, la sesión <b>lleva consigo un token</b>: un número de versión (o un vector de versiones, como los del <a href="03-tiempo-y-relojes.html">capítulo 3</a>) del último estado que vio o escribió. Cuando pide una lectura, presenta ese token, y la réplica que la recibe puede esperar hasta haberlo aplicado, o pedirle el dato a otra que ya lo tenga. La alternativa, más tosca, son las <b>sesiones pegajosas</b> (<i>sticky sessions</i>): el cliente siempre habla con la misma réplica, que ve sus escrituras en orden, a costa de perderlo todo si esa réplica se cae.</p></div><figure class="fig fig-flujo" id="07-diagrama-4"><div class="lienzo"><svg viewBox="0 0 880 400" style="min-width:760px" role="img" aria-label="Garantía de leer lo que escribí. Arriba, sin garantía: la app escribe un Croissant en el carrito 15 a través de n1, que confirma; la replicación a n2 es lenta; la app lee desde n2 y recibe el carrito viejo, sin su Croissant. Abajo, con un token de versión: n1 confirma con la versión 7, la app la presenta en la lectura y n2 espera a tenerla antes de responder, de modo que la lectura ve el Croissant." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m074-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m074-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m074-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m074-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m074-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m074-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m074-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LEER LO QUE ESCRIBÍ: SIN GARANTÍA DE SESIÓN, Y CON UN TOKEN DE VERSIÓN</text>
+<text x="20" y="46" class="t t-s t-b k-warm" text-anchor="start">A. Sin garantía: la lectura cae en una réplica atrasada</text>
+<text x="20" y="80" class="t t-s t-b" text-anchor="start">c1 (la app)</text>
+<line x1="130" y1="76" x2="860" y2="76" class="vida"/>
+<text x="20" y="130" class="t t-s t-b" text-anchor="start">n1</text>
+<line x1="130" y1="126" x2="860" y2="126" class="vida"/>
+<text x="20" y="180" class="t t-s t-b" text-anchor="start">n2</text>
+<line x1="130" y1="176" x2="860" y2="176" class="vida"/>
+<line x1="194" y1="76" x2="260.6" y2="126" class="ln s-red" marker-end="url(#m074-r)" style="stroke-width:1.8"/>
+<text x="188" y="68" class="t t-s t-b k-red" text-anchor="start">put(carrito:15, +Croissant)</text>
+<line x1="282.8" y1="126" x2="342" y2="76" class="ln s-enl" marker-end="url(#m074-g)" style="stroke-width:1.8"/>
+<text x="349.4" y="120" class="t t-s t-b k-enl" text-anchor="start">ack</text>
+<line x1="282.8" y1="126" x2="712" y2="176" class="ln ln-d s-tra" marker-end="url(#m074-t)" style="stroke-width:1.5"/>
+<text x="601" y="148" class="t t-xs t-m" text-anchor="middle">replicación lenta</text>
+<line x1="445.6" y1="76" x2="504.8" y2="176" class="ln s-apl" marker-end="url(#m074-a)" style="stroke-width:1.8"/>
+<text x="441.6" y="68" class="t t-s t-b k-apl" text-anchor="start">get(carrito:15)</text>
+<line x1="519.6" y1="176" x2="578.8" y2="76" class="ln s-warm" marker-end="url(#m074-w)" style="stroke-width:1.8"/>
+<line x1="586.8" y1="70" x2="598.8" y2="82" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="586.8" y1="82" x2="598.8" y2="70" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="606.8" y="80" class="t t-s t-b t-mono k-warm" text-anchor="start">{3: 1}</text>
+<text x="606.8" y="98" class="t t-s k-warm" text-anchor="start">no ve lo que escribió</text>
+<text x="20" y="221" class="t t-s t-b k-enl" text-anchor="start">B. Con garantía: la lectura lleva la versión que la app recibió al escribir</text>
+<text x="20" y="255" class="t t-s t-b" text-anchor="start">c1 (la app)</text>
+<line x1="130" y1="251" x2="860" y2="251" class="vida"/>
+<text x="20" y="305" class="t t-s t-b" text-anchor="start">n1</text>
+<line x1="130" y1="301" x2="860" y2="301" class="vida"/>
+<text x="20" y="355" class="t t-s t-b" text-anchor="start">n2</text>
+<line x1="130" y1="351" x2="860" y2="351" class="vida"/>
+<line x1="194" y1="251" x2="260.6" y2="301" class="ln s-red" marker-end="url(#m074-r)" style="stroke-width:1.8"/>
+<text x="188" y="243" class="t t-s t-b k-red" text-anchor="start">put(carrito:15, +Croissant)</text>
+<line x1="282.8" y1="301" x2="342" y2="251" class="ln s-enl" marker-end="url(#m074-g)" style="stroke-width:1.8"/>
+<text x="349.4" y="295" class="t t-s t-b k-enl" text-anchor="start">ack con versión 7</text>
+<line x1="282.8" y1="301" x2="712" y2="351" class="ln ln-d s-tra" marker-end="url(#m074-t)" style="stroke-width:1.5"/>
+<text x="601" y="323" class="t t-xs t-m" text-anchor="middle">replicación lenta</text>
+<line x1="445.6" y1="251" x2="504.8" y2="351" class="ln s-apl" marker-end="url(#m074-a)" style="stroke-width:1.8"/>
+<text x="441.6" y="243" class="t t-s t-b k-apl" text-anchor="start">get(carrito:15, versión ≥ 7)</text>
+<rect x="508.5" y="339" width="203.5" height="24" rx="6" class="c-enl" style="stroke-width:1.2"/>
+<text x="610.25" y="355" class="t t-s t-b" text-anchor="middle">espera a tener la versión 7</text>
+<line x1="726.8" y1="351" x2="786" y2="251" class="ln s-enl" marker-end="url(#m074-g)" style="stroke-width:1.8"/>
+<text x="730.5" y="243" class="t t-s t-b t-mono k-enl" text-anchor="start">{3: 1, 13: 1}</text>
+</svg></div><figcaption><b>Leer lo que escribí, sin garantía y con un token de versión.</b> Tres líneas de vida: la app (c1), <code>n1</code> y <code>n2</code>. Arriba (A): la app escribe un Croissant en <code>carrito:15</code> por <code>n1</code>, que confirma; la replicación hacia <code>n2</code> es lenta (línea punteada); la app lee y le toca <code>n2</code>, que responde <code>{3: 1}</code> sin el Croissant, una ✕ que marca la violación. Abajo (B): <code>n1</code> confirma con la versión 7; la app la presenta en su lectura; <code>n2</code> espera a haber recibido la versión 7 y recién entonces responde <code>{3: 1, 13: 1}</code>. El costo de la garantía es la espera.</figcaption></figure><div class="prose"><p>Varios servicios las ofrecen con otro nombre. Azure Cosmos DB tiene cinco niveles de consistencia y uno de ellos se llama justamente <b>sesión</b>; las lecturas de DynamoDB pueden pedirse fuertemente consistentes; MongoDB las llama sesiones causales. La práctica siguiente las reproduce con tres réplicas en un solo programa.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Tres réplicas, un retraso de replicación y un token de versión</h3></div><p>Vas a correr, en una sola terminal, tres réplicas del carrito 15 que se avisan con retraso (la configuración W = 1 y R = 1: confirma la primera réplica y las demás se enteran después), y a medir cuántas veces la app no ve lo que acaba de escribir, con y sin token de versión. Usa <code>asyncio</code> y solo la biblioteca estándar. Necesitas la carpeta <code>distribuidos</code> y el entorno virtual de la práctica anterior (si abriste otra terminal, activa el entorno otra vez). Guarda el programa como <code>replicas_sesion.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">import random</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Replica:</span>
+<span class="ln">    def __init__(self, nombre):</span>
+<span class="ln">        self.nombre = nombre</span>
+<span class="ln">        self.version = 0</span>
+<span class="ln">        self.carrito = {3: 1}  # carrito:15 al empezar: un Capuchino</span>
+<span class="ln"></span>
+<span class="ln">    async def aplica(self, version, carrito, retraso):</span>
+<span class="ln">        await asyncio.sleep(retraso)  # lo que tarda el mensaje de replicación</span>
+<span class="ln">        if version &gt; self.version:</span>
+<span class="ln">            self.version, self.carrito = version, dict(carrito)</span>
+<span class="ln"></span>
+<span class="ln">    async def lee(self, minimo=0):</span>
+<span class="ln">        # con garantía de sesión, espera a tener al menos la versión que el cliente ya vio</span>
+<span class="ln">        while self.version &lt; minimo:</span>
+<span class="ln">            await asyncio.sleep(0.005)</span>
+<span class="ln">        return self.version, dict(self.carrito)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def escribe(n1, otras, retrasos):</span>
+<span class="ln">    """La app agrega un Croissant (producto 13) por n1, que confirma de inmediato y replica después."""</span>
+<span class="ln">    n1.version += 1</span>
+<span class="ln">    n1.carrito = {3: 1, 13: 1}</span>
+<span class="ln">    for r, d in zip(otras, retrasos):</span>
+<span class="ln">        asyncio.create_task(r.aplica(n1.version, n1.carrito, d))</span>
+<span class="ln">    return n1.version</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def leer_lo_que_escribi(rng, con_token):</span>
+<span class="ln">    reps = [Replica("n1"), Replica("n2"), Replica("n3")]</span>
+<span class="ln">    version = await escribe(reps[0], reps[1:], [0.05, 0.10])</span>
+<span class="ln">    await asyncio.sleep(0.02)  # la app lee enseguida, desde la réplica que le toque</span>
+<span class="ln">    r = rng.choice(reps)</span>
+<span class="ln">    v, carrito = await r.lee(version if con_token else 0)</span>
+<span class="ln">    await asyncio.sleep(0.12)  # deja terminar la replicación antes de la siguiente prueba</span>
+<span class="ln">    return r.nombre, carrito</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def lecturas_monotonas(con_token):</span>
+<span class="ln">    reps = [Replica("n1"), Replica("n2"), Replica("n3")]</span>
+<span class="ln">    await escribe(reps[0], reps[1:], [0.05, 0.10])</span>
+<span class="ln">    await asyncio.sleep(0.005)</span>
+<span class="ln">    v1, c1 = await reps[0].lee()  # primera lectura: n1, que ya lo tiene</span>
+<span class="ln">    await asyncio.sleep(0.005)</span>
+<span class="ln">    v2, c2 = await reps[2].lee(v1 if con_token else 0)  # segunda lectura: n3, que va atrasada</span>
+<span class="ln">    await asyncio.sleep(0.12)</span>
+<span class="ln">    return c1, c2</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def main():</span>
+<span class="ln">    rng = random.Random(7)</span>
+<span class="ln">    for con_token in (False, True):</span>
+<span class="ln">        viejas = 0</span>
+<span class="ln">        print("\n--- leer lo que escribí, " + ("CON token de versión" if con_token else "SIN token"))</span>
+<span class="ln">        for i in range(1, 9):</span>
+<span class="ln">            nombre, carrito = await leer_lo_que_escribi(rng, con_token)</span>
+<span class="ln">            viejo = 13 not in carrito</span>
+<span class="ln">            viejas += viejo</span>
+<span class="ln">            print(f"prueba {i}: lee de {nombre}: {carrito}" + ("   &lt;- NO ve su Croissant" if viejo else ""))</span>
+<span class="ln">        print(f"lecturas viejas: {viejas} de 8")</span>
+<span class="ln">    print("\n--- lecturas monótonas: primero n1 y después n3")</span>
+<span class="ln">    for con_token in (False, True):</span>
+<span class="ln">        c1, c2 = await lecturas_monotonas(con_token)</span>
+<span class="ln">        print(("con token: " if con_token else "sin token: ") + f"primera {c1}, segunda {c2}"</span>
+<span class="ln">              + ("   &lt;- el carrito retrocede" if 13 in c1 and 13 not in c2 else ""))</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">asyncio.run(main())</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 71 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python replicas_sesion.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Mira cuántas de las 8 lecturas sin token devolvieron un carrito sin Croissant y de qué réplica venían.</span></li><li><span>Cambia los retrasos <code>[0.05, 0.10]</code> por <code>[0.5, 1.0]</code> y vuelve a correr: ¿qué cambia en las lecturas con token?</span></li><li><span>Pon <code>[0.0, 0.0]</code> y mira si todavía aparecen lecturas viejas.</span></li></ol><p><b>Qué observar:</b> que sin token las lecturas que caen en <code>n2</code> o <code>n3</code> no ven el Croissant (con la semilla 7 son 4 de 8, y son las mismas en cada corrida), y que <code>n1</code>, la que recibió la escritura, siempre acierta; que con el token de versión no hay lecturas viejas, pero esas lecturas tardan lo que tarde la replicación (con el paso 2, de medio segundo a un segundo); y que las lecturas monótonas se violan en el último experimento, porque la segunda lectura va a <code>n3</code>, atrasada, después de que la primera lectura ya vio el Croissant en <code>n1</code>. Con retraso cero, el problema desaparece: es un problema de tiempo, no de lógica.</p></div></section>
+<section><h2>El teorema CAP: la conjetura de Brewer y la demostración de Gilbert y Lynch (2002)</h2><div class="prose"><p>En una conferencia de 2000, Eric Brewer planteó que un servicio web con datos replicados no puede ofrecer a la vez tres cosas: <b>consistencia</b> (<i>consistency</i>), <b>disponibilidad</b> (<i>availability</i>) y <b>tolerancia a particiones</b> (<i>partition tolerance</i>). Dos años después, Seth Gilbert y Nancy Lynch lo demostraron como teorema. Para demostrarlo hay que decir qué significa cada palabra, y el significado exacto es más estrecho que el cotidiano.</p></div><div class="enunciado enunciado-definicion" id="c7-cap-def"><p class="enunciado-t"><b>Definición 7.3</b> <span class="nombre">(las tres propiedades de CAP)</span></p><p>Sea un servicio que replica un registro en varios nodos conectados por una red que puede perder mensajes. - <b>Consistencia (C)</b>: el servicio es linealizable. - <b>Disponibilidad (A)</b>: toda petición que llega a un nodo que no ha fallado recibe una respuesta (no un error), sin importar cuánto tarde en llegar. - <b>Tolerancia a particiones (P)</b>: el servicio cumple lo anterior aunque la red pierda un número cualquiera de mensajes entre los nodos, de modo que los nodos queden divididos en grupos que no se hablan.</p></div><div class="enunciado enunciado-teorema" id="c7-cap"><p class="enunciado-t"><b>Teorema 7.4</b> <span class="nombre">(CAP (Gilbert y Lynch, 2002))</span></p><p>No existe un servicio de lectura y escritura sobre un registro replicado que sea a la vez consistente (C) y disponible (A) en todas las ejecuciones en que la red puede perder mensajes (P).</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c7-cap">Teorema 7.4</a></summary><p>Por contradicción. Supongamos que existe un servicio con las tres propiedades, con al menos dos nodos y un registro <span class="math">x</span> cuyo valor inicial es <span class="math">v_0</span>. Dividamos los nodos en dos grupos no vacíos, <span class="math">G_1</span> y <span class="math">G_2</span>, y consideremos una ejecución en la que <b>todos</b> los mensajes entre los dos grupos se pierden (la propiedad P obliga al servicio a comportarse bien también en ella).</p><p>Un cliente envía a un nodo de <span class="math">G_1</span> la escritura <span class="math">x \leftarrow v_1</span>, con <span class="math">v_1 \ne v_0</span>. Por disponibilidad, ese nodo debe responder; como ningún mensaje sale de <span class="math">G_1</span> hacia <span class="math">G_2</span>, la respuesta llega sin que <span class="math">G_2</span> sepa nada. Después de que esa escritura terminó, otro cliente envía a un nodo de <span class="math">G_2</span> la lectura de <span class="math">x</span>. Por disponibilidad, ese nodo debe responder; como no recibió ningún mensaje de <span class="math">G_1</span>, la ejecución, vista desde <span class="math">G_2</span>, es idéntica a una en que la escritura nunca ocurrió, así que solo puede responder <span class="math">v_0</span> (o un valor que no sea <span class="math">v_1</span>).</p><p>Pero la lectura empezó después de que la escritura terminó. Por la condición 2 de la linealizabilidad, la lectura debe ir después de la escritura en el orden, y por la condición 1 debe devolver <span class="math">v_1</span>. Contradicción: el servicio no es consistente. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>La figura es la misma demostración con los nodos del almacén.</p></div><figure class="fig fig-flujo" id="07-diagrama-5"><div class="lienzo"><svg viewBox="0 0 880 360" style="min-width:760px" role="img" aria-label="Esquema de la demostración del teorema CAP, con el tiempo hacia la derecha. Hay cuatro líneas: la app, el nodo n1 del grupo G1, el nodo n2 del grupo G2 y la caja, y una línea horizontal punteada entre G1 y G2: la partición, que pierde todos los mensajes entre los grupos. Paso 1: la app escribe x igual a 1 en n1. Paso 2: por disponibilidad, n1 responde ok. Paso 3: n1 intenta replicar a n2 y el mensaje se pierde. Paso 4: después de que la escritura terminó, la caja lee x en n2. Paso 5: por disponibilidad, n2 debe responder, y solo puede devolver 0. Eso contradice la linealizabilidad." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m075-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m075-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m075-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m075-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m075-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m075-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m075-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LA DEMOSTRACIÓN DE CAP: UNA PARTICIÓN, UNA ESCRITURA Y UNA LECTURA</text>
+<text x="20" y="64" class="t t-s t-b" text-anchor="start">c1 (la app)</text>
+<line x1="90" y1="60" x2="860" y2="60" class="vida"/>
+<text x="20" y="124" class="t t-s t-b k-red" text-anchor="start">n1 · G1</text>
+<line x1="90" y1="120" x2="860" y2="120" class="vida"/>
+<text x="20" y="254" class="t t-s t-b k-red" text-anchor="start">n2 · G2</text>
+<line x1="90" y1="250" x2="860" y2="250" class="vida"/>
+<text x="20" y="314" class="t t-s t-b" text-anchor="start">c2 (la caja)</text>
+<line x1="90" y1="310" x2="860" y2="310" class="vida"/>
+<line x1="20" y1="185" x2="860" y2="185" class="ln ln-d s-warm" style="stroke-width:2.2"/>
+<text x="860" y="177" class="t t-xs t-b k-warm" text-anchor="end">partición: se pierden todos los mensajes entre G1 y G2</text>
+<line x1="130" y1="60" x2="190" y2="120" class="ln s-apl" marker-end="url(#m075-a)" style="stroke-width:1.6"/>
+<text x="130" y="46" class="t t-s t-b k-apl" text-anchor="start">① put(x, 1)</text>
+<line x1="215" y1="120" x2="275" y2="60" class="ln s-enl" marker-end="url(#m075-g)" style="stroke-width:1.6"/>
+<text x="250" y="46" class="t t-s t-b k-enl" text-anchor="start">② ok (disponibilidad)</text>
+<line x1="215" y1="120" x2="330" y2="183" class="ln ln-d s-tra" style="stroke-width:1.6"/>
+<line x1="326" y1="178" x2="340" y2="192" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="326" y1="192" x2="340" y2="178" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="345" y="150" class="t t-s t-b k-tra" text-anchor="start">③ replicar x = 1: se pierde</text>
+<line x1="520" y1="310" x2="580" y2="250" class="ln s-apl" marker-end="url(#m075-a)" style="stroke-width:1.6"/>
+<text x="430" y="336" class="t t-s t-b k-apl" text-anchor="start">④ get(x), después de que ② terminó</text>
+<line x1="605" y1="250" x2="665" y2="310" class="ln s-warm" marker-end="url(#m075-w)" style="stroke-width:1.6"/>
+<text x="668" y="296" class="t t-s t-b k-warm" text-anchor="start">⑤ responde 0</text>
+<rect x="560" y="196" width="300" height="34" rx="6" class="caja s-warm"/>
+<text x="710" y="211" class="t t-xs t-b" text-anchor="middle">Ninguna respuesta sirve: 0 contradice</text>
+<text x="710" y="224" class="t t-xs t-b" text-anchor="middle">la linealizabilidad (debía ser 1)</text>
+</svg></div><figcaption><b>La demostración de CAP: una partición, una escritura y una lectura.</b> Cuatro líneas de vida: la app (c1), <code>n1</code> en el grupo <span class="math">G_1</span>, <code>n2</code> en el grupo <span class="math">G_2</span> y la caja (c2), con una línea punteada vertical entre los dos grupos: la partición, que pierde todos los mensajes. ① c1 escribe <code>x = 1</code> en <code>n1</code>; ② <code>n1</code> responde ok, porque la disponibilidad lo obliga; ③ <code>n1</code> intenta replicar a <code>n2</code>, pero el mensaje termina en una ✕ en la partición; ④ c2, después de que ② terminó, lee <code>x</code> en <code>n2</code>; ⑤ <code>n2</code> debe responder y solo puede decir 0. Abajo: no hay respuesta que sirva, porque 0 contradice la linealizabilidad.</figcaption></figure><div class="prose"><p>El teorema es corto y las malas lecturas son largas. Cuatro precisiones, que Brewer mismo (2012) y Martin Kleppmann (2015) han repetido:</p><ul><li><b>No es «elige dos de tres».</b> La partición (P) no se elige: las redes fallan, y un sistema que «no tolera particiones» simplemente se comporta mal cuando ocurre una. La elección real es entre C y A <b>mientras hay una partición</b>. Cuando la red funciona, se puede tener ambas.</li><li><b>La «A» de CAP es estricta</b>: cada nodo vivo, también el que quedó aislado en un rincón, debe contestar. Un sistema con mayoría como etcd tiene una «A» débil en ese sentido (el lado minoritario no contesta) y, aun así, sigue prestando servicio en el lado mayoritario. Por eso los sistemas reales rara vez son «puramente CP» o «puramente AP».</li><li><b>La «C» es solo la linealizabilidad.</b> Si se acepta una garantía más débil, como la causal, sí se puede estar disponible durante una partición. Un resultado de Mahajan, Alvisi y Dahlin (2011) sostiene que la consistencia causal (en una variante que respeta el tiempo real) es la más fuerte que se logra sin renunciar a la disponibilidad.</li><li><b>El teorema no habla de latencia</b>, ni de lo que ocurre sin partición: para eso está la sección siguiente.</li></ul><p>La consistencia secuencial también cae por el mismo camino, lo que no es obvio, porque en el argumento de arriba la lectura vieja se puede reordenar antes de la escritura. Con dos registros alcanza. Durante una partición, c1 en <span class="math">G_1</span> escribe <span class="math">x \leftarrow 1</span> y después lee <span class="math">y</span>, que devuelve 0; c2 en <span class="math">G_2</span> escribe <span class="math">y \leftarrow 1</span> y después lee <span class="math">x</span>, que devuelve 0. Con disponibilidad, ambos tienen que contestar. Pero en cualquier orden total que respete el orden de cada cliente, una de las dos escrituras va antes de la otra lectura, y esa lectura tendría que devolver 1. Es el «experimento de las dos tiendas» (<i>store buffering</i>) que los procesadores modernos permiten a propósito para ir más rápido.</p><p>En la práctica, ante una partición hay dos políticas. La <b>CP</b> (<i>consistency</i> y <i>partition tolerance</i>: consistencia sobre disponibilidad): el lado que no tiene mayoría rechaza (o se queda esperando) las operaciones y el lado con mayoría sigue; al sanar la red no hay nada que reconciliar. Es lo que hacen etcd, ZooKeeper y Spanner. La <b>AP</b> (<i>availability</i> y <i>partition tolerance</i>: disponibilidad sobre consistencia): los dos lados aceptan operaciones y, al sanar la red, hay que reconciliar las versiones que se separaron (con «el último gana», uniendo las dos versiones o con CRDT). Es lo que hacen Dynamo y Cassandra con quórums pequeños. El segundo laboratorio las enfrenta con el carrito del cliente 15, la caja de Mirador y la app.</p></div><div class="lab" id="07-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>CAP en vivo: parte el clúster en dos y elige entre rechazar escrituras o aceptarlas en ambos lados</h3></div><p class="hint">Tres réplicas del carrito 15 y tres clientes: la app, la caja de Mirador y el panel del gerente. Elige cómo se parte la red, la política de cada lado (rechazar sin mayoría o aceptar en ambos lados) y cómo se reconcilia al sanar. Avanza con «Paso»: la red se parte, la app agrega un Croissant, la caja quita el Capuchino, cada cliente lee y, al final, la red sana. Mira qué cliente recibe «rechazado» (se pierde la disponibilidad), qué cliente lee un carrito distinto del de los demás (se pierde la consistencia) y qué carrito queda al sanar según la reconciliación: «el último gana» pierde un cambio, y la unión resucita el Capuchino.</p><style>
+[id="07-lab-2"] .c07l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 4px}
+[id="07-lab-2"] .c07l2-caja{overflow-x:auto;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="07-lab-2"] svg{display:block;width:100%;min-width:720px;height:auto;font-family:var(--f-display)}
+[id="07-lab-2"] .c07l2-t{fill:var(--ink);font-size:12px}
+[id="07-lab-2"] .c07l2-tm{fill:var(--muted);font-size:11px}
+[id="07-lab-2"] .c07l2-tb{font-weight:700}
+[id="07-lab-2"] .c07l2-mono{font-family:var(--f-mono)}
+[id="07-lab-2"] .c07l2-enl{stroke:var(--muted);stroke-width:1.6}
+[id="07-lab-2"] .c07l2-cli{stroke:var(--muted);stroke-width:1.2}
+[id="07-lab-2"] .c07l2-n0{fill:var(--card);stroke:var(--muted);stroke-width:1.6}
+[id="07-lab-2"] .c07l2-na{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2.2}
+[id="07-lab-2"] .c07l2-nb{fill:var(--warm-soft);stroke:var(--warm);stroke-width:2.2}
+[id="07-lab-2"] .c07l2-part{stroke:var(--warm);stroke-width:2.4;stroke-dasharray:6 5}
+[id="07-lab-2"] .c07l2-warm{fill:var(--warm);font-weight:700;font-size:12px}
+[id="07-lab-2"] .c07l2-good{fill:var(--good);font-weight:700;font-size:12px}
+[id="07-lab-2"] .c07l2-reg{list-style:none;margin:0;padding:0;display:grid;gap:3px;font:500 .84rem var(--f-mono)}
+[id="07-lab-2"] .c07l2-reg li{padding:3px 8px;border-radius:6px;background:var(--paper);display:flex;gap:8px;flex-wrap:wrap}
+[id="07-lab-2"] .c07l2-reg li.ok b{color:var(--good)}
+[id="07-lab-2"] .c07l2-reg li.mal{background:var(--warm-soft)}
+[id="07-lab-2"] .c07l2-reg li.mal b{color:var(--warm)}
+[id="07-lab-2"] .c07l2-reg li.nota{background:var(--accent-soft)}
+[id="07-lab-2"] .c07l2-reg li span{min-width:0;overflow-wrap:anywhere}
+[id="07-lab-2"] .c07l2-desc{margin:0;font-size:.92rem}
+</style>
+<div class="opciones">
+  <label>Cómo se parte la red
+    <select id="c07l2-forma">
+      <option value="n3" selected>n3 queda sola; n1 y n2 siguen juntas</option>
+      <option value="n1">n1 queda sola; n2 y n3 siguen juntas</option>
+    </select>
+  </label>
+  <label>Qué hace cada lado
+    <select id="c07l2-pol">
+      <option value="cp" selected>Consistencia: sin mayoría, rechaza</option>
+      <option value="ap">Disponibilidad: cada lado acepta lo que le llegue</option>
+    </select>
+  </label>
+  <label>Al sanar, si hay versiones distintas
+    <select id="c07l2-rec">
+      <option value="lww" selected>El último en escribir gana (por hora)</option>
+      <option value="union">Unir los dos carritos</option>
+    </select>
+  </label>
+</div>
+<p class="c07l2-desc" id="c07l2-desc"></p>
+<div class="btns" role="group" aria-label="Control de la simulación">
+  <button type="button" class="primary" id="c07l2-paso">Paso</button>
+  <button type="button" id="c07l2-todo">Ejecutar todo</button>
+  <button type="button" id="c07l2-rs">Reiniciar</button>
+</div>
+<span class="c07l2-rot">El almacén, versión 2: tres réplicas de carrito:15 y tres clientes (el carrito empieza en {3: 1}, un Capuchino)</span>
+<div class="c07l2-caja"><svg id="c07l2-svg" viewBox="0 0 880 320" role="img" aria-label="Tres réplicas del carrito 15 en triángulo, tres clientes conectados cada uno a una réplica y una línea punteada que marca la partición de la red."></svg></div>
+<span class="c07l2-rot">Qué pasó, operación por operación</span>
+<ul class="c07l2-reg" id="c07l2-reg" aria-label="Registro de operaciones"></ul>
+<div class="readout texto" id="c07l2-out" aria-live="polite"></div>
+<p class="hint">El carrito guarda producto → cantidad: 3 es el Capuchino y 13, el Croissant. Con la política de consistencia, una operación solo se acepta si el nodo ve al menos 2 de las 3 réplicas (mayoría, como R = W = 2) y la lectura toma la versión más nueva de ese grupo. Con la de disponibilidad, cada nodo lee y escribe solo en su lado (W = 1, R = 1) y los dos lados divergen. Las horas son tiempo simulado en milisegundos: la app escribe en t = 10 y la caja, en t = 12. Es un ejemplo aparte del capítulo 3: allí la caja usa n2 y escribe 10 ms después de la app, con un reloj 50 ms atrasado; aquí la app usa n1, la caja n3 y las escrituras están separadas por solo 2 ms.</p></div></section>
+<section><h2>PACELC: sin partición también se elige entre latencia y consistencia</h2><div class="prose"><p>CAP solo habla de lo que pasa durante una partición, que es raro. Daniel Abadi (2012) señaló que la elección más frecuente ocurre cuando todo funciona. Replicar un dato cuesta un viaje de ida y vuelta, y el sistema decide si <b>espera</b> a que las otras copias contesten (consistencia, pero lento) o <b>contesta ya</b> y las actualiza después (rápido, pero con riesgo de lecturas viejas). De ahí su nombre: <b>PACELC</b> se lee «si hay partición (<i>Partition</i>), elige entre disponibilidad (<i>Availability</i>) y consistencia (<i>Consistency</i>); si no (<i>Else</i>), elige entre latencia (<i>Latency</i>) y consistencia (<i>Consistency</i>)».</p></div><figure class="fig fig-comparacion" id="07-diagrama-6"><div class="lienzo"><svg viewBox="0 0 880 400" style="min-width:760px" role="img" aria-label="Cuadro de PACELC. Si hay una partición, el sistema elige entre disponibilidad (A) y consistencia (C); si no la hay, entre latencia (L) y consistencia (C). Las cuatro combinaciones con ejemplos de la clasificación de Abadi de 2012: PA y EL para Dynamo, Cassandra y Riak; PA y EC para MongoDB; PC y EL para PNUTS; PC y EC para VoltDB, H-Store y Megastore." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m076-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m076-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m076-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m076-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m076-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m076-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m076-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">PACELC: CON PARTICIÓN (P), A O C; SIN ELLA (E, ELSE), L O C</text>
+<rect x="190" y="40" width="320" height="44" rx="6" class="c-enl"/>
+<text x="350" y="60" class="t t-s t-b k-enl" text-anchor="middle">EL: sin partición, latencia baja</text>
+<text x="350" y="76" class="t t-xs t-m" text-anchor="middle">responde con la réplica más cercana</text>
+<rect x="530" y="40" width="320" height="44" rx="6" class="c-enl"/>
+<text x="690" y="60" class="t t-s t-b k-enl" text-anchor="middle">EC: sin partición, consistencia</text>
+<text x="690" y="76" class="t t-xs t-m" text-anchor="middle">espera a las demás copias</text>
+<rect x="20" y="100" width="160" height="90" rx="6" class="caja s-warm"/>
+<text x="100" y="134" class="t t-s t-b k-warm" text-anchor="middle">PA: en partición,</text>
+<text x="100" y="152" class="t t-s t-b k-warm" text-anchor="middle">disponibilidad</text>
+<rect x="20" y="210" width="160" height="90" rx="6" class="caja s-warm"/>
+<text x="100" y="244" class="t t-s t-b k-warm" text-anchor="middle">PC: en partición,</text>
+<text x="100" y="262" class="t t-s t-b k-warm" text-anchor="middle">consistencia</text>
+<rect x="190" y="100" width="320" height="90" rx="6" class="c-apl"/>
+<text x="350" y="128" class="t t-s t-b k-apl" text-anchor="middle">PA/EL</text>
+<text x="350" y="152" class="t t-s t-b" text-anchor="middle">Dynamo, Cassandra, Riak</text>
+<text x="350" y="174" class="t t-xs t-m" text-anchor="middle">Siempre rápido y disponible.</text>
+<rect x="530" y="100" width="320" height="90" rx="6" class="c-tra"/>
+<text x="690" y="128" class="t t-s t-b k-tra" text-anchor="middle">PA/EC</text>
+<text x="690" y="152" class="t t-s t-b" text-anchor="middle">MongoDB</text>
+<text x="690" y="174" class="t t-xs t-m" text-anchor="middle">Sigue disponible; sin partición, lee consistente.</text>
+<rect x="190" y="210" width="320" height="90" rx="6" class="c-fis"/>
+<text x="350" y="238" class="t t-s t-b k-fis" text-anchor="middle">PC/EL</text>
+<text x="350" y="262" class="t t-s t-b" text-anchor="middle">PNUTS</text>
+<text x="350" y="284" class="t t-xs t-m" text-anchor="middle">En partición prefiere C; si no, la latencia.</text>
+<rect x="530" y="210" width="320" height="90" rx="6" class="c-red"/>
+<text x="690" y="238" class="t t-s t-b k-red" text-anchor="middle">PC/EC</text>
+<text x="690" y="262" class="t t-s t-b" text-anchor="middle">VoltDB, H-Store, Megastore</text>
+<text x="690" y="284" class="t t-xs t-m" text-anchor="middle">Siempre consistente: paga latencia y disponibilidad.</text>
+<text x="440" y="332" class="t t-s" text-anchor="middle">El primer par de letras dice qué se hace durante la partición; el segundo, qué se hace en el día a día.</text>
+<text x="440" y="354" class="t t-s t-m" text-anchor="middle">PNUTS, el sistema de Yahoo!, es el caso que más sorprende: con partición prefiere C, y sin ella, L.</text>
+<text x="440" y="376" class="t t-s t-m" text-anchor="middle">Spanner, que apareció después de la clasificación, suele ponerse en PC/EC.</text>
+</svg></div><figcaption><b>PACELC: con partición (P), A o C; sin ella (E), L o C.</b> Una cuadrícula de dos por dos. Las filas son la elección durante una partición: PA (disponibilidad) o PC (consistencia). Las columnas, la elección sin partición: EL (latencia baja) o EC (consistencia). Las cuatro celdas, con los ejemplos de la clasificación de Abadi: PA/EL, Dynamo, Cassandra y Riak; PA/EC, MongoDB; PC/EL, PNUTS (el sistema de Yahoo!); PC/EC, VoltDB, H-Store y Megastore. Spanner, que apareció después, suele ponerse en PC/EC.</figcaption></figure><div class="prose"><p>La latencia no es abstracta: la fijan las distancias. Con las tres regiones del curso (Norte, Ciudad Ejemplo y Sur, con <b>RTT</b> (<i>round-trip time</i>, tiempo de ida y vuelta) de 20 ms entre Ciudad Ejemplo y Norte, 30 ms entre Ciudad Ejemplo y Sur y 45 ms entre Norte y Sur) y una réplica en cada una, la tabla da, <b>como mínimo</b> y sin contar disco ni procesamiento, lo que tarda en confirmarse una escritura según desde dónde se haga:</p><div class="tbl"><table><thead><tr><th>Cliente en</th><th>Mayoría con líder en Norte (EC)</th><th>Quórum W = 2 sin líder (EC)</th><th>Réplica local, replicar después (EL)</th></tr></thead><tbody><tr><td>Norte</td><td>20 ms (el líder espera a Ciudad Ejemplo)</td><td>20 ms (a Ciudad Ejemplo)</td><td>≈ 0,5 ms</td></tr><tr><td>Ciudad Ejemplo</td><td>40 ms (20 hasta el líder y 20 hasta confirmar)</td><td>20 ms (a Norte)</td><td>≈ 0,5 ms</td></tr><tr><td>Sur</td><td>65 ms (45 hasta el líder y 20 hasta confirmar)</td><td>30 ms (a Ciudad Ejemplo)</td><td>≈ 0,5 ms</td></tr></tbody></table></div><p>Los 0,5 ms son el RTT entre nodos de un mismo centro de datos. En la última columna la escritura vive en una sola réplica hasta que el aviso llega: de 40 a 130 veces más rápida, y con la ventana en que otra región puede leer el dato viejo. Un sistema PC/EC se queda con la primera columna; uno PA/EL, con la tercera; la segunda es el término medio de Dynamo y Cassandra con <code>QUORUM</code>. Ninguna es mejor en abstracto: depende de qué cuesta más, esperar o equivocarse. Un carrito tolera una lectura vieja de unos milisegundos; el saldo de una cuenta, o el último pastel, no. Los sistemas flexibles dejan elegir <b>por operación</b>, como <code>ONE</code>, <code>QUORUM</code> y <code>ALL</code> en Cassandra.</p></div></section>
+<section><h2>Aislamiento de transacciones frente a consistencia de réplicas (el aislamiento a fondo está en Bases de datos)</h2><div class="prose"><p>Dos vocabularios se mezclan a menudo. El <b>aislamiento</b> (<i>isolation</i>) de las bases de datos habla de <b>transacciones</b>, que tocan varios objetos, y de qué intercalaciones de ellas se permiten: la garantía más fuerte es la <b>serializabilidad</b> (<i>serializability</i>, que se explica en <a href="https://aaramirez.github.io/bases-de-datos/12-concurrencia-y-aislamiento.html" target="_blank" rel="noopener">Bases de datos</a>), que el resultado equivalga a ejecutarlas una tras otra en algún orden. No dice nada sobre tiempo real ni sobre copias. La <b>consistencia de réplicas</b> habla de <b>operaciones sobre un solo objeto</b> y de qué ve cada cliente en cada copia; la garantía más fuerte es la linealizabilidad, que sí respeta el tiempo real.</p><div class="tbl"><table><thead><tr><th></th><th>Serializabilidad</th><th>Linealizabilidad</th></tr></thead><tbody><tr><td>Sobre</td><td>transacciones de varios objetos</td><td>operaciones sobre un objeto</td></tr><tr><td>Pide un orden equivalente a uno serial</td><td>sí, cualquiera</td><td>sí, y el orden debe respetar el tiempo real</td></tr><tr><td>Habla de réplicas</td><td>no</td><td>sí</td></tr><tr><td>Nace en</td><td>bases de datos</td><td>sistemas distribuidos y memoria compartida</td></tr></tbody></table></div><p>Un sistema que ofrece <b>las dos a la vez</b> tiene <b>serializabilidad estricta</b> (<i>strict serializability</i>), que Spanner llama consistencia externa y que se verá en el <a href="11-transacciones-distribuidas.html">capítulo 11</a>. Es la mejor garantía y la más cara. Una base puede ser serializable y estar mal en réplicas: una base con aislamiento serializable en su nodo principal que atiende lecturas desde una réplica asíncrona devuelve datos viejos, aunque cada transacción, mirada en el nodo principal, esté perfectamente aislada. Y puede ocurrir lo contrario: un almacén linealizable por objeto, sin transacciones, deja que dos clientes hagan lectura y escritura de dos claves distintas con resultados que ninguna ejecución en serie produciría.</p><p>En el almacén del curso se ve con el último pastel. En una sola base, el aislamiento serializable (o una guarda <code>UPDATE … WHERE existencias &gt; 0</code>) evita la doble venta. Con tres réplicas, evitarla exige además que la operación sea linealizable: un CAS atendido por una mayoría, o un único líder que decide el orden, como en Raft (<a href="09-raft.html">capítulo 9</a>). Las transacciones que tocan <b>varias particiones</b> necesitan ambas cosas a la vez y son el tema del <a href="11-transacciones-distribuidas.html">capítulo 11</a>.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>«Consistente» es una familia de promesas, y hay que preguntar <b>respecto de qué</b>. La <b>linealizabilidad</b> hace que el almacén se comporte como una sola copia respetando el tiempo real, y es la que necesitan los cerrojos y el último pastel; cada operación paga el viaje entre réplicas. La <b>consistencia secuencial</b> conserva un orden total pero olvida el tiempo real, la <b>causal</b> solo conserva causa y efecto, y la <b>eventual</b> solo promete que las copias acaban iguales. Las <b>garantías de sesión</b> (leer lo que escribí, lecturas monótonas) dan a cada cliente lo mínimo para no sentirse engañado. El <b>teorema CAP</b> demuestra que, mientras la red está partida, un servicio linealizable debe rechazar o esperar, y uno que contesta siempre debe aceptar versiones que luego habrá que reconciliar: no es «elige dos de tres», sino «durante una partición, elige entre responder y responder lo correcto». Fuera de la partición, <b>PACELC</b> dice que se elige entre latencia y consistencia.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué el historial «c1 termina de escribir <code>x = 1</code>; después c2 lee <code>x</code> y obtiene 0» no es linealizable pero sí secuencialmente consistente?</summary><p>Porque la linealizabilidad exige que la lectura vaya después de una escritura que ya había terminado, y por lo tanto devuelva 1. La consistencia secuencial ignora el tiempo real: basta un orden total en que la lectura vaya antes de la escritura y en que cada cliente conserve su propio orden.</p></details><details><summary>Dos cajas hacen CAS de <code>stock:3:14</code> de 1 a 0 y las dos reciben «sí». ¿Qué garantía se violó y qué historial lo prueba?</summary><p>La linealizabilidad. Con un registro linealizable, las dos operaciones se ordenan y la segunda encuentra el 0, así que recibe «no»; el historial en que las dos reciben «sí» no tiene ningún orden legal.</p></details><details><summary>¿Qué garantía de sesión se viola en cada caso: (a) la app escribe por <code>n1</code> y su lectura siguiente cae en <code>n2</code>, atrasada; (b) lee el carrito en <code>n1</code>, ya al día, y después en <code>n3</code>, atrasada?</summary><p>(a) Leer lo que escribí, porque la lectura no ve la propia escritura. (b) Lecturas monótonas, porque el carrito retrocede a un estado más viejo que el que la sesión ya había visto.</p></details><details><summary>¿Por qué no basta con que <code>n2</code> espere a que la partición sane para contestar la lectura, y así devuelva el valor nuevo?</summary><p>Porque la disponibilidad exige que la respuesta llegue en toda ejecución, y hay ejecuciones en que la partición nunca sana. Si <code>n2</code> espera, en esas ejecuciones no contesta jamás: el servicio sería consistente, pero no disponible.</p></details><details><summary>Con las tres regiones del curso, ¿cuánto tarda como mínimo en confirmarse una escritura por mayoría, con el líder en Norte, hecha por un cliente de Sur?</summary><p>65 ms: 45 ms hasta el líder en Norte y otros 20 ms para que el líder reciba la confirmación de la réplica más cercana, la de Ciudad Ejemplo.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Por qué comprobar que un historial es linealizable es un problema NP-completo, y cómo escala la memoización de Porcupine a miles de operaciones?<small>Pista: busca «Gibbons Korach linearizability checking NP-complete» y «Porcupine linearizability checker».</small></li><li>¿Qué niveles de consistencia ofrece Azure Cosmos DB, qué dice cada uno y en qué se diferencia «prefijo consistente» (<i>consistent prefix</i>) de «sesión»?<small>Pista: busca «Cosmos DB consistency levels bounded staleness consistent prefix».</small></li><li>¿Qué es una lectura con obsolescencia acotada (<i>bounded staleness</i>) y cómo la ofrece Spanner para lecturas que no necesitan lo último?<small>Pista: busca «Spanner stale reads bounded staleness».</small></li><li>¿Qué propone Brewer en «CAP Twelve Years Later» para el «modo de partición» y la recuperación después de sanar la red?<small>Pista: busca «Brewer CAP twelve years later partition mode recovery».</small></li><li>¿Qué es el modelo de memoria TSO (<i>total store order</i>) de los procesadores x86 y qué reordenamientos permite?<small>Pista: busca «x86-TSO store buffer litmus test sequential consistency».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://jepsen.io/consistency" target="_blank" rel="noopener">Jepsen: mapa de modelos de consistencia <small>todos los modelos del capítulo y muchos más, con sus relaciones, en inglés</small></a><a class="vid" href="https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf" target="_blank" rel="noopener">Herlihy y Wing, «Linearizability: A Correctness Condition for Concurrent Objects» (1990) <small>el artículo que define la linealizabilidad, en inglés</small></a><a class="vid" href="https://users.ece.cmu.edu/~adrian/731-sp04/readings/GL-cap.pdf" target="_blank" rel="noopener">Gilbert y Lynch, «Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services» (2002) <small>la demostración del teorema CAP, en inglés</small></a><a class="vid" href="https://www.infoq.com/articles/cap-twelve-years-later-how-the-rules-have-changed/" target="_blank" rel="noopener">Brewer, «CAP Twelve Years Later: How the Rules Have Changed» (2012) <small>las precisiones del propio autor de la conjetura, en inglés</small></a><a class="vid" href="https://www.cs.umd.edu/~abadi/papers/abadi-pacelc.pdf" target="_blank" rel="noopener">Abadi, «Consistency Tradeoffs in Modern Distributed Database System Design» (2012) <small>PACELC y su clasificación de sistemas, en inglés</small></a><a class="vid" href="https://arxiv.org/abs/1509.05393" target="_blank" rel="noopener">Kleppmann, «A Critique of the CAP Theorem» (2015) <small>por qué las definiciones de CAP son más estrechas de lo que se cree, en inglés</small></a><a class="vid" href="https://www.allthingsdistributed.com/2008/12/eventually_consistent.html" target="_blank" rel="noopener">Vogels, «Eventually Consistent» <small>la consistencia eventual contada desde Amazon, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="07-lab-1"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const MAL={};
+function S(tag,at,txt){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);if(txt!=null)e.textContent=txt;return e;}
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+const W=(c,t0,t1,v)=>({c:c,k:'w',arg:v,res:null,t0:t0,t1:t1});
+const R=(c,t0,t1,v)=>({c:c,k:'r',arg:null,res:v,t0:t0,t1:t1});
+const CAS=(c,t0,t1,e,n,ok)=>({c:c,k:'cas',arg:[e,n],res:ok,t0:t0,t1:t1});
+const HIS=[
+ {id:'A',nom:'A. Una escritura y dos lecturas concurrentes',reg:'x',ini:0,
+  desc:'c1 escribe 1 mientras c2 lee 0 y c3 lee 1 después. ¿Existe un orden que lo explique?',
+  ops:[W('c1',1,5,1),R('c2',2,4,0),R('c3',6,8,1)]},
+ {id:'B',nom:'B. Una lectura vieja después de terminar la escritura',reg:'x',ini:0,
+  desc:'La escritura de c1 termina en t = 3 y c3 lee 1; pero c2 empieza a leer en t = 5 y obtiene 0.',
+  ops:[W('c1',1,3,1),R('c3',4,6,1),R('c2',5,7,0)]},
+ {id:'C',nom:'C. c2 ve el valor nuevo y después c3 ve el viejo',reg:'x',ini:0,
+  desc:'La escritura de c1 dura mucho. c2 lee 1 y, cuando esa lectura ya terminó, c3 lee 0: una inversión de nuevo a viejo.',
+  ops:[W('c1',1,9,1),R('c2',2,4,1),R('c3',5,7,0)]},
+ {id:'D',nom:'D. Un cliente lee 1 y luego 0',reg:'x',ini:0,
+  desc:'c2 lee dos veces seguidas: primero 1 y después 0. Ni su propio orden se conserva.',
+  ops:[W('c1',1,7,1),R('c2',3,4,1),R('c2',5,6,0)]},
+ {id:'E',nom:'E. El último pastel: una caja gana y la otra pierde',reg:'stock:3:14',ini:1,
+  desc:'Dos cajas de Mirador hacen comparar-y-cambiar sobre stock:3:14 (de 1 a 0). Una recibe «sí» y la otra «no».',
+  ops:[CAS('c1',1,4,1,0,true),CAS('c2',2,5,1,0,false)]},
+ {id:'F',nom:'F. El último pastel: las dos cajas creen que ganaron',reg:'stock:3:14',ini:1,
+  desc:'Las mismas dos operaciones, pero las dos reciben «sí»: el pastel se vendió dos veces.',
+  ops:[CAS('c1',1,4,1,0,true),CAS('c2',2,5,1,0,true)]}
+];
+let H=null,P=null,verd=null;
+function copia(p){return {id:p.id,nom:p.nom,reg:p.reg,ini:p.ini,desc:p.desc,ops:p.ops.map(o=>Object.assign({},o,{arg:Array.isArray(o.arg)?o.arg.slice():o.arg}))};}
+function ap(op,e){
+  if(op.k==='w')return op.arg;
+  if(op.k==='r')return op.res===e?e:MAL;
+  if(e===op.arg[0])return op.res?op.arg[1]:MAL;
+  return op.res?MAL:e;
+}
+function etiqueta(op,reg){
+  if(op.k==='w')return 'w('+reg+','+op.arg+')';
+  if(op.k==='r')return 'r('+reg+')→'+op.res;
+  return 'cas('+op.arg[0]+'→'+op.arg[1]+')→'+(op.res?'sí':'no');
+}
+function verifica(ops,ini,modo){
+  const n=ops.length,fail=new Set();let nodos=0,best=[],bestE=ini;
+  function precede(j,i,pend){ // ¿la pendiente j debe ir antes que i?
+    if(modo==='lineal')return ops[j].t1<ops[i].t0;
+    return ops[j].c===ops[i].c&&ops[j].t0<ops[i].t0;
+  }
+  function busca(mask,e,orden){
+    nodos++;
+    if(orden.length>best.length){best=orden.slice();bestE=e;}
+    if(orden.length===n)return orden;
+    const key=mask+':'+e;if(fail.has(key))return null;
+    const pend=[];for(let i=0;i<n;i++)if(!(mask>>i&1))pend.push(i);
+    for(const i of pend){
+      if(pend.some(j=>j!==i&&precede(j,i)))continue;
+      const nv=ap(ops[i],e);if(nv===MAL)continue;
+      const r=busca(mask|1<<i,nv,orden.concat([i]));if(r)return r;
+    }
+    fail.add(key);return null;
+  }
+  const orden=busca(0,ini,[]);
+  return {orden:orden,nodos:nodos,best:best,bestE:bestE,precede:precede};
+}
+function diagnostico(ops,r,reg){
+  const hechas=new Set(r.best),pend=[];
+  ops.forEach((o,i)=>{if(!hechas.has(i))pend.push(i);});
+  const atascadas=[],bloq=[];
+  pend.forEach(i=>{
+    const bl=pend.filter(j=>j!==i&&r.precede(j,i));
+    if(bl.length)bloq.push({i:i,por:bl});
+    else if(ap(ops[i],r.bestE)===MAL)atascadas.push(i);
+  });
+  return {atascadas:atascadas,bloq:bloq,pend:pend};
+}
+function dibuja(){
+  const svg=$('#c07l1-svg');svg.textContent='';
+  const cl=[];H.ops.forEach(o=>{if(cl.indexOf(o.c)<0)cl.push(o.c);});cl.sort();
+  const X0=90,K=74,LH=54,top=22,hh=top+cl.length*LH+44;
+  svg.setAttribute('viewBox','0 0 880 '+hh);
+  const y=c=>top+cl.indexOf(c)*LH+LH/2;
+  cl.forEach(c=>{
+    svg.appendChild(S('text',{x:16,y:y(c)+4,class:'c07l1-t c07l1-tb'},c));
+    svg.appendChild(S('line',{x1:X0-20,y1:y(c),x2:860,y2:y(c),class:'c07l1-vida'}));
+  });
+  const ye=top+cl.length*LH+10;
+  svg.appendChild(S('line',{x1:X0,y1:ye,x2:850,y2:ye,class:'c07l1-eje'}));
+  svg.appendChild(S('path',{d:'M850 '+ye+' l-8 -4 v8 z',class:'c07l1-pt',style:'fill:var(--muted);stroke:none'}));
+  for(let t=0;t<=10;t++){svg.appendChild(S('line',{x1:X0+t*K,y1:ye-3,x2:X0+t*K,y2:ye+3,class:'c07l1-eje'}));
+    svg.appendChild(S('text',{x:X0+t*K,y:ye+16,'text-anchor':'middle',class:'c07l1-tm'},String(t)));}
+  svg.appendChild(S('text',{x:860,y:ye+32,'text-anchor':'end',class:'c07l1-tm'},'tiempo real'));
+  const dg=verd&&!verd.r.orden?diagnostico(H.ops,verd.r,H.reg):null;
+  H.ops.forEach((o,i)=>{
+    const mal=dg&&dg.atascadas.indexOf(i)>=0;
+    const cls=mal?'c07l1-mal':(o.k==='w'?'c07l1-w':(o.k==='cas'?'c07l1-cas':'c07l1-r'));
+    svg.appendChild(S('rect',{x:X0+o.t0*K,y:y(o.c)-15,width:(o.t1-o.t0)*K,height:30,rx:6,class:cls}));
+    svg.appendChild(S('text',{x:X0+o.t0*K+7,y:y(o.c)+4,class:'c07l1-t c07l1-tb c07l1-mono'},etiqueta(o,H.reg)));
+  });
+  if(verd&&verd.r.orden){
+    let ult=-1;
+    verd.r.orden.forEach((i,k)=>{
+      const o=H.ops[i];let t;
+      if(verd.modo==='lineal'){t=Math.max(ult+0.03,o.t0+0.03);t=Math.min(t,o.t1-0.02);ult=t;}
+      else t=(o.t0+o.t1)/2;
+      const cx=X0+t*K,cy=y(o.c);
+      svg.appendChild(S('circle',{cx:cx,cy:cy,r:9,class:'c07l1-pt'}));
+      svg.appendChild(S('text',{x:cx,y:cy+4,'text-anchor':'middle',class:'c07l1-ptn'},String(k+1)));
+    });
+  }
+}
+function tabla(){
+  const t=$('#c07l1-tab');t.textContent='';
+  const hr=h('tr');['#','cliente','operación','empieza','termina','devolvió'].forEach(c=>hr.appendChild(h('th',null,c)));t.appendChild(hr);
+  const dg=verd&&!verd.r.orden?diagnostico(H.ops,verd.r,H.reg):null;
+  H.ops.forEach((o,i)=>{
+    const tr=h('tr',dg&&dg.atascadas.indexOf(i)>=0?'mal':'');
+    tr.appendChild(h('td',null,String(i+1)));tr.appendChild(h('td',null,o.c));
+    tr.appendChild(h('td',null,o.k==='w'?'escribe '+H.reg+' = '+o.arg:(o.k==='r'?'lee '+H.reg:'cas('+o.arg[0]+'→'+o.arg[1]+')')));
+    tr.appendChild(h('td',null,String(o.t0)));tr.appendChild(h('td',null,String(o.t1)));
+    const td=h('td');
+    if(o.k==='w')td.textContent='ok';
+    else{
+      const sel=h('select');sel.setAttribute('aria-label','Resultado de la operación '+(i+1));
+      const opts=o.k==='r'?[[0,'0'],[1,'1'],[2,'2']]:[[true,'sí'],[false,'no']];
+      opts.forEach(p=>{const op=h('option',null,p[1]);op.value=String(p[0]);if(p[0]===o.res)op.selected=true;sel.appendChild(op);});
+      sel.addEventListener('change',()=>{o.res=o.k==='r'?+sel.value:sel.value==='true';verd=null;pinta('Cambiaste un resultado: pulsa «Verificar».');});
+      td.appendChild(sel);
+    }
+    tr.appendChild(td);t.appendChild(tr);
+  });
+}
+function nom(i){const o=H.ops[i];return o.c+' '+etiqueta(o,H.reg);}
+function mensaje(){
+  const out=$('#c07l1-out');out.textContent='';const sp=h('span');
+  const modo=verd.modo,r=verd.r,otro=verifica(H.ops,H.ini,modo==='lineal'?'secuencial':'lineal');
+  const nm=modo==='lineal'?'linealizable':'secuencialmente consistente';
+  let m;
+  if(r.orden){
+    m='<b class="ok">El historial es '+nm+'.</b> Orden que lo justifica: '+r.orden.map((i,k)=>'<b>'+(k+1)+'</b> '+nom(i)).join(' · ')+'. ';
+    m+=modo==='lineal'?'Cada punto numerado cae dentro de su barra, así que el orden también respeta el tiempo real. ':'Los números pueden ir contra el reloj (se ordena por cliente, no por tiempo): mira dónde caen. ';
+    m+='El verificador probó '+r.nodos+' estados.';
+  }else{
+    const dg=diagnostico(H.ops,r,H.reg);
+    m='<b class="warn">El historial no es '+nm+'.</b> El intento que llegó más lejos ordenó '+(r.best.length?r.best.map((i,k)=>'<b>'+(k+1)+'</b> '+nom(i)).join(' · '):'ninguna operación')+' y ahí se atascó: ';
+    const motivos=[];
+    dg.atascadas.forEach(i=>{const o=H.ops[i];
+      motivos.push(o.k==='r'?nom(i)+' devolvió '+o.res+', pero el registro vale '+r.bestE:nom(i)+' no cuadra con el valor actual del registro, '+r.bestE);});
+    if(!motivos.length)dg.bloq.slice(0,2).forEach(b=>motivos.push(nom(b.i)+' tendría que esperar a '+b.por.map(nom).join(', ')));
+    m+=motivos.join('; ')+'. Ninguna otra operación puede ir antes, y las demás órdenes ya se descartaron ('+r.nodos+' estados probados). ';
+    if(otro.orden)m+='<br>Con el modelo '+(modo==='lineal'?'secuencial':'linealizable')+' <b>sí</b> tendría un orden: cambia el modelo para verlo.';
+    else m+='<br>Tampoco lo tendría con el modelo '+(modo==='lineal'?'secuencial':'linealizable')+'.';
+  }
+  sp.innerHTML=m;out.appendChild(sp);
+}
+function pinta(nota){
+  dibuja();tabla();
+  if(verd)mensaje();
+  else{const out=$('#c07l1-out');out.textContent='';const sp=h('span',null,nota||'Elige un historial y pulsa «Verificar».');out.appendChild(sp);}
+  $('#c07l1-desc').textContent=H.nom+'. '+H.desc;
+}
+function verificar(){verd={modo:$('#c07l1-mod').value,r:verifica(H.ops,H.ini,$('#c07l1-mod').value)};pinta();}
+function cargar(){P=HIS[+$('#c07l1-his').value];H=copia(P);verificar();}
+const sel=$('#c07l1-his');HIS.forEach((p,i)=>{const o=h('option',null,p.nom);o.value=i;sel.appendChild(o);});
+sel.value='1';
+sel.addEventListener('change',cargar);
+$('#c07l1-mod').addEventListener('change',verificar);
+$('#c07l1-ver').addEventListener('click',verificar);
+$('#c07l1-rest').addEventListener('click',cargar);
+cargar();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="07-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+function S(tag,at,txt){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);if(txt!=null)e.textContent=txt;return e;}
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+const POS={n1:[440,74],n2:[250,200],n3:[630,200]};
+const CLI={c1:{nom:'c1 · la app',nodo:'n1',pos:[110,74]},c3:{nom:'c3 · el panel del gerente',nodo:'n2',pos:[100,200]},c2:{nom:'c2 · la caja de Mirador',nodo:'n3',pos:[780,200]}};
+const NODOS=['n1','n2','n3'];
+function cp(o){return Object.assign({},o);}
+function fmt(c){const k=Object.keys(c).sort((a,b)=>a-b);return '{'+k.map(x=>x+': '+c[x]).join(', ')+'}';}
+const PASOS=[
+ {t:'La red se parte',txt:'Se corta la red entre los dos grupos.'},
+ {t:'La app agrega un Croissant',txt:'c1 (la app) agrega un Croissant (producto 13) al carrito, en t = 10.'},
+ {t:'La caja quita el Capuchino',txt:'c2 (la caja de Mirador) quita el Capuchino (producto 3), en t = 12.'},
+ {t:'El panel lee',txt:'c3 (el panel del gerente) lee el carrito, en t = 20.'},
+ {t:'La app lee',txt:'c1 (la app) lee el carrito, en t = 22.'},
+ {t:'La caja lee',txt:'c2 (la caja) lee el carrito, en t = 24.'},
+ {t:'La red sana',txt:'La red se repara y las réplicas se reconcilian, en t = 40.'},
+ {t:'Los tres leen otra vez',txt:'Los tres clientes leen el carrito, en t = 50.'}
+];
+let E;
+function nuevo(){
+  const forma=$('#c07l2-forma').value;
+  return {forma:forma,pol:$('#c07l2-pol').value,rec:$('#c07l2-rec').value,
+    grupos:forma==='n3'?[['n1','n2'],['n3']]:[['n1'],['n2','n3']],
+    reps:{n1:{c:{3:1},ts:0},n2:{c:{3:1},ts:0},n3:{c:{3:1},ts:0}},
+    part:false,paso:0,reg:[],res:{c1:null,c2:null,c3:null},
+    rech:0,ops:0,lect:[],cambios:{app:null,caja:null},fin:null,nota:''};
+}
+function comp(nodo){
+  if(!E.part)return NODOS.slice();
+  return E.grupos.find(g=>g.indexOf(nodo)>=0);
+}
+function leer(cl){
+  const nodo=CLI[cl].nodo,g=comp(nodo);
+  if(E.pol==='cp'){
+    if(g.length<2)return {ok:false,motivo:nodo+' solo ve a '+g.join(', ')+': no hay mayoría'};
+    let m=E.reps[g[0]];g.forEach(n=>{if(E.reps[n].ts>m.ts)m=E.reps[n];});
+    return {ok:true,c:cp(m.c),ts:m.ts,de:g.join(' y ')};
+  }
+  return {ok:true,c:cp(E.reps[nodo].c),ts:E.reps[nodo].ts,de:nodo};
+}
+function escribir(cl,fn,t){
+  const l=leer(cl);if(!l.ok)return l;
+  const nv=fn(cp(l.c));
+  comp(CLI[cl].nodo).forEach(n=>{E.reps[n]={c:cp(nv),ts:t};});
+  return {ok:true,c:nv};
+}
+function anota(clase,quien,texto,res){E.reg.push({clase:clase,quien:quien,texto:texto,res:res});}
+function ejecutar(i){
+  const P=PASOS[i];
+  if(i===0){E.part=true;anota('nota','t = 0','La red se parte: '+E.grupos.map(g=>g.join(' y ')).join(' | ')+' no se hablan.','');E.nota='La red está partida. Ahora cada cliente habla con su réplica, y cada réplica solo ve a las de su lado.';return;}
+  if(i===1||i===2){
+    const app=i===1,cl=app?'c1':'c2',t=app?10:12;
+    const r=escribir(cl,c=>{if(app)c[13]=1;else delete c[3];return c;},t);E.ops++;
+    const que=app?'agrega Croissant':'quita Capuchino';
+    if(r.ok){E.res[cl]={t:'ok',txt:'ok '+fmt(r.c)};anota('ok','t = '+t+' · '+CLI[cl].nom.split(' · ')[0],que+' en '+CLI[cl].nodo,'aceptada → '+fmt(r.c));
+      E.cambios[app?'app':'caja']=true;E.nota=(app?'La app':'La caja')+' recibió «ok»: su cambio quedó en '+comp(CLI[cl].nodo).join(' y ')+'.';}
+    else{E.rech++;E.res[cl]={t:'mal',txt:'rechazada'};anota('mal','t = '+t+' · '+CLI[cl].nom.split(' · ')[0],que+' en '+CLI[cl].nodo,'RECHAZADA: '+r.motivo);
+      E.cambios[app?'app':'caja']=false;E.nota=(app?'La app':'La caja')+' recibió un error: '+r.motivo+'. Se pierde la disponibilidad de ese lado, pero no se rompe la consistencia.';}
+    return;
+  }
+  if(i>=3&&i<=5||i===7){
+    const cls=i===7?['c1','c2','c3']:[['c3','c1','c2'][i-3]];
+    const t=i===7?50:[20,22,24][i-3];
+    cls.forEach(cl=>{
+      const r=leer(cl);E.ops++;
+      if(r.ok){E.res[cl]={t:'ok',txt:fmt(r.c)};anota('ok','t = '+t+' · '+CLI[cl].nom.split(' · ')[0],'lee en '+CLI[cl].nodo+(E.pol==='cp'?' (mayoría '+r.de+')':''),'→ '+fmt(r.c));
+        if(i!==7)E.lect.push({cl:cl,c:fmt(r.c)});else E.lect2=(E.lect2||[]).concat([{cl:cl,c:fmt(r.c)}]);}
+      else{E.rech++;E.res[cl]={t:'mal',txt:'rechazada'};anota('mal','t = '+t+' · '+CLI[cl].nom.split(' · ')[0],'lee en '+CLI[cl].nodo,'RECHAZADA: '+r.motivo);}
+    });
+    E.nota=i===7?'Ya sin partición, todos los clientes leen lo mismo.':'Una lectura de cada cliente, mientras la red sigue partida.';
+    return;
+  }
+  if(i===6){
+    E.part=false;
+    const vs=NODOS.map(n=>fmt(E.reps[n].c)),distintos=vs.filter((v,k)=>vs.indexOf(v)===k);
+    if(distintos.length===1){anota('nota','t = 40','La red sana. Las tres réplicas ya coincidían: '+vs[0]+'.','');}
+    else if(E.pol==='cp'){
+      let m=E.reps.n1;NODOS.forEach(n=>{if(E.reps[n].ts>m.ts)m=E.reps[n];});
+      NODOS.forEach(n=>{E.reps[n]={c:cp(m.c),ts:m.ts};});
+      anota('nota','t = 40','La red sana. La réplica atrasada copia la versión de la mayoría: no hay conflicto. Queda '+fmt(m.c)+'.','');
+    }else if(E.rec==='lww'){
+      let m=E.reps.n1;NODOS.forEach(n=>{if(E.reps[n].ts>m.ts)m=E.reps[n];});
+      NODOS.forEach(n=>{E.reps[n]={c:cp(m.c),ts:m.ts};});
+      anota('mal','t = 40','Las versiones divergieron ('+distintos.join(' y ')+').','gana la de hora mayor (t = '+m.ts+'): '+fmt(m.c));
+    }else{
+      const u={};NODOS.forEach(n=>{const c=E.reps[n].c;Object.keys(c).forEach(k=>{u[k]=Math.max(u[k]||0,c[k]);});});
+      const ts=Math.max(...NODOS.map(n=>E.reps[n].ts));
+      NODOS.forEach(n=>{E.reps[n]={c:cp(u),ts:ts};});
+      anota('mal','t = 40','Las versiones divergieron ('+distintos.join(' y ')+').','se unen: '+fmt(u));
+    }
+    E.nota='La red sanó y las réplicas se reconciliaron.';
+  }
+}
+function resumen(){
+  const f=E.reps.n1.c;
+  const vistos=E.lect.map(x=>x.c),dist=vistos.filter((v,k)=>vistos.indexOf(v)===k);
+  const perd=[];
+  if(E.cambios.app&&!f[13])perd.push('el Croissant de la app');
+  if(E.cambios.caja&&f[3])perd.push('la baja del Capuchino que hizo la caja (el Capuchino resucita)');
+  let m='<b>Resultado.</b> ';
+  m+=E.rech?'<span class="warn">Disponibilidad perdida: '+E.rech+' de '+E.ops+' operaciones fueron rechazadas.</span> ':'<span class="ok">Disponibilidad total: ninguna operación fue rechazada.</span> ';
+  if(dist.length>1)m+='<span class="warn">Consistencia perdida: durante la partición los clientes leyeron carritos distintos ('+dist.join(' y ')+'), así que el almacén no era linealizable.</span> ';
+  else m+='<span class="ok">Consistencia intacta: todas las lecturas durante la partición dieron '+dist.join(' o ')+'.</span> ';
+  m+=perd.length?'<span class="warn">Al sanar se perdió '+perd.join(' y ')+'.</span>':(E.pol==='cp'?'Al sanar no hubo nada que reconciliar.':'Al sanar no se perdió ningún cambio.');
+  m+=' Carrito final: <b>'+fmt(f)+'</b>.';
+  if(E.pol==='cp'&&E.rech)m+=' Lo rechazado se puede reintentar ahora que la red sanó.';
+  return m;
+}
+function pinta(){
+  const svg=$('#c07l2-svg');svg.textContent='';
+  const gi=n=>E.part?E.grupos.findIndex(g=>g.indexOf(n)>=0):-1;
+  const clsN=n=>['c07l2-n0','c07l2-na','c07l2-nb'][gi(n)+1];
+  // enlaces
+  const pares=[['n1','n2'],['n1','n3'],['n2','n3']];
+  pares.forEach(p=>{
+    const cortado=E.part&&gi(p[0])!==gi(p[1]);
+    const a=POS[p[0]],b=POS[p[1]];
+    svg.appendChild(S('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],class:'c07l2-enl',style:cortado?'stroke-dasharray:2 7;opacity:.5':''}));
+    if(cortado){const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;
+      svg.appendChild(S('text',{x:mx,y:my+4,'text-anchor':'middle',class:'c07l2-warm'},'✕'));}
+  });
+  if(E.part){
+    if(E.forma==='n3')svg.appendChild(S('line',{x1:535,y1:24,x2:535,y2:292,class:'c07l2-part'}));
+    else svg.appendChild(S('line',{x1:40,y1:140,x2:840,y2:140,class:'c07l2-part'}));
+    svg.appendChild(S('text',{x:E.forma==='n3'?545:50,y:E.forma==='n3'?38:134,class:'c07l2-warm','text-anchor':'start'},'partición'));
+  }
+  // clientes
+  Object.keys(CLI).forEach(id=>{
+    const c=CLI[id],p=c.pos,n=POS[c.nodo];
+    const lado=p[0]<n[0]?1:-1;
+    svg.appendChild(S('line',{x1:p[0]+lado*72,y1:p[1],x2:n[0]-lado*34,y2:n[1],class:'c07l2-cli',style:'stroke-dasharray:4 3'}));
+    svg.appendChild(S('rect',{x:p[0]-72,y:p[1]-20,width:144,height:40,rx:8,class:clsN(c.nodo)}));
+    const [a,b]=c.nom.split(' · ');
+    svg.appendChild(S('text',{x:p[0],y:p[1]-3,'text-anchor':'middle',class:'c07l2-t c07l2-tb'},a));
+    svg.appendChild(S('text',{x:p[0],y:p[1]+12,'text-anchor':'middle',class:'c07l2-tm'},b));
+    const r=E.res[id];
+    if(r)svg.appendChild(S('text',{x:p[0],y:p[1]+36,'text-anchor':'middle',class:(r.t==='mal'?'c07l2-warm':'c07l2-good')+' c07l2-mono'},(r.t==='mal'?'✕ ':'')+r.txt));
+  });
+  // nodos
+  NODOS.forEach(n=>{
+    const p=POS[n];
+    svg.appendChild(S('circle',{cx:p[0],cy:p[1],r:34,class:clsN(n)}));
+    svg.appendChild(S('text',{x:p[0],y:p[1]+5,'text-anchor':'middle',class:'c07l2-t c07l2-tb',style:'font-size:15px'},n));
+    svg.appendChild(S('text',{x:p[0],y:p[1]+54,'text-anchor':'middle',class:'c07l2-t c07l2-mono c07l2-tb'},fmt(E.reps[n].c)));
+    svg.appendChild(S('text',{x:p[0],y:p[1]+69,'text-anchor':'middle',class:'c07l2-tm'},'hora de la escritura: '+E.reps[n].ts));
+  });
+  const ul=$('#c07l2-reg');ul.textContent='';
+  E.reg.forEach(r=>{const li=h('li',r.clase);li.appendChild(h('b',null,r.quien));li.appendChild(h('span',null,r.texto+(r.res?'  '+r.res:'')));ul.appendChild(li);});
+  const out=$('#c07l2-out');out.textContent='';const sp=h('span');
+  if(E.paso>=PASOS.length)sp.innerHTML=resumen();
+  else sp.innerHTML=(E.nota?E.nota+' ':'')+'<b>Siguiente:</b> '+PASOS[E.paso].txt;
+  out.appendChild(sp);
+  $('#c07l2-paso').disabled=E.paso>=PASOS.length;$('#c07l2-todo').disabled=E.paso>=PASOS.length;
+  $('#c07l2-desc').textContent=E.pol==='cp'
+    ?'Política de consistencia: un nodo solo contesta si ve a la mayoría (2 de 3). El lado minoritario rechaza; el mayoritario sigue funcionando.'
+    :'Política de disponibilidad: cada nodo contesta con lo que tiene, sin preguntar a los demás. Nadie rechaza, pero los dos lados pueden divergir.';
+}
+function paso(){if(E.paso>=PASOS.length)return;ejecutar(E.paso);E.paso++;}
+function reinicia(){E=nuevo();pinta();}
+$('#c07l2-paso').addEventListener('click',()=>{paso();pinta();});
+$('#c07l2-todo').addEventListener('click',()=>{while(E.paso<PASOS.length)paso();pinta();});
+$('#c07l2-rs').addEventListener('click',reinicia);
+['#c07l2-forma','#c07l2-pol','#c07l2-rec'].forEach(s=>$(s).addEventListener('change',reinicia));
+reinicia();
+})();
+</script>
+</body>
+</html>

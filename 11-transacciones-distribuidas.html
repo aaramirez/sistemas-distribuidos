@@ -1,0 +1,1345 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Transacciones distribuidas · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="transacciones-distribuidas">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 11 DE 14</span><h1>Transacciones distribuidas: confirmar en varias particiones</h1><p class="lede">En un solo servidor, regalar 100 puntos de Simón Ríos a Cecilia Salazar es una transacción con un diario. Pero en el almacén del curso las dos claves viven en particiones distintas, atendidas por nodos distintos, y el diario de uno no sabe nada del otro. Este capítulo explica cómo se logra que los dos cambios se confirmen o no se confirme ninguno: la confirmación en dos fases y su bloqueo, la de tres fases y por qué casi no se usa, las dos fases montadas sobre grupos Raft, la espera de confirmación de Spanner y las alternativas de Percolator y Calvin.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>El problema: una transacción que toca dos particiones</h2><div class="prose"><p>En el <a href="https://aaramirez.github.io/bases-de-datos/11-transacciones-y-recuperacion.html" target="_blank" rel="noopener">capítulo 11 de Bases de datos</a> Simón Ríos le regalaba 100 puntos de fidelidad a Cecilia Salazar con dos <code>UPDATE</code> dentro de un <code>BEGIN … COMMIT</code>, y el registro de escritura anticipada (<i>write-ahead log</i>, WAL) del servidor garantizaba que quedaran los dos cambios o ninguno. Aquel diario era uno solo, en una sola máquina. El almacén del curso ya no es así: en el <a href="06-particionado.html">capítulo 6</a> lo partimos con <i>hashing</i> consistente y en el <a href="09-raft.html">capítulo 9</a> el almacén pasó a un solo grupo Raft de cinco nodos. En su <b>versión 5</b>, el almacén tiene dos particiones, y cada una tiene su propio grupo Raft de tres nodos:</p><ul><li>la <b>partición A</b>, con <code>puntos:2</code> (Simón, 354 puntos), cuyo grupo es <code>n2</code> (líder), <code>n3</code> y <code>n5</code>;</li><li>la <b>partición B</b>, con <code>puntos:15</code> (Cecilia, 259 puntos), cuyo grupo es <code>n1</code> (líder), <code>n5</code> y <code>n3</code>.</li></ul><p>Un nodo puede guardar réplicas de varias particiones, como en CockroachDB o TiKV; aquí <code>n3</code> y <code>n5</code> están en las dos. La transferencia debe restar 100 en A y sumar 100 en B. Cada grupo Raft sabe confirmar bien <b>sus</b> entradas, pero ningún grupo sabe qué decidió el otro.</p></div><figure class="fig fig-esquema" id="11-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:760px" role="img" aria-label="La transferencia de 100 puntos entre dos particiones del almacén. La app de Simón pide restar 100 a puntos:2, que vive en la partición A (líder n2; réplicas n2, n3 y n5), y sumar 100 a puntos:15, que vive en la partición B (líder n1; réplicas n1, n5 y n3). Si cada partición confirmara por su cuenta y B fallara, quedarían 254 y 259, es decir 513 puntos en total: faltarían 100. Con confirmación atómica, el resultado es siempre 254 y 359 o 354 y 259, es decir 613 puntos." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f111-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f111-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f111-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f111-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f111-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f111-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f111-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">EL PROBLEMA: UNA TRANSACCIÓN QUE TOCA DOS PARTICIONES</text>
+<rect x="350" y="42" width="200" height="46" rx="6" class="c-apl"/>
+<text x="450" y="61.5" class="t t-s t-b" text-anchor="middle">App de Simón</text>
+<text x="450" y="76.5" class="t t-s t-m" text-anchor="middle">regalar 100 puntos a Cecilia</text>
+<line x1="400" y1="90" x2="235" y2="140" class="ln s-apl" marker-end="url(#f111-apl)"/>
+<line x1="500" y1="90" x2="665" y2="140" class="ln s-apl" marker-end="url(#f111-apl)"/>
+<text x="290" y="112" class="t t-xs t-b" text-anchor="end">puntos:2 − 100</text>
+<text x="610" y="112" class="t t-xs t-b" text-anchor="start">puntos:15 + 100</text>
+<rect x="60" y="140" width="340" height="150" rx="6" class="caja"/>
+<text x="230" y="164" class="t t-s t-b" text-anchor="middle">Partición A: puntos:2 = 354</text>
+<text x="230" y="180" class="t t-xs t-m" text-anchor="middle">grupo de tres nodos</text>
+<circle cx="130" cy="225" r="22" class="c-red" style="stroke-width:4"/>
+<text x="130" y="230" class="t t-s t-b" text-anchor="middle">n2</text>
+<text x="130" y="262" class="t t-xs t-m" text-anchor="middle">líder</text>
+<circle cx="230" cy="225" r="22" class="c-red"/>
+<text x="230" y="230" class="t t-s t-b" text-anchor="middle">n3</text>
+<text x="230" y="262" class="t t-xs t-m" text-anchor="middle">seguidor</text>
+<circle cx="330" cy="225" r="22" class="c-red"/>
+<text x="330" y="230" class="t t-s t-b" text-anchor="middle">n5</text>
+<text x="330" y="262" class="t t-xs t-m" text-anchor="middle">seguidor</text>
+<rect x="500" y="140" width="340" height="150" rx="6" class="caja"/>
+<text x="670" y="164" class="t t-s t-b" text-anchor="middle">Partición B: puntos:15 = 259</text>
+<text x="670" y="180" class="t t-xs t-m" text-anchor="middle">grupo de tres nodos</text>
+<circle cx="570" cy="225" r="22" class="c-enl" style="stroke-width:4"/>
+<text x="570" y="230" class="t t-s t-b" text-anchor="middle">n1</text>
+<text x="570" y="262" class="t t-xs t-m" text-anchor="middle">líder</text>
+<circle cx="670" cy="225" r="22" class="c-enl"/>
+<text x="670" y="230" class="t t-s t-b" text-anchor="middle">n5</text>
+<text x="670" y="262" class="t t-xs t-m" text-anchor="middle">seguidor</text>
+<circle cx="770" cy="225" r="22" class="c-enl"/>
+<text x="770" y="230" class="t t-s t-b" text-anchor="middle">n3</text>
+<text x="770" y="262" class="t t-xs t-m" text-anchor="middle">seguidor</text>
+<text x="450" y="308" class="t t-xs t-m" text-anchor="middle">n3 y n5 guardan réplicas de las dos particiones; n4 guarda otras</text>
+<rect x="40" y="330" width="400" height="90" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="240" y="356.5" class="t t-s t-b" text-anchor="middle">Si cada partición confirma sola</text>
+<text x="240" y="371.5" class="t t-s t-m" text-anchor="middle">A confirma: 354 pasa a 254</text>
+<text x="240" y="386.5" class="t t-s t-m" text-anchor="middle">B se cae antes de sumar: sigue en 259</text>
+<text x="240" y="401.5" class="t t-s t-m" text-anchor="middle">254 + 259 = 513: faltan 100 puntos</text>
+<rect x="460" y="330" width="400" height="90" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="660" y="356.5" class="t t-s t-b" text-anchor="middle">Con confirmación atómica</text>
+<text x="660" y="371.5" class="t t-s t-m" text-anchor="middle">o quedan 254 y 359</text>
+<text x="660" y="386.5" class="t t-s t-m" text-anchor="middle">o quedan 354 y 259</text>
+<text x="660" y="401.5" class="t t-s t-m" text-anchor="middle">en los dos casos suman 613</text>
+</svg></div><figcaption><b>La transferencia entre dos particiones.</b> La app de Simón pide restar 100 a <code>puntos:2</code>, que vive en la partición A (líder <code>n2</code>; réplicas <code>n2</code>, <code>n3</code>, <code>n5</code>), y sumar 100 a <code>puntos:15</code>, en la partición B (líder <code>n1</code>; réplicas <code>n1</code>, <code>n5</code>, <code>n3</code>). Abajo, a la izquierda, lo que pasa si cada partición confirma sola y B falla: quedan 254 y 259, 513 puntos, y faltan 100. A la derecha, lo que promete la confirmación atómica: 254 y 359, o 354 y 259, siempre 613.</figcaption></figure><div class="analogia"><b>Imagínalo así</b><p>Una boda es una transacción distribuida. El oficiante pregunta a cada novio «¿aceptas?»; cada uno responde «sí» y, desde ese momento, ya no puede cambiar de idea ni irse: ha prometido. Solo cuando los dos dijeron que sí, el oficiante declara casados a los dos. Si uno dice «no», declara que no hay boda. Y ahora el problema: el oficiante se desmaya justo después del segundo «sí», antes de pronunciar la frase. Los novios han prometido, pero nadie les ha dicho si están casados. No pueden marcharse, porque quizá el oficiante ya lo declaró. No pueden darse por casados, porque quizá un invitado oyó que uno de los dos había dicho que no. Quedan <b>en suspenso</b>, y todo lo que dependa de ellos espera. Es el mejor resumen de este capítulo.</p></div><div class="prose"><p>El problema se llama <b>confirmación atómica</b> (<i>atomic commit</i>): varios participantes, cada uno con su parte de una transacción, deben tomar <b>la misma decisión</b> (confirmar o abortar).</p></div><div class="enunciado enunciado-definicion" id="c11-confirmacion-atomica"><p class="enunciado-t"><b>Definición 11.1</b> <span class="nombre">(confirmación atómica)</span></p><p>Un protocolo de <b>confirmación atómica</b> (<i>atomic commitment protocol</i>) hace que cada participante, tras votar «sí» o «no» según pueda o no hacer su parte, decida <b>confirmar</b> (<i>commit</i>) o <b>abortar</b> (<i>abort</i>) de modo que:</p><ol class="steps"><li><span><b>Acuerdo:</b> dos participantes nunca deciden cosas distintas.</span></li><li><span><b>Validez:</b> se decide confirmar solo si todos votaron «sí».</span></li><li><span><b>Estabilidad:</b> una decisión no se cambia.</span></li><li><span><b>Terminación:</b> si no hay fallas y todos votaron «sí», se confirma; y si las fallas se reparan, todo participante termina por decidir.</span></li></ol></div><div class="prose"><p>Se parece al consenso del <a href="08-consenso-y-paxos.html">capítulo 8</a>, pero no es lo mismo: en el consenso los nodos eligen un valor entre varios propuestos, y cualquiera de ellos sirve; aquí <b>un solo «no» tiene poder de veto</b>, porque una transferencia que A no puede hacer (Simón solo tiene 354 puntos y quiere regalar 400) no puede confirmarse en B. Esa asimetría hace que la terminación sea la parte difícil: la forma débil de arriba (decidir cuando las fallas se reparan) es lo que logra 2PC; la forma fuerte, decidir <b>sin esperar</b> a que nadie se repare (un protocolo «sin bloqueo»), es la que busca 3PC y la que se acerca con Raft más adelante. La versión «cada partición confirma por su cuenta» del diagrama es lo que sale si no se usa un protocolo: no es un error de programación, es una falta de protocolo. Las propiedades de aislamiento (que nadie vea la mitad de la transferencia) se logran con cerrojos (<i>locks</i>), como en el <a href="https://aaramirez.github.io/bases-de-datos/12-concurrencia-y-aislamiento.html" target="_blank" rel="noopener">capítulo 12 de Bases de datos</a>; aquí nos ocupa la atomicidad.</p></div></section>
+<section><h2>Confirmación en dos fases (2PC) y el coordinador que se cae</h2><div class="prose"><p>La solución clásica, que Jim Gray describió en 1978 y que todavía se usa en bases de datos, colas y servidores de aplicaciones, es la <b>confirmación en dos fases</b> (<i>two-phase commit</i>, 2PC). Hay un <b>coordinador</b> (<i>coordinator</i>), que dirige, y varios <b>participantes</b> (<i>participants</i>), uno por partición. En el almacén, los participantes son A y B, y el coordinador es el servicio que recibe la transferencia.</p><p><b>Fase 1, votación.</b> El coordinador anota en su registro que empieza la transacción y envía <code>PREPARE</code> a todos. Cada participante comprueba si puede hacer su parte (¿le alcanzan los puntos a Simón?). Si no, vota <b>no</b> y puede abortar por su cuenta. Si puede, toma el cerrojo de su clave, <b>anota <code>PREPARADO</code> en su registro y lo fuerza al disco</b> y solo entonces vota <b>sí</b>. Ese orden es la clave: un participante que vota «sí» ha prometido que podrá confirmar aunque se apague y vuelva a arrancar, así que debe tener ya en disco todo lo necesario.</p><p><b>Fase 2, decisión.</b> Si todos votaron «sí», el coordinador <b>anota <code>COMMIT</code> en su registro y lo fuerza al disco</b>: esa anotación es el <b>punto sin retorno</b> (<i>commit point</i>). Si alguien votó «no» o no contestó, anota <code>ABORT</code>. Después envía la decisión a todos; cada participante la aplica, suelta su cerrojo y responde con un <code>ack</code> (<i>acknowledgement</i>, acuse de recibo), y el coordinador anota <code>END</code>. El protocolo cuesta cuatro mensajes por participante (preparar, voto, decisión, ack) y dos o tres escrituras forzadas al disco en cada lado.</p></div><figure class="fig fig-flujo" id="11-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:760px" role="img" aria-label="Diagrama espacio-tiempo de la confirmación en dos fases. Tres líneas: el coordinador, la partición A y la partición B. Paso uno: el coordinador anota BEGIN y envía PREPARE a las dos particiones. Paso dos: cada una toma el cerrojo de su clave, anota PREPARADO en su registro y vota sí. Paso tres: el coordinador recibe los dos sí, anota la decisión COMMIT en su registro y esa anotación es el punto sin retorno. Paso cuatro: envía COMMIT; cada partición aplica el cambio, suelta el cerrojo y confirma con un ack, y el coordinador anota END. Entre PREPARADO y COMMIT cada partición está en su zona de duda." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f112-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f112-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f112-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f112-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f112-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f112-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f112-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CONFIRMACIÓN EN DOS FASES (2PC): VOTAR Y DESPUÉS DECIDIR</text>
+<text x="20" y="116" class="t t-s t-b" text-anchor="start">Coordinador</text>
+<text x="20" y="130" class="t t-xs t-m" text-anchor="start"></text>
+<line x1="140" y1="120" x2="880" y2="120" class="vida"/>
+<text x="20" y="231" class="t t-s t-b" text-anchor="start">Partición A</text>
+<text x="20" y="245" class="t t-xs t-m" text-anchor="start">n2 · puntos:2</text>
+<line x1="140" y1="235" x2="880" y2="235" class="vida"/>
+<text x="20" y="341" class="t t-s t-b" text-anchor="start">Partición B</text>
+<text x="20" y="355" class="t t-xs t-m" text-anchor="start">n1 · puntos:15</text>
+<line x1="140" y1="345" x2="880" y2="345" class="vida"/>
+<rect x="160" y="58" width="340" height="22" rx="4" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="330" y="73" class="t t-s t-b" text-anchor="middle">Fase 1: votación</text>
+<rect x="520" y="58" width="340" height="22" rx="4" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="690" y="73" class="t t-s t-b" text-anchor="middle">Fase 2: decisión</text>
+<rect x="292" y="215" width="366" height="40" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm);opacity:.55"/>
+<rect x="322" y="325" width="366" height="40" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm);opacity:.55"/>
+<text x="505" y="372" class="t t-xs t-m" text-anchor="middle">zona de duda (en rojo): preparada, con el cerrojo tomado</text>
+<circle cx="150" cy="120" r="6" class="c-red"/>
+<text x="150" y="108" class="t t-xs t-b" text-anchor="middle">BEGIN</text>
+<circle cx="300" cy="235" r="6" class="c-red"/>
+<text x="300" y="223" class="t t-xs t-b" text-anchor="middle">PREPARADO</text>
+<circle cx="330" cy="345" r="6" class="c-red"/>
+<text x="330" y="333" class="t t-xs t-b" text-anchor="middle">PREPARADO</text>
+<circle cx="500" cy="120" r="6" class="c-tra" style="stroke-width:3"/>
+<text x="500" y="108" class="t t-xs t-b" text-anchor="middle">decide COMMIT</text>
+<circle cx="650" cy="235" r="6" class="c-enl"/>
+<text x="650" y="223" class="t t-xs t-b" text-anchor="middle">COMMIT</text>
+<circle cx="680" cy="345" r="6" class="c-enl"/>
+<text x="680" y="333" class="t t-xs t-b" text-anchor="middle">COMMIT</text>
+<circle cx="830" cy="120" r="6" class="c-fis"/>
+<text x="830" y="108" class="t t-xs t-b" text-anchor="middle">END</text>
+<line x1="150" y1="120" x2="300" y2="235" class="ln s-tra" marker-end="url(#f112-tra)"/>
+<text x="205" y="171.5" class="t t-xs t-m" text-anchor="middle">PREPARE</text>
+<line x1="150" y1="120" x2="330" y2="345" class="ln s-tra" marker-end="url(#f112-tra)"/>
+<text x="260" y="256.5" class="t t-xs t-m" text-anchor="middle">PREPARE</text>
+<line x1="300" y1="235" x2="500" y2="120" class="ln s-enl" marker-end="url(#f112-enl)"/>
+<text x="410" y="171.5" class="t t-xs t-m" text-anchor="middle">sí</text>
+<line x1="330" y1="345" x2="500" y2="120" class="ln s-enl" marker-end="url(#f112-enl)"/>
+<text x="455" y="206.5" class="t t-xs t-m" text-anchor="middle">sí</text>
+<line x1="500" y1="120" x2="650" y2="235" class="ln s-tra" marker-end="url(#f112-tra)"/>
+<text x="570" y="171.5" class="t t-xs t-m" text-anchor="middle">COMMIT</text>
+<line x1="500" y1="120" x2="680" y2="345" class="ln s-tra" marker-end="url(#f112-tra)"/>
+<text x="630" y="256.5" class="t t-xs t-m" text-anchor="middle">COMMIT</text>
+<line x1="650" y1="235" x2="830" y2="120" class="ln s-enl" marker-end="url(#f112-enl)"/>
+<text x="760" y="181.5" class="t t-xs t-m" text-anchor="middle">ack</text>
+<line x1="680" y1="345" x2="830" y2="120" class="ln s-enl" marker-end="url(#f112-enl)"/>
+<text x="800" y="216.5" class="t t-xs t-m" text-anchor="middle">ack</text>
+<text x="500" y="95" class="t t-xs t-b" text-anchor="middle" style="fill:var(--good)">punto sin retorno: la decisión ya está en el disco</text>
+<text x="880" y="430" class="t t-xs t-m" text-anchor="end">tiempo →</text>
+</svg></div><figcaption><b>La confirmación en dos fases, sin fallas.</b> Tres líneas de tiempo: el coordinador, la partición A y la partición B. ① El coordinador anota <code>BEGIN</code> y envía <code>PREPARE</code>. ② Cada partición toma su cerrojo, anota <code>PREPARADO</code> y vota sí. ③ El coordinador recibe los dos sí, anota <code>COMMIT</code> (el punto sin retorno) y lo envía. ④ Cada partición aplica, suelta el cerrojo y responde <code>ack</code>; el coordinador anota <code>END</code>. Entre <code>PREPARADO</code> y <code>COMMIT</code> cada partición está en su <b>zona de duda</b> (<i>in-doubt window</i>), marcada en rojo.</figcaption></figure><div class="prose"><p>La zona de duda es el precio del protocolo: entre que un participante vota «sí» y que recibe la decisión, <b>no puede decidir nada por sí mismo</b> y conserva el cerrojo. Con la red sana dura unos pocos RTT (<i>round-trip time</i>, tiempo de ida y vuelta; en Nube Ejemplo, 0,5 ms cada uno) más el tiempo de las escrituras al disco, y nadie lo nota. El problema aparece cuando algo falla justo ahí.</p><p>Primero, la seguridad (<i>safety</i>: nunca pasa algo malo, aquí que dos participantes decidan distinto). El protocolo cumple acuerdo y validez, y la demostración cabe en pocas líneas.</p></div><div class="enunciado enunciado-teorema" id="c11-2pc-seguro"><p class="enunciado-t"><b>Teorema 11.2</b> <span class="nombre">(2PC es seguro)</span></p><p>En 2PC, aunque se caigan el coordinador y los participantes y se reinicien leyendo sus registros, dos participantes nunca deciden distinto, y nadie confirma si algún participante votó «no».</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c11-2pc-seguro">Teorema 11.2</a></summary><p>El coordinador anota una sola decisión en su registro, antes de enviarla, y esa anotación no cambia. Cada participante decide únicamente lo que el coordinador anotó, ya sea porque se lo envió o porque lo consulta al reiniciarse. Como todos obedecen la misma anotación, no pueden decidir distinto: acuerdo. Para la validez, el coordinador solo anota <code>COMMIT</code> después de recibir un «sí» de cada participante; un participante que votó «no» ya abortó por su cuenta, y el coordinador, que no recibió su «sí», no puede anotar <code>COMMIT</code>. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>Y ahora, la vivacidad (<i>liveness</i>: algo bueno termina por pasar, aquí que todos decidan), que es donde 2PC falla. Supón que el coordinador recibe los dos «sí» y se cae <b>antes de anotar su decisión</b>. A y B están preparados, con sus cerrojos tomados, y nadie les dice nada. ¿Pueden decidir solos?</p></div><div class="enunciado enunciado-teorema" id="c11-2pc-bloqueo"><p class="enunciado-t"><b>Teorema 11.3</b> <span class="nombre">(2PC puede bloquearse)</span></p><p>Si el coordinador se cae tras los votos y un participante preparado no puede comunicarse con ningún participante que conozca la decisión, ese participante <b>no puede decidir</b> sin arriesgar el acuerdo.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c11-2pc-bloqueo">Teorema 11.3</a></summary><p>Sea A un participante preparado, con la historia local «voté sí; no he recibido nada». Considera dos ejecuciones. En la primera, B también votó «sí», el coordinador anotó <code>COMMIT</code>, avisó a B, B confirmó y luego todos menos A se cayeron. En la segunda, B votó «no» y abortó, y el coordinador se cayó antes de avisar a A. Desde A, las dos ejecuciones son indistinguibles: su historia local es idéntica. Pero la decisión correcta es confirmar en la primera y abortar en la segunda. Si A confirma, rompe el acuerdo en la segunda; si aborta, lo rompe en la primera. Solo le queda esperar. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>El laboratorio lo muestra con el reloj en marcha: elige la falla y mira cómo, mientras el coordinador no vuelve, los cerrojos de <code>puntos:2</code> y <code>puntos:15</code> siguen tomados y las demás peticiones se acumulan.</p></div><figure class="fig fig-flujo" id="11-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="El bloqueo de la confirmación en dos fases. El coordinador recibe los dos votos sí y se cae antes de anotar su decisión y enviarla. La partición A y la partición B quedan PREPARADAS, con los cerrojos de puntos:2 y puntos:15 tomados, y no pueden decidir solas: si una abortara, quizá el coordinador ya había decidido COMMIT; si confirmara, quizá la otra había votado no. Abajo, el protocolo de terminación cooperativa: la partición que está preparada le pregunta a la otra. Si la otra no votó o ya abortó, aborta; si ya confirmó, confirma; si también está preparada, siguen las dos bloqueadas." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f113-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f113-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f113-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f113-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f113-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f113-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f113-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">2PC SE BLOQUEA SI EL COORDINADOR SE CAE TRAS LOS VOTOS</text>
+<text x="20" y="106" class="t t-s t-b" text-anchor="start">Coordinador</text>
+<text x="20" y="120" class="t t-xs t-m" text-anchor="start"></text>
+<line x1="140" y1="110" x2="880" y2="110" class="vida"/>
+<text x="20" y="196" class="t t-s t-b" text-anchor="start">Partición A</text>
+<text x="20" y="210" class="t t-xs t-m" text-anchor="start">n2 · puntos:2</text>
+<line x1="140" y1="200" x2="880" y2="200" class="vida"/>
+<text x="20" y="286" class="t t-s t-b" text-anchor="start">Partición B</text>
+<text x="20" y="300" class="t t-xs t-m" text-anchor="start">n1 · puntos:15</text>
+<line x1="140" y1="290" x2="880" y2="290" class="vida"/>
+<circle cx="150" cy="110" r="6" class="c-red"/>
+<text x="150" y="98" class="t t-xs t-b" text-anchor="middle">BEGIN</text>
+<circle cx="290" cy="200" r="6" class="c-red"/>
+<text x="290" y="220" class="t t-xs t-b" text-anchor="middle">PREPARADO</text>
+<circle cx="320" cy="290" r="6" class="c-red"/>
+<text x="320" y="310" class="t t-xs t-b" text-anchor="middle">PREPARADO</text>
+<circle cx="470" cy="110" r="6" class="c-red"/>
+<text x="470" y="98" class="t t-xs t-b" text-anchor="middle">recibe sí, sí</text>
+<path d="M551 101L569 119M569 101L551 119" class="ln" style="stroke:var(--warm);stroke-width:2.4"/>
+<text x="560" y="94" class="t t-xs t-b" text-anchor="middle">se cae</text>
+<line x1="150" y1="110" x2="290" y2="200" class="ln s-tra" marker-end="url(#f113-tra)"/>
+<text x="205" y="149" class="t t-xs t-m" text-anchor="middle">PREPARE</text>
+<line x1="150" y1="110" x2="320" y2="290" class="ln s-tra" marker-end="url(#f113-tra)"/>
+<text x="260" y="219" class="t t-xs t-m" text-anchor="middle">PREPARE</text>
+<line x1="290" y1="200" x2="470" y2="110" class="ln s-enl" marker-end="url(#f113-enl)"/>
+<text x="385" y="149" class="t t-xs t-m" text-anchor="middle">sí</text>
+<line x1="320" y1="290" x2="470" y2="110" class="ln s-enl" marker-end="url(#f113-enl)"/>
+<text x="430" y="174" class="t t-xs t-m" text-anchor="middle">sí</text>
+<rect x="282" y="182" width="570" height="36" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm);opacity:.55"/>
+<rect x="312" y="272" width="540" height="36" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm);opacity:.55"/>
+<text x="640" y="204" class="t t-xs t-b" text-anchor="middle">esperando…  cerrojo de puntos:2 tomado</text>
+<text x="640" y="294" class="t t-xs t-b" text-anchor="middle">esperando…  cerrojo de puntos:15 tomado</text>
+<text x="640" y="138" class="t t-xs t-m" text-anchor="middle">las demás peticiones sobre esas claves se acumulan</text>
+<rect x="60" y="335" width="780" height="115" rx="8" class="caja"/>
+<text x="450" y="355" class="t t-s t-b" text-anchor="middle">Terminación cooperativa: la partición X preparada le pregunta a la otra, Y, en qué estado está</text>
+<text x="90" y="380" class="t t-s" text-anchor="start">Y no llegó a votar, o ya abortó</text>
+<text x="330" y="380" class="t t-s t-b" text-anchor="middle">→</text>
+<text x="350" y="380" class="t t-s" text-anchor="start">X aborta</text>
+<text x="90" y="402" class="t t-s" text-anchor="start">Y ya confirmó</text>
+<text x="330" y="402" class="t t-s t-b" text-anchor="middle">→</text>
+<text x="350" y="402" class="t t-s" text-anchor="start">X confirma</text>
+<text x="90" y="424" class="t t-s" text-anchor="start">Y también está preparada</text>
+<text x="330" y="424" class="t t-s t-b" text-anchor="middle">→</text>
+<text x="350" y="424" class="t t-s t-b" text-anchor="start">ninguna puede decidir: siguen bloqueadas hasta que vuelva el coordinador</text>
+<text x="880" y="465" class="t t-xs t-m" text-anchor="end">tiempo →</text>
+</svg></div><figcaption><b>El bloqueo de 2PC.</b> El coordinador recibe los dos votos sí y se cae antes de decidir. A y B quedan preparadas, con los cerrojos de <code>puntos:2</code> y <code>puntos:15</code> tomados, esperando. Abajo, el protocolo de terminación cooperativa: la partición preparada le pregunta a la otra. Si la otra no votó o ya abortó, aborta; si ya confirmó, confirma; si también está preparada, las dos siguen bloqueadas.</figcaption></figure><div class="lab" id="11-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>2PC animado: apaga el coordinador después de preparar y mira cómo los participantes quedan bloqueados con los cerrojos tomados</h3></div><p class="hint">Con la falla «Ninguna» avanza con «Paso» hasta el final: 254 y 359, suman 613. Reinicia y elige que el coordinador se caiga tras recibir los votos; cuando A y B estén preparadas, pulsa «Esperar 10 s» varias veces y mira crecer las peticiones que esperan. Prueba «Que A y B se consulten»: las dos preparadas no logran decidir. Pulsa «Reiniciar el nodo caído»: el coordinador no tenía decisión anotada y aborta, y quedan 354 y 259. Después prueba el caso en que el coordinador decide COMMIT y avisa solo a A: ahora la consulta sí resuelve, porque A ya confirmó. Y con 400 puntos, A vota que no y todo se aborta.</p><style>
+[id="11-lab-1"] .c11l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="11-lab-1"] .c11l1-pan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
+[id="11-lab-1"] .c11l1-c{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);min-width:0}
+[id="11-lab-1"] .c11l1-c h4{margin:0 0 4px;font:700 .76rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="11-lab-1"] .c11l1-c.caido{border-style:dashed;border-color:var(--warm);opacity:.8}
+[id="11-lab-1"] .c11l1-c.bloq{border-color:var(--warm);background:var(--warm-soft)}
+[id="11-lab-1"] .c11l1-c.listo{border-color:var(--good)}
+[id="11-lab-1"] .c11l1-v{font:500 .84rem var(--f-mono);margin:2px 0}
+[id="11-lab-1"] .c11l1-v b{font-weight:700}
+[id="11-lab-1"] .c11l1-reg{margin:4px 0 0;padding:0;list-style:none;font:500 .78rem var(--f-mono);color:var(--muted)}
+[id="11-lab-1"] .c11l1-reg li{border-top:1px solid var(--line);padding:1px 0}
+[id="11-lab-1"] .c11l1-caja{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="11-lab-1"] svg.c11l1-g{display:block;height:auto;font-family:var(--f-display)}
+[id="11-lab-1"] .c11l1-g .vida{stroke:var(--line);stroke-width:1.4;stroke-dasharray:3 5}
+[id="11-lab-1"] .c11l1-g .ln{fill:none;stroke:var(--accent);stroke-width:1.6}
+[id="11-lab-1"] .c11l1-g .ln.perd{stroke:var(--warm);stroke-dasharray:4 3}
+[id="11-lab-1"] .c11l1-g .ln.vuelo{stroke:var(--muted);stroke-dasharray:2 4}
+[id="11-lab-1"] .c11l1-g .pt{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6}
+[id="11-lab-1"] .c11l1-g .pt.ok{fill:var(--good-soft);stroke:var(--good)}
+[id="11-lab-1"] .c11l1-g .pt.mal{fill:var(--warm-soft);stroke:var(--warm)}
+[id="11-lab-1"] .c11l1-g text{fill:var(--ink);font-size:10px}
+[id="11-lab-1"] .c11l1-g text.nom{font-size:11px;font-weight:700}
+[id="11-lab-1"] .c11l1-g text.m{fill:var(--muted);paint-order:stroke;stroke:var(--card);stroke-width:3px}
+[id="11-lab-1"] .c11l1-g text.x{fill:var(--warm);font-size:15px;font-weight:700}
+</style>
+<div class="opciones">
+  <label>Cuántos puntos regala Simón
+    <select id="c11l1-monto">
+      <option value="100" selected>100 puntos (le alcanzan)</option>
+      <option value="400">400 puntos (solo tiene 354)</option>
+    </select>
+  </label>
+  <label>Qué falla
+    <select id="c11l1-falla">
+      <option value="ninguna" selected>Ninguna</option>
+      <option value="antes">El coordinador se cae antes de enviar PREPARE</option>
+      <option value="tras-votos">El coordinador se cae tras recibir los votos, antes de decidir</option>
+      <option value="tras-decidir">El coordinador decide COMMIT y se cae tras avisar solo a A</option>
+      <option value="part">El participante B se cae tras votar sí</option>
+    </select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Control de la simulación">
+  <button type="button" class="primary" id="c11l1-sig">Paso</button>
+  <button type="button" id="c11l1-rest">Reiniciar el nodo caído</button>
+  <button type="button" id="c11l1-cons">Que A y B se consulten</button>
+  <button type="button" id="c11l1-esp">Esperar 10 s</button>
+  <button type="button" id="c11l1-rs">Reiniciar</button>
+</div>
+<span class="c11l1-rot">Diagrama espacio-tiempo (el tiempo corre hacia la derecha)</span>
+<div class="c11l1-caja" id="c11l1-caja"></div>
+<div class="c11l1-pan" aria-live="off">
+  <div class="c11l1-c" id="c11l1-C"></div>
+  <div class="c11l1-c" id="c11l1-A"></div>
+  <div class="c11l1-c" id="c11l1-B"></div>
+</div>
+<div class="readout texto" id="c11l1-out" aria-live="polite"><span>Pulsa «Paso».</span></div>
+<p class="hint">Simulador de eventos discretos en JavaScript, sin red. Cada «Paso» ejecuta una acción. El participante que vota sí escribe PREPARADO en su registro y conserva el cerrojo de su clave hasta saber la decisión. El coordinador anota su decisión en su registro antes de enviarla. «Esperar 10 s» supone que llega una petición por segundo a esas claves y que cada una espera mientras haya un cerrojo tomado.</p></div><div class="prose"><p>Los participantes se pueden ayudar entre sí con la <b>terminación cooperativa</b> (<i>cooperative termination protocol</i>) del diagrama, y funciona a veces: si B ya confirmó, A aprende la decisión de B. Pero con los dos preparados, o con el otro caído, el teorema sigue valiendo. La salida honesta es esperar al coordinador, que al reiniciarse lee su registro: si encuentra <code>COMMIT</code>, lo reenvía; si no encuentra decisión, puede abortar (es la idea del «aborto presumido», <i>presumed abort</i>, una optimización de 2PC de la familia de R\*). El coordinador, entonces, <b>debe poder volver</b>, con su registro intacto.</p><p>Mientras tanto hay un costo concreto: los cerrojos. Una transferencia bloqueada deja inutilizable la cuenta de Simón y la de Cecilia para quien las toque, y quienes esperan retienen a su vez otros recursos: el interbloqueo (<i>deadlock</i>) en cadena de los <a href="https://aaramirez.github.io/sistemas-operativos/08-interbloqueos.html" target="_blank" rel="noopener">sistemas operativos</a>, pero provocado por una caída. Por eso las bases de datos que ofrecen 2PC advierten contra dejar transacciones preparadas: PostgreSQL tiene <code>PREPARE TRANSACTION</code> y <code>COMMIT PREPARED</code>, y su documentación recuerda que una transacción preparada olvidada retiene cerrojos y estorba a la limpieza interna hasta que alguien la resuelva. El estándar XA (<i>X/Open XA</i>, del consorcio X/Open que lo definió), con el que los servidores de aplicaciones coordinan varias bases, es 2PC.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>2PC con procesos: un coordinador que se cae y dos participantes que se quedan preparados</h3></div><p>Vas a correr, en tu propio computador, un coordinador y dos participantes (A para <code>puntos:2</code> y B para <code>puntos:15</code>) como procesos de Python que se hablan por colas. El coordinador escribe su registro en el archivo <code>coordinador.log</code>, y un parámetro le dice cuándo caerse. Los participantes solo <b>imprimen</b> que anotan <code>PREPARADO</code>: su registro está simulado y no se guarda en ningún archivo. Necesitas Python 3.9 o más reciente. Primero crea la carpeta de las prácticas del curso, con su entorno virtual:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>New-Item -ItemType Directory -Force $HOME\distribuidos | Out-Null</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Set-Location $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>mkdir -p ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda este programa como <code>dospc.py</code> en esa carpeta:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import json</span>
+<span class="ln">import multiprocessing as mp</span>
+<span class="ln">import os</span>
+<span class="ln">import queue</span>
+<span class="ln">import sys</span>
+<span class="ln">import time</span>
+<span class="ln"></span>
+<span class="ln">REGISTRO = 'coordinador.log'</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def participante(nombre, clave, saldo, entrada, salida):</span>
+<span class="ln">    estado, nuevo, desde = 'inicial', saldo, 0.0</span>
+<span class="ln">    while estado in ('inicial', 'preparado'):</span>
+<span class="ln">        try:</span>
+<span class="ln">            msg = entrada.get(timeout=1)</span>
+<span class="ln">        except queue.Empty:</span>
+<span class="ln">            if estado == 'preparado':</span>
+<span class="ln">                espera = time.time() - desde</span>
+<span class="ln">                print(f'  {nombre}: PREPARADO, con el cerrojo de {clave}, esperando hace {espera:.0f} s', flush=True)</span>
+<span class="ln">            continue</span>
+<span class="ln">        if msg[0] == 'PREPARE':</span>
+<span class="ln">            if saldo + msg[1] &lt; 0:</span>
+<span class="ln">                estado = 'abortado'</span>
+<span class="ln">                print(f'{nombre}: voto NO (saldo {saldo}, cambio {msg[1]:+d})', flush=True)</span>
+<span class="ln">                salida.put((nombre, 'no'))</span>
+<span class="ln">            else:</span>
+<span class="ln">                estado, nuevo, desde = 'preparado', saldo + msg[1], time.time()</span>
+<span class="ln">                print(f'{nombre}: tomo el cerrojo de {clave}, anoto PREPARADO y voto SI', flush=True)</span>
+<span class="ln">                salida.put((nombre, 'si'))</span>
+<span class="ln">        elif msg[0] == 'COMMIT':</span>
+<span class="ln">            saldo, estado = nuevo, 'confirmado'</span>
+<span class="ln">        elif msg[0] == 'ABORT':</span>
+<span class="ln">            estado = 'abortado'</span>
+<span class="ln">    print(f'{nombre}: {estado.upper()}, suelto el cerrojo; {clave} = {saldo}', flush=True)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def anotar(evento):</span>
+<span class="ln">    with open(REGISTRO, 'a') as f:</span>
+<span class="ln">        f.write(json.dumps(evento) + '\n')</span>
+<span class="ln">        f.flush()</span>
+<span class="ln">        os.fsync(f.fileno())</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def coordinador(modo, monto, a, b, votos):</span>
+<span class="ln">    if modo != 'reinicio':</span>
+<span class="ln">        anotar({'evento': 'inicio'})</span>
+<span class="ln">        print('coordinador: envio PREPARE a A y a B', flush=True)</span>
+<span class="ln">        a.put(('PREPARE', -monto))</span>
+<span class="ln">        b.put(('PREPARE', +monto))</span>
+<span class="ln">        v = dict(votos.get() for _ in range(2))</span>
+<span class="ln">        print('coordinador: votos', v, flush=True)</span>
+<span class="ln">        if modo in ('antes', 'perdido'):</span>
+<span class="ln">            print('coordinador: ME CAIGO antes de decidir', flush=True)</span>
+<span class="ln">            os._exit(1)</span>
+<span class="ln">        decision = 'COMMIT' if all(x == 'si' for x in v.values()) else 'ABORT'</span>
+<span class="ln">        anotar({'evento': 'decision', 'valor': decision})</span>
+<span class="ln">        print('coordinador: decido', decision, 'y lo anoto en mi registro', flush=True)</span>
+<span class="ln">        a.put((decision,))</span>
+<span class="ln">        if modo == 'despues':</span>
+<span class="ln">            print('coordinador: ME CAIGO despues de avisar solo a A', flush=True)</span>
+<span class="ln">            os._exit(1)</span>
+<span class="ln">        b.put((decision,))</span>
+<span class="ln">    else:  # el coordinador vuelve a leer su registro</span>
+<span class="ln">        eventos = [json.loads(x) for x in open(REGISTRO)]</span>
+<span class="ln">        dec = [e['valor'] for e in eventos if e['evento'] == 'decision']</span>
+<span class="ln">        decision = dec[0] if dec else 'ABORT'</span>
+<span class="ln">        print('coordinador (reiniciado): en mi registro la decision es', decision if dec else 'ninguna, asi que ABORT', flush=True)</span>
+<span class="ln">        anotar({'evento': 'decision', 'valor': decision})</span>
+<span class="ln">        a.put((decision,))</span>
+<span class="ln">        b.put((decision,))</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == '__main__':</span>
+<span class="ln">    modo = sys.argv[1] if len(sys.argv) &gt; 1 else 'normal'</span>
+<span class="ln">    monto = 400 if modo == 'rechazo' else 100</span>
+<span class="ln">    if os.path.exists(REGISTRO):</span>
+<span class="ln">        os.remove(REGISTRO)</span>
+<span class="ln">    a, b, votos = mp.Queue(), mp.Queue(), mp.Queue()</span>
+<span class="ln">    pa = mp.Process(target=participante, args=('A', 'puntos:2', 354, a, votos))</span>
+<span class="ln">    pb = mp.Process(target=participante, args=('B', 'puntos:15', 259, b, votos))</span>
+<span class="ln">    pa.start()</span>
+<span class="ln">    pb.start()</span>
+<span class="ln">    c = mp.Process(target=coordinador, args=(modo, monto, a, b, votos))</span>
+<span class="ln">    c.start()</span>
+<span class="ln">    c.join()</span>
+<span class="ln">    if c.exitcode != 0:</span>
+<span class="ln">        if modo == 'perdido':</span>
+<span class="ln">            time.sleep(5)</span>
+<span class="ln">            print('operador: el coordinador no vuelve nunca; A y B siguen con sus cerrojos', flush=True)</span>
+<span class="ln">            pa.terminate()</span>
+<span class="ln">            pb.terminate()</span>
+<span class="ln">        else:</span>
+<span class="ln">            time.sleep(4)</span>
+<span class="ln">            print('operador: reinicio el coordinador', flush=True)</span>
+<span class="ln">            c2 = mp.Process(target=coordinador, args=('reinicio', monto, a, b, votos))</span>
+<span class="ln">            c2.start()</span>
+<span class="ln">            c2.join()</span>
+<span class="ln">    pa.join(10)</span>
+<span class="ln">    pb.join(10)</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 99 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Corre los cinco casos, uno por uno:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python dospc.py normal</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python dospc.py rechazo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python dospc.py antes</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python dospc.py despues</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python dospc.py perdido</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> en <code>normal</code>, los dos votan sí, el coordinador anota <code>COMMIT</code> y terminan con <code>puntos:2 = 254</code> y <code>puntos:15 = 359</code>. En <code>rechazo</code> (400 puntos) A vota no y todo se aborta con 354 y 259. En <code>antes</code> el coordinador se cae después de los votos: cada segundo A y B repiten que siguen PREPARADOS con su cerrojo; a los cuatro segundos el «operador» reinicia al coordinador, que no encuentra decisión en <code>coordinador.log</code> y aborta. En <code>despues</code> el coordinador ya había anotado <code>COMMIT</code> y avisó solo a A: B espera, y al volver el coordinador lee <code>COMMIT</code> en su registro y se lo reenvía; B termina en 359. En <code>perdido</code> el coordinador no vuelve y los participantes seguirían esperando para siempre: eso es el bloqueo. Para que la práctica termine, a los cinco segundos el «operador» corta la espera y apaga a A y B. El orden exacto de las líneas de A y B puede cambiar de una corrida a otra.</p></div></section>
+<section><h2>Confirmación en tres fases y por qué casi no se usa</h2><div class="prose"><p>Si el problema es que «preparado» está al lado de «confirmado» y de «abortado», se puede insertar un estado intermedio. Dale Skeen propuso en 1981 la <b>confirmación en tres fases</b> (<i>three-phase commit</i>, 3PC): después de que todos votan «sí», el coordinador no manda <code>COMMIT</code> sino <code>PRECOMMIT</code>, y solo cuando todos lo confirman manda <code>COMMIT</code>. El estado <code>precommit</code> solo se alcanza si <b>todos</b> votaron «sí»: ya nadie puede vetar. Con eso, si el coordinador se cae, los participantes pueden elegir un coordinador nuevo y decidir con una regla simple: si alguien está en <code>precommit</code> (o más adelante), todos confirman; si nadie lo está, todos abortan. Ningún estado toca a la vez a «confirmado» y a «abortado»: el bloqueo desaparece y se alcanza la terminación fuerte, porque todo participante que no se caiga decide sin esperar a nadie.</p></div><figure class="fig fig-flujo" id="11-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 480" style="min-width:760px" role="img" aria-label="Los mensajes de la confirmación en tres fases, sin fallas. Tres líneas de tiempo: la partición A arriba, el coordinador en medio y la partición B abajo. Uno: el coordinador envía PREPARE a las dos particiones. Dos: cada partición anota PREPARADO y responde que sí. Tres: con todos los sí, el coordinador envía PRECOMMIT. Cuatro: cada partición pasa a precommit y responde ack. Cinco: con todos los ack, el coordinador anota COMMIT, que es el punto sin retorno, y lo envía. Seis: cada partición confirma y responde ack. Una franja de color marca el estado de cada partición: preparado, donde si el coordinador cae el resto aborta, y precommit, donde si cae el resto confirma." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f114-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f114-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f114-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f114-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f114-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f114-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f114-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CONFIRMACIÓN EN TRES FASES (3PC): LOS MENSAJES</text>
+<rect x="145" y="46" width="210" height="22" rx="4" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="250.0" y="61" class="t t-s t-b" text-anchor="middle">Fase 1: votación</text>
+<rect x="360" y="46" width="190" height="22" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="455.0" y="61" class="t t-s t-b" text-anchor="middle">Fase 2: precommit</text>
+<rect x="555" y="46" width="305" height="22" rx="4" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="707.5" y="61" class="t t-s t-b" text-anchor="middle">Fase 3: decisión</text>
+<text x="20" y="126" class="t t-s t-b" text-anchor="start">Partición A</text>
+<text x="20" y="140" class="t t-xs t-m" text-anchor="start">n2 · puntos:2</text>
+<line x1="140" y1="130" x2="880" y2="130" class="vida"/>
+<text x="20" y="246" class="t t-s t-b" text-anchor="start">Coordinador</text>
+<text x="20" y="260" class="t t-xs t-m" text-anchor="start"></text>
+<line x1="140" y1="250" x2="880" y2="250" class="vida"/>
+<text x="20" y="366" class="t t-s t-b" text-anchor="start">Partición B</text>
+<text x="20" y="380" class="t t-xs t-m" text-anchor="start">n1 · puntos:15</text>
+<line x1="140" y1="370" x2="880" y2="370" class="vida"/>
+<rect x="242" y="112" width="200" height="36" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm);opacity:.55"/>
+<rect x="442" y="112" width="200" height="36" rx="8" class="caja" style="fill:var(--accent-soft);stroke:var(--accent);opacity:.55"/>
+<text x="360" y="143" class="t t-xs t-m" text-anchor="middle">preparado</text>
+<text x="550" y="143" class="t t-xs t-m" text-anchor="middle">precommit</text>
+<rect x="242" y="352" width="200" height="36" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm);opacity:.55"/>
+<rect x="442" y="352" width="200" height="36" rx="8" class="caja" style="fill:var(--accent-soft);stroke:var(--accent);opacity:.55"/>
+<text x="360" y="383" class="t t-xs t-m" text-anchor="middle">preparado</text>
+<text x="550" y="383" class="t t-xs t-m" text-anchor="middle">precommit</text>
+<circle cx="150" cy="250" r="6" class="c-red"/>
+<circle cx="350" cy="250" r="6" class="c-red"/>
+<circle cx="550" cy="250" r="6" class="c-red"/>
+<circle cx="750" cy="250" r="6" class="c-red"/>
+<circle cx="550" cy="250" r="6" class="c-tra" style="stroke-width:3"/>
+<circle cx="250" cy="130" r="6" class="c-red"/>
+<text x="250" y="106" class="t t-xs t-b" text-anchor="middle">PREPARADO</text>
+<circle cx="450" cy="130" r="6" class="c-red"/>
+<text x="450" y="106" class="t t-xs t-b" text-anchor="middle">PRECOMMIT</text>
+<circle cx="650" cy="130" r="6" class="c-enl"/>
+<text x="650" y="106" class="t t-xs t-b" text-anchor="middle">COMMIT</text>
+<circle cx="250" cy="370" r="6" class="c-red"/>
+<text x="250" y="396" class="t t-xs t-b" text-anchor="middle">PREPARADO</text>
+<circle cx="450" cy="370" r="6" class="c-red"/>
+<text x="450" y="396" class="t t-xs t-b" text-anchor="middle">PRECOMMIT</text>
+<circle cx="650" cy="370" r="6" class="c-enl"/>
+<text x="650" y="396" class="t t-xs t-b" text-anchor="middle">COMMIT</text>
+<line x1="150" y1="250" x2="250" y2="130" class="ln s-tra" marker-end="url(#f114-tra)"/>
+<text x="193.0" y="194.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">① PREPARE</text>
+<line x1="150" y1="250" x2="250" y2="370" class="ln s-tra" marker-end="url(#f114-tra)"/>
+<text x="193.0" y="314.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">① PREPARE</text>
+<line x1="250" y1="130" x2="350" y2="250" class="ln s-enl" marker-end="url(#f114-enl)"/>
+<text x="293.0" y="194.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">② sí</text>
+<line x1="250" y1="370" x2="350" y2="250" class="ln s-enl" marker-end="url(#f114-enl)"/>
+<text x="293.0" y="314.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">② sí</text>
+<line x1="350" y1="250" x2="450" y2="130" class="ln s-tra" marker-end="url(#f114-tra)"/>
+<text x="393.0" y="194.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">③ PRECOMMIT</text>
+<line x1="350" y1="250" x2="450" y2="370" class="ln s-tra" marker-end="url(#f114-tra)"/>
+<text x="393.0" y="314.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">③ PRECOMMIT</text>
+<line x1="450" y1="130" x2="550" y2="250" class="ln s-enl" marker-end="url(#f114-enl)"/>
+<text x="493.0" y="194.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">④ ack</text>
+<line x1="450" y1="370" x2="550" y2="250" class="ln s-enl" marker-end="url(#f114-enl)"/>
+<text x="493.0" y="314.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">④ ack</text>
+<line x1="550" y1="250" x2="650" y2="130" class="ln s-tra" marker-end="url(#f114-tra)"/>
+<text x="593.0" y="194.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">⑤ COMMIT</text>
+<line x1="550" y1="250" x2="650" y2="370" class="ln s-tra" marker-end="url(#f114-tra)"/>
+<text x="593.0" y="314.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">⑤ COMMIT</text>
+<line x1="650" y1="130" x2="750" y2="250" class="ln s-enl" marker-end="url(#f114-enl)"/>
+<text x="693.0" y="194.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">⑥ ack</text>
+<line x1="650" y1="370" x2="750" y2="250" class="ln s-enl" marker-end="url(#f114-enl)"/>
+<text x="693.0" y="314.0" class="t t-xs t-m" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">⑥ ack</text>
+<rect x="145" y="428" width="16" height="12" rx="3" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="167" y="438" class="t t-xs t-m" text-anchor="start">preparado: si cae el coordinador, el resto aborta</text>
+<rect x="470" y="428" width="16" height="12" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="492" y="438" class="t t-xs t-m" text-anchor="start">precommit: si cae, el resto confirma</text>
+<text x="145" y="462" class="t t-xs t-b" text-anchor="start" style="fill:var(--good)">En ⑤ el coordinador anota COMMIT en el disco: punto sin retorno</text>
+<text x="880" y="462" class="t t-xs t-m" text-anchor="end">tiempo →</text>
+</svg></div><figcaption><b>Los mensajes de 3PC, sin fallas.</b> Tres líneas de tiempo: la partición A arriba, el coordinador en medio y la partición B abajo. ① <code>PREPARE</code>. ② Cada partición responde su voto, aquí sí. ③ Con todos los sí, el coordinador envía <code>PRECOMMIT</code>: «todos votaron sí, prepárate para confirmar». ④ Cada partición responde <code>ack</code>. ⑤ Con todos los <code>ack</code>, el coordinador envía <code>COMMIT</code>. ⑥ Cada partición confirma y responde <code>ack</code>. Las franjas de color de las particiones marcan el estado: <code>preparado</code> (si el coordinador cae aquí, el resto aborta) y <code>precommit</code> (si cae aquí, el resto confirma). Es la ronda extra, de dos mensajes por participante, que 2PC no tiene.</figcaption></figure><figure class="fig fig-esquema" id="11-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 460" style="min-width:760px" role="img" aria-label="Máquinas de estados de un participante. Arriba, en 2PC: inicial, preparado, confirmado y abortado; el estado preparado es vecino de confirmado y de abortado, así que quien está en él no puede deducir la decisión si el coordinador cae. En medio, en 3PC: inicial, preparado, precommit, confirmado y abortado; el precommit solo se alcanza si todos votaron sí, y ningún estado es vecino a la vez de confirmado y de abortado. Abajo, el fallo de 3PC con una partición de red: el grupo que contiene a un participante en precommit confirma y el otro grupo, donde todos están solo preparados, aborta, con lo que las dos mitades deciden distinto." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f115-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f115-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f115-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f115-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f115-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f115-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f115-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CONFIRMACIÓN EN TRES FASES (3PC): UN ESTADO MÁS</text>
+<text x="20" y="52" class="t t-s t-b" text-anchor="start">2PC, un participante</text>
+<rect x="80" y="66" width="110" height="36" rx="18" class="caja"/>
+<text x="135" y="88" class="t t-s t-b" text-anchor="middle">inicial</text>
+<rect x="290" y="66" width="110" height="36" rx="18" class="c-tra"/>
+<text x="345" y="88" class="t t-s t-b" text-anchor="middle">preparado</text>
+<rect x="520" y="50" width="120" height="36" rx="18" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="580" y="72" class="t t-s t-b" text-anchor="middle">confirmado</text>
+<rect x="520" y="98" width="120" height="36" rx="18" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="580" y="120" class="t t-s t-b" text-anchor="middle">abortado</text>
+<line x1="190" y1="84" x2="288" y2="84" class="ln" marker-end="url(#f115-m)"/>
+<text x="240" y="78" class="t t-xs t-m" text-anchor="middle">vota sí</text>
+<line x1="400" y1="76" x2="518" y2="68" class="ln" marker-end="url(#f115-m)"/>
+<line x1="400" y1="92" x2="518" y2="116" class="ln" marker-end="url(#f115-m)"/>
+<text x="700" y="90" class="t t-xs t-m" text-anchor="start">preparado toca a los dos finales:</text>
+<text x="700" y="104" class="t t-xs t-m" text-anchor="start">no puede deducir qué se decidió</text>
+<line x1="20" y1="160" x2="880" y2="160" class="ln ln-d"/>
+<text x="20" y="188" class="t t-s t-b" text-anchor="start">3PC, un participante</text>
+<rect x="60" y="200" width="90" height="36" rx="18" class="caja"/>
+<text x="105" y="222" class="t t-s t-b" text-anchor="middle">inicial</text>
+<rect x="200" y="200" width="110" height="36" rx="18" class="c-tra"/>
+<text x="255" y="222" class="t t-s t-b" text-anchor="middle">preparado</text>
+<rect x="370" y="200" width="110" height="36" rx="18" class="c-red"/>
+<text x="425" y="222" class="t t-s t-b" text-anchor="middle">precommit</text>
+<rect x="560" y="184" width="120" height="36" rx="18" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="620" y="206" class="t t-s t-b" text-anchor="middle">confirmado</text>
+<rect x="560" y="232" width="120" height="36" rx="18" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="620" y="254" class="t t-s t-b" text-anchor="middle">abortado</text>
+<line x1="150" y1="218" x2="198" y2="218" class="ln" marker-end="url(#f115-m)"/>
+<line x1="310" y1="218" x2="368" y2="218" class="ln" marker-end="url(#f115-m)"/>
+<text x="339" y="212" class="t t-xs t-m" text-anchor="middle">todos sí</text>
+<line x1="480" y1="214" x2="558" y2="202" class="ln" marker-end="url(#f115-m)"/>
+<line x1="255" y1="236" x2="558" y2="250" class="ln" marker-end="url(#f115-m)"/>
+<text x="700" y="214" class="t t-xs t-m" text-anchor="start">precommit: solo si todos votaron sí;</text>
+<text x="700" y="228" class="t t-xs t-m" text-anchor="start">ningún estado toca los dos finales</text>
+<line x1="20" y1="290" x2="880" y2="290" class="ln ln-d"/>
+<text x="20" y="316" class="t t-s t-b" text-anchor="start">Con una partición de red, 3PC deja de ser seguro</text>
+<rect x="60" y="330" width="330" height="100" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="225" y="361.5" class="t t-s t-b" text-anchor="middle">Mitad 1</text>
+<text x="225" y="376.5" class="t t-s t-m" text-anchor="middle">incluye a un participante en precommit</text>
+<text x="225" y="391.5" class="t t-s t-m" text-anchor="middle">deduce que todos votaron sí</text>
+<text x="225" y="406.5" class="t t-s t-m" text-anchor="middle">CONFIRMA</text>
+<rect x="510" y="330" width="330" height="100" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="675" y="361.5" class="t t-s t-b" text-anchor="middle">Mitad 2</text>
+<text x="675" y="376.5" class="t t-s t-m" text-anchor="middle">todos están solo preparados</text>
+<text x="675" y="391.5" class="t t-s t-m" text-anchor="middle">ninguno sabe si hubo precommit</text>
+<text x="675" y="406.5" class="t t-s t-m" text-anchor="middle">ABORTA</text>
+<line x1="430" y1="330" x2="470" y2="430" class="ln" style="stroke:var(--warm);stroke-width:3;stroke-dasharray:6 4"/>
+<text x="450" y="452" class="t t-xs t-m" text-anchor="middle">la red cortada entre las mitades</text>
+</svg></div><figcaption><b>Los estados de un participante en 2PC y en 3PC.</b> Arriba, 2PC: inicial, preparado, confirmado y abortado; preparado es vecino de los dos finales, así que quien está en él no puede deducir la decisión. En medio, 3PC: se agrega <code>precommit</code>, que solo existe si todos votaron sí, y ningún estado toca a la vez a confirmado y a abortado. Abajo, el fallo de 3PC con una partición de red: la mitad que contiene a un participante en <code>precommit</code> confirma, y la otra, donde todos están solo preparados, aborta.</figcaption></figure><div class="prose"><p>Pero 3PC supone cosas que la red real no da: que las caídas se detectan sin error (un modelo síncrono, como en el <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a>) y que la red no se parte. Si una partición separa a quien está en <code>precommit</code> de los demás, cada mitad aplica «su» regla y decide lo contrario de la otra: se pierde el acuerdo, que es lo que no se puede perder. Y en un sistema asíncrono no hay solución segura que además siempre termine, por una razón emparentada con el teorema FLP (por Fischer, Lynch y Paterson) del capítulo 2. Además cuesta una ronda más de mensajes y una escritura más. Por eso casi nadie usa 3PC: en la práctica se prefiere 2PC con un coordinador que no se pueda caer, que es lo siguiente.</p></div></section>
+<section><h2>2PC sobre grupos Raft: el coordinador que no puede caerse</h2><div class="prose"><p>El bloqueo de 2PC viene de que el coordinador y cada participante son <b>una sola máquina</b>: si el coordinador se apaga, su registro (la decisión) queda inaccesible. La respuesta de los sistemas modernos es hacer que cada uno de ellos sea una <b>máquina de estados replicada</b> (<a href="08-consenso-y-paxos.html">capítulo 8</a>): el «registro» de cada participante y del coordinador es el log de un grupo Raft, y cada anotación del protocolo (<code>PREPARE</code>, la decisión, <code>COMMIT</code>) vale solo cuando una mayoría del grupo la tiene. Así, el estado «preparado» y la decisión <b>sobreviven a la caída de cualquier nodo</b>: otro nodo del grupo gana la elección y encuentra el registro. La espera ya no depende de que vuelva una máquina concreta, sino de que haya mayoría: es lo más cerca que se llega de la terminación fuerte. Con un solo nodo por grupo, es el 2PC clásico; con grupos, el coordinador deja de ser un punto único de falla. Es el diseño de Spanner y de los sistemas que lo siguen, y no es lo mismo que el <i>Paxos Commit</i> de Gray y Lamport («Consensus on Transaction Commit», 2006): este replica con Paxos solo el <b>voto de cada participante</b>, entre <span class="math">2F+1</span> aceptantes para tolerar <span class="math">F</span> fallas, y con <span class="math">F = 0</span> se reduce exactamente a 2PC. Las dos ideas quitan al coordinador como punto único de falla, por caminos distintos.</p><p>Así funciona en el almacén versión 5. El coordinador es el líder de la partición B (<code>n1</code>), como en Spanner, donde el líder de uno de los grupos participantes hace de coordinador. La app le envía la transferencia. <code>n1</code> pide <code>PREPARE</code> al líder de A, <code>n2</code>. Cada líder toma el cerrojo, replica su <code>PREPARE</code> en una mayoría de su grupo (2 de 3) y vota. Cuando A dijo «sí» y B tiene su propio <code>PREPARE</code>, <code>n1</code> replica la <b>decisión</b> en el grupo de B: desde que dos de <code>n1</code>, <code>n5</code> y <code>n3</code> la tienen, es durable. Entonces avisa a <code>n2</code>, que replica <code>COMMIT</code>, aplica y suelta su cerrojo; B hace lo mismo.</p></div><figure class="fig fig-flujo" id="11-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Confirmación en dos fases sobre grupos Raft en el almacén versión 5. Tres líneas: la app, n1 (líder de la partición B y coordinador) y n2 (líder de la partición A). La app envía la transferencia a n1. n1 envía PREPARE a n2; n2 replica su PREPARE en n3 y n5 y vota sí. n1 replica su PREPARE y después la DECISIÓN COMMIT en n5 y n3; desde que una mayoría tiene la decisión, es durable. n1 responde a la app, envía COMMIT a n2 y n2 lo replica. Si n1 cae después de replicar la decisión, el grupo B elige otro líder, por ejemplo n5, que lee la decisión en el registro y termina el protocolo." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f116-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f116-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f116-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f116-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f116-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f116-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f116-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">2PC SOBRE GRUPOS RAFT: CADA ANOTACIÓN DEL PROTOCOLO SE REPLICA</text>
+<text x="20" y="96" class="t t-s t-b" text-anchor="start">App</text>
+<text x="20" y="110" class="t t-xs t-m" text-anchor="start">c1</text>
+<line x1="140" y1="100" x2="880" y2="100" class="vida"/>
+<text x="20" y="211" class="t t-s t-b" text-anchor="start">n1 · coordinador</text>
+<text x="20" y="225" class="t t-xs t-m" text-anchor="start">líder de B</text>
+<line x1="140" y1="215" x2="880" y2="215" class="vida"/>
+<text x="20" y="331" class="t t-s t-b" text-anchor="start">n2 · líder de A</text>
+<text x="20" y="345" class="t t-xs t-m" text-anchor="start">puntos:2</text>
+<line x1="140" y1="335" x2="880" y2="335" class="vida"/>
+<circle cx="160" cy="100" r="6" class="c-red"/>
+<text x="160" y="88" class="t t-xs t-b" text-anchor="middle">transferir</text>
+<line x1="160" y1="100" x2="250" y2="215" class="ln s-tra" marker-end="url(#f116-tra)"/>
+<text x="193" y="151.5" class="t t-xs t-m" text-anchor="middle"></text>
+<circle cx="250" cy="215" r="10" class="c-apl"/>
+<text x="250" y="219" class="t t-s t-b" text-anchor="middle">1</text>
+<line x1="250" y1="215" x2="330" y2="335" class="ln s-tra" marker-end="url(#f116-tra)"/>
+<text x="266" y="277" class="t t-xs t-m" text-anchor="middle">PREPARE</text>
+<rect x="310" y="359" width="200" height="40" rx="6" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="410" y="375.5" class="t t-xs t-b" text-anchor="middle">replica PREPARE en n3 y n5</text>
+<text x="410" y="390.5" class="t t-xs t-m" text-anchor="middle">mayoría: 2 de 3</text>
+<circle cx="330" cy="335" r="6" class="c-red"/>
+<text x="316" y="325" class="t t-xs t-b" text-anchor="end">vota sí</text>
+<rect x="235" y="145" width="200" height="40" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="335" y="161.5" class="t t-xs t-b" text-anchor="middle">replica PREPARE en n5 y n3</text>
+<text x="335" y="176.5" class="t t-xs t-m" text-anchor="middle">mayoría: 2 de 3</text>
+<line x1="330" y1="335" x2="470" y2="215" class="ln s-enl" marker-end="url(#f116-enl)"/>
+<text x="415" y="269" class="t t-xs t-m" text-anchor="middle">sí</text>
+<circle cx="470" cy="215" r="6" class="c-tra" style="stroke-width:3"/>
+<text x="470" y="235" class="t t-xs t-b" text-anchor="middle">decide</text>
+<rect x="500" y="145" width="215" height="40" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="607.5" y="161.5" class="t t-xs t-b" text-anchor="middle">replica DECISIÓN COMMIT</text>
+<text x="607.5" y="176.5" class="t t-xs t-m" text-anchor="middle">en n5 y n3: durable</text>
+<line x1="735" y1="215" x2="805" y2="100" class="ln s-enl" marker-end="url(#f116-enl)"/>
+<text x="732" y="159.5" class="t t-xs t-m" text-anchor="middle">OK a la app</text>
+<circle cx="735" cy="215" r="5" class="c-tra"/>
+<circle cx="560" cy="215" r="5" class="c-tra"/>
+<line x1="560" y1="215" x2="640" y2="335" class="ln s-tra" marker-end="url(#f116-tra)"/>
+<text x="622" y="275" class="t t-xs t-m" text-anchor="middle">COMMIT</text>
+<circle cx="640" cy="335" r="6" class="c-enl"/>
+<text x="640" y="323" class="t t-xs t-b" text-anchor="middle">COMMIT</text>
+<rect x="660" y="349" width="200" height="40" rx="6" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="760" y="365.5" class="t t-xs t-b" text-anchor="middle">replica COMMIT en n3 y n5</text>
+<text x="760" y="380.5" class="t t-xs t-m" text-anchor="middle">y suelta el cerrojo</text>
+<rect x="590" y="400" width="270" height="52" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="725" y="415" class="t t-xs t-b" text-anchor="middle">Si n1 se cae tras la decisión</text>
+<text x="725" y="430" class="t t-xs t-m" text-anchor="middle">n5 gana la elección (150 a 300 ms),</text>
+<text x="725" y="445" class="t t-xs t-m" text-anchor="middle">lee la decisión y envía COMMIT</text>
+<rect x="60" y="400" width="330" height="52" rx="6" class="caja"/>
+<text x="225" y="415" class="t t-xs t-b" text-anchor="middle">Sin réplicas, ese mismo fallo bloquea</text>
+<text x="225" y="430" class="t t-xs t-m" text-anchor="middle">la decisión vive solo en n1</text>
+<text x="225" y="445" class="t t-xs t-m" text-anchor="middle">con grupos Raft sobrevive a la caída de n1</text>
+<text x="880" y="466" class="t t-xs t-m" text-anchor="end">tiempo →</text>
+</svg></div><figcaption><b>2PC sobre grupos Raft en el almacén versión 5.</b> Tres líneas: la app, <code>n1</code> (líder de B y coordinador) y <code>n2</code> (líder de A). <code>n2</code> replica su <code>PREPARE</code> en <code>n3</code> y <code>n5</code>; <code>n1</code> replica el suyo y después la decisión <code>COMMIT</code> en <code>n5</code> y <code>n3</code>. Con la decisión durable, <code>n1</code> responde a la app y envía <code>COMMIT</code> a <code>n2</code>, que lo replica. Si <code>n1</code> cae tras la decisión, el grupo B elige otro líder (por ejemplo <code>n5</code>, entre 150 y 300 ms), que lee la decisión del log y termina el protocolo.</figcaption></figure><div class="prose"><p>El laboratorio es el almacén versión 5. Apaga <code>n1</code> después del paso 4 (la decisión) y mira cómo B elige a <code>n5</code>, que lee la decisión y termina. Luego haz lo mismo con «Una sola (sin réplicas)»: el bloqueo vuelve. Y apaga a la vez <code>n3</code> y <code>n5</code>: como los dos grupos los comparten, A y B quedan sin mayoría y la transferencia <b>espera</b> sin romper nada: es la elección de seguridad sobre disponibilidad del teorema CAP (<i>consistency, availability, partition tolerance</i>: consistencia, disponibilidad y tolerancia a particiones; capítulo 7).</p></div><div class="lab" id="11-lab-3"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El almacén clave-valor, versión 5: una transferencia entre dos particiones que siempre queda completa o no ocurre</h3></div><p class="hint">Con «Tres» réplicas, avanza con «Paso» hasta el final: 254 y 359, suman 613. Reinicia, avanza hasta el paso 4 (la decisión) y apaga a <code>n1</code>; en el paso 6 el grupo B elige a <code>n5</code>, que lee la decisión del log, y la transferencia termina igual. Prueba también apagar a <code>n1</code> tras el paso 2: el nuevo líder decide en el paso 4 con lo que encuentra. Apaga después a <code>n3</code> y a <code>n5</code> y mira cómo A y B quedan sin mayoría. Pasa a «Una sola (sin réplicas)» y repite: ahora la caída del coordinador sí detiene la transferencia. Con 400 puntos, A vota que no y todo se aborta con 354 y 259.</p><style>
+[id="11-lab-3"] .c11l3-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="11-lab-3"] .c11l3-nodos{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+[id="11-lab-3"] .c11l3-nodos button[aria-pressed="true"]{background:var(--warm-soft);border-color:var(--warm);color:var(--warm)}
+[id="11-lab-3"] .c11l3-guion{list-style:none;margin:0;padding:0;display:grid;gap:3px;font:500 .84rem var(--f-display)}
+[id="11-lab-3"] .c11l3-guion li{display:flex;gap:8px;align-items:baseline;padding:3px 8px;border-radius:6px;border:1px solid transparent;color:var(--muted)}
+[id="11-lab-3"] .c11l3-guion li b{font:700 .72rem var(--f-mono);min-width:1.6em}
+[id="11-lab-3"] .c11l3-guion li.hecho{color:var(--ink)}
+[id="11-lab-3"] .c11l3-guion li.sig{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+[id="11-lab-3"] .c11l3-pan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;align-items:start}
+[id="11-lab-3"] .c11l3-c{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);min-width:0}
+[id="11-lab-3"] .c11l3-caja{overflow-x:auto}
+[id="11-lab-3"] svg.c11l3-g{display:block;width:100%;min-width:290px;max-width:360px;height:auto;margin:0 auto;font-family:var(--f-display)}
+[id="11-lab-3"] .c11l3-g text{fill:var(--ink);font-size:11px}
+[id="11-lab-3"] .c11l3-g .gA{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2;opacity:.7}
+[id="11-lab-3"] .c11l3-g .gB{fill:var(--good-soft);stroke:var(--good);stroke-width:1.2;opacity:.7}
+[id="11-lab-3"] .c11l3-g .nodo{fill:var(--card);stroke:var(--ink);stroke-width:1.6}
+[id="11-lab-3"] .c11l3-g .nodo.cae{fill:var(--paper);stroke:var(--muted);stroke-dasharray:3 3}
+[id="11-lab-3"] .c11l3-g .anA{fill:none;stroke:var(--accent);stroke-width:3.5}
+[id="11-lab-3"] .c11l3-g .anB{fill:none;stroke:var(--good);stroke-width:3.5}
+[id="11-lab-3"] .c11l3-g text.nt{font-weight:700;font-size:13px;text-anchor:middle}
+[id="11-lab-3"] .c11l3-g text.nt.cae{fill:var(--muted)}
+[id="11-lab-3"] .c11l3-g text.m{fill:var(--muted);font-size:10px;text-anchor:middle}
+[id="11-lab-3"] .c11l3-g text.x{fill:var(--warm);font-size:15px;font-weight:700;text-anchor:middle}
+[id="11-lab-3"] .c11l3-t{border-collapse:collapse;font:500 .8rem var(--f-mono);width:100%}
+[id="11-lab-3"] .c11l3-t th,[id="11-lab-3"] .c11l3-t td{padding:3px 5px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+[id="11-lab-3"] .c11l3-t th{font-weight:700;color:var(--muted)}
+[id="11-lab-3"] .c11l3-t td.cae{color:var(--muted);font-style:italic}
+[id="11-lab-3"] .c11l3-e{display:inline-block;padding:0 5px;margin:1px 2px 1px 0;border-radius:4px;background:var(--paper);border:1px solid var(--line);white-space:nowrap}
+[id="11-lab-3"] .c11l3-e.d{border-color:var(--good);background:var(--good-soft)}
+[id="11-lab-3"] .c11l3-e.a{border-color:var(--warm);background:var(--warm-soft)}
+[id="11-lab-3"] .c11l3-cajal{overflow-x:auto}
+</style>
+<div class="opciones">
+  <label>Cuántos puntos regala Simón
+    <select id="c11l3-monto">
+      <option value="100" selected>100 puntos (le alcanzan)</option>
+      <option value="400">400 puntos (solo tiene 354)</option>
+    </select>
+  </label>
+  <label>Réplicas de cada partición
+    <select id="c11l3-rep">
+      <option value="3" selected>Tres (un grupo Raft)</option>
+      <option value="1">Una sola (sin réplicas)</option>
+    </select>
+  </label>
+</div>
+<span class="c11l3-rot">Apaga o enciende nodos en cualquier momento</span>
+<div class="c11l3-nodos" id="c11l3-nodos" role="group" aria-label="Apagar o encender nodos"></div>
+<span class="c11l3-rot">La transferencia, paso a paso</span>
+<ol class="c11l3-guion" id="c11l3-guion" aria-label="Pasos de la transferencia"></ol>
+<div class="btns" role="group" aria-label="Control de la simulación">
+  <button type="button" class="primary" id="c11l3-sig">Paso</button>
+  <button type="button" id="c11l3-rs">Reiniciar</button>
+</div>
+<div class="c11l3-pan">
+  <div class="c11l3-c"><div class="c11l3-caja"><div id="c11l3-fig"></div></div></div>
+  <div class="c11l3-c"><span class="c11l3-rot" style="margin-top:0">Registro de cada nodo, por partición</span><div class="c11l3-cajal" id="c11l3-tab"></div></div>
+</div>
+<div class="readout texto" id="c11l3-out" aria-live="polite"></div>
+<p class="hint">Simulador del almacén, versión 5. La partición A guarda puntos:2 y tiene a n2, n3 y n5; la partición B guarda puntos:15 y tiene a n1, n5 y n3. El coordinador es el líder de B, como en Spanner. Cada anotación en un registro (PREPARE, DECISIÓN, COMMIT) solo vale cuando una mayoría del grupo la tiene. Si el líder de un grupo cae y queda mayoría, el siguiente nodo vivo gana la elección y sigue con el registro que encuentra; si no queda mayoría, el grupo espera. El tiempo de elección real (150 a 300 ms) no se simula.</p></div><div class="prose"><p>Esto cuesta. Cada anotación replicada es una ronda de Raft (aquí, un RTT de 0,5 ms más el disco) y la transacción suma varias en secuencia, así que una transferencia entre dos particiones tarda varias veces más que una dentro de una sola. Por eso se diseñan los datos para que lo que se modifica junto viva junto, y las transacciones entre particiones se reservan para lo que no tiene remedio. Si las dos claves estuvieran en la misma partición, no habría 2PC: bastaría <b>una</b> entrada en <b>un</b> log. Es lo que hace la operación <code>txn</code> de etcd, y la siguiente práctica lo muestra.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Una transacción de varias claves en un solo grupo Raft, con etcd</h3></div><p>Vas a bajar el binario oficial de etcd v3.7.4 (no se instala nada más), arrancar un miembro en <code>localhost</code> y hacer la transferencia como una transacción de etcd: «si <code>puntos:2</code> y <code>puntos:15</code> valen lo que leí, cámbialos». Es solo tu equipo. Primero baja y arranca etcd (queda corriendo en esa terminal: déjala abierta). En macOS con procesador Intel cambia <code>darwin-arm64</code> por <code>darwin-amd64</code>; en Linux con procesador ARM (<i>Advanced RISC Machines</i>, la arquitectura de la mayoría de teléfonos y de los Mac recientes), <code>linux-amd64</code> por <code>linux-arm64</code>.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac">macOS</button><button type="button" role="tab" data-so="linux">Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>Set-Location $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -L -o etcd.zip https://github.com/etcd-io/etcd/releases/download/v3.7.4/etcd-v3.7.4-windows-amd64.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Expand-Archive etcd.zip -DestinationPath .</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.\etcd-v3.7.4-windows-amd64\etcd.exe</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac"><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -L -o etcd.zip https://github.com/etcd-io/etcd/releases/download/v3.7.4/etcd-v3.7.4-darwin-arm64.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip etcd.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcd-v3.7.4-darwin-arm64/etcd</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="linux"><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -L -o etcd.tar.gz https://github.com/etcd-io/etcd/releases/download/v3.7.4/etcd-v3.7.4-linux-amd64.tar.gz</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>tar xzf etcd.tar.gz</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcd-v3.7.4-linux-amd64/etcd</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En una <b>segunda terminal</b>, entra a la carpeta <code>distribuidos</code>, activa el entorno virtual (como en la práctica anterior) e instala <code>requests</code>. Guarda este programa como <code>etcd_txn.py</code>; usa la pasarela HTTP (<i>HyperText Transfer Protocol</i>, protocolo de transferencia de hipertexto) y JSON (<i>JavaScript Object Notation</i>, notación de objetos de JavaScript) de etcd, así que no necesita ninguna biblioteca de etcd:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>Set-Location $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install requests</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install requests</code><button type="button" class="copiar">Copiar</button></div></div></div><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import base64</span>
+<span class="ln"></span>
+<span class="ln">import requests</span>
+<span class="ln"></span>
+<span class="ln">URL = 'http://127.0.0.1:2379/v3/kv/'</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def b(s):</span>
+<span class="ln">    return base64.b64encode(s.encode()).decode()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def llamar(ruta, cuerpo):</span>
+<span class="ln">    r = requests.post(URL + ruta, json=cuerpo, timeout=5)</span>
+<span class="ln">    r.raise_for_status()</span>
+<span class="ln">    return r.json()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def poner(clave, valor):</span>
+<span class="ln">    llamar('put', {'key': b(clave), 'value': b(str(valor))})</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def leer(clave):</span>
+<span class="ln">    r = llamar('range', {'key': b(clave)})</span>
+<span class="ln">    return int(base64.b64decode(r['kvs'][0]['value']))</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def transferir(n, visto_2, visto_15):</span>
+<span class="ln">    """Resta n a puntos:2 y suma n a puntos:15, solo si nadie los cambio desde que se leyeron."""</span>
+<span class="ln">    cuerpo = {</span>
+<span class="ln">        'compare': [</span>
+<span class="ln">            {'key': b('puntos:2'), 'target': 'VALUE', 'result': 'EQUAL', 'value': b(str(visto_2))},</span>
+<span class="ln">            {'key': b('puntos:15'), 'target': 'VALUE', 'result': 'EQUAL', 'value': b(str(visto_15))},</span>
+<span class="ln">        ],</span>
+<span class="ln">        'success': [</span>
+<span class="ln">            {'request_put': {'key': b('puntos:2'), 'value': b(str(visto_2 - n))}},</span>
+<span class="ln">            {'request_put': {'key': b('puntos:15'), 'value': b(str(visto_15 + n))}},</span>
+<span class="ln">        ],</span>
+<span class="ln">    }</span>
+<span class="ln">    return llamar('txn', cuerpo).get('succeeded', False)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">poner('puntos:2', 354)</span>
+<span class="ln">poner('puntos:15', 259)</span>
+<span class="ln">v2, v15 = leer('puntos:2'), leer('puntos:15')</span>
+<span class="ln">print('leido:', v2, v15)</span>
+<span class="ln">print('transferencia de 100 con lo leido:', transferir(100, v2, v15))</span>
+<span class="ln">print('ahora:', leer('puntos:2'), leer('puntos:15'))</span>
+<span class="ln">print('otra con los valores viejos (alguien cambio las claves):', transferir(100, v2, v15))</span>
+<span class="ln">print('ahora:', leer('puntos:2'), leer('puntos:15'))</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 49 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac">macOS</button><button type="button" role="tab" data-so="linux">Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>python etcd_txn.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.\etcd-v3.7.4-windows-amd64\etcdctl.exe get --prefix puntos:</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac"><div class="cmd-l"><code>python etcd_txn.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcd-v3.7.4-darwin-arm64/etcdctl get --prefix puntos:</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="linux"><div class="cmd-l"><code>python etcd_txn.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>./etcd-v3.7.4-linux-amd64/etcdctl get --prefix puntos:</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> el programa lee 354 y 259, y la primera transferencia da <code>True</code>: los dos valores pasan a 254 y 359 en una sola operación, que etcd anota como <b>una</b> entrada de su log de Raft; nadie puede ver una mitad. La segunda transferencia usa los valores viejos y da <code>False</code>: la comparación falla, porque las claves ya cambiaron, y no se escribe nada. <code>etcdctl</code> confirma 254 en <code>puntos:2</code> y 359 en <code>puntos:15</code> (los lista en orden de texto, así que <code>puntos:15</code> sale primero). Esto es atomicidad <b>dentro de un grupo</b>; para dos grupos distintos hace falta el protocolo de esta sección. Cuando termines, detén etcd en la primera terminal con Ctrl+C: es tu clúster. Puedes borrar la carpeta <code>default.etcd</code> que dejó junto al ejecutable.</p></div></section>
+<section><h2>Spanner: TrueTime y la espera de confirmación</h2><div class="prose"><p>2PC sobre Raft da atomicidad. No da, por sí solo, que las transacciones <b>parezcan ocurrir en el orden del mundo real</b>. Supón que la transferencia (T1) termina y, enseguida, la caja de Mirador lee los puntos de Simón (T2) en otra partición. Si cada nodo pone marcas de tiempo (<i>timestamps</i>) con su reloj, y los relojes difieren unos milisegundos (<a href="03-tiempo-y-relojes.html">capítulo 3</a>), T2 podría recibir una marca <b>menor</b> que la de T1 y leer los puntos de antes de la transferencia, aunque empezó después de que T1 contestó.</p></div><div class="enunciado enunciado-definicion" id="c11-consistencia-externa"><p class="enunciado-t"><b>Definición 11.4</b> <span class="nombre">(consistencia externa)</span></p><p>Un sistema ofrece <b>consistencia externa</b> (<i>external consistency</i>, también <i>strict serializability</i>, serializabilidad estricta) si, cuando una transacción <span class="math">T_1</span> confirma antes de que empiece otra <span class="math">T_2</span> en tiempo real, la marca de tiempo de confirmación de <span class="math">T_1</span> es menor que la de <span class="math">T_2</span>, y por tanto cualquier lector ve los efectos de <span class="math">T_1</span> antes que los de <span class="math">T_2</span>.</p></div><div class="prose"><p>Es la linealizabilidad del <a href="07-modelos-de-consistencia.html">capítulo 7</a>, extendida a transacciones. <b>Spanner</b>, la base de datos de Google (Corbett y otros, 2012), la logra con <b>TrueTime</b>: una interfaz de reloj que <b>admite su incertidumbre</b>. En vez de devolver un instante, <code>TT.now()</code> devuelve un intervalo <code>[earliest, latest]</code> que contiene, con garantía, la hora absoluta del momento de la llamada; <code>TT.after(t)</code> es cierto solo si <span class="math">t</span> ya pasó seguro. La incertidumbre <span class="math">\varepsilon</span> es la mitad del ancho del intervalo. Spanner la mantiene baja con relojes de GPS (<i>Global Positioning System</i>, posicionamiento por satélites) y relojes atómicos en cada centro de datos; en el artículo de 2012, <span class="math">\varepsilon</span> varía entre 1 y 7 ms (en forma de sierra, entre una sincronización y la siguiente) y vale 4 ms la mayor parte del tiempo.</p><p>Con eso, Spanner aplica dos reglas al coordinador de cada transacción:</p><ol class="steps"><li><span><b>Inicio:</b> la marca de confirmación <span class="math">s</span> es al menos <code>TT.now().latest</code>, calculado cuando llegó la petición de confirmar.</span></li><li><span><b>Espera de confirmación</b> (<i>commit wait</i>): nadie puede ver los datos de la transacción hasta que <code>TT.after(s)</code> sea cierto.</span></li></ol></div><div class="enunciado enunciado-teorema" id="c11-externa-spanner"><p class="enunciado-t"><b>Teorema 11.5</b> <span class="nombre">(las dos reglas dan consistencia externa)</span></p><p>Si una transacción <span class="math">T_1</span> confirma, en tiempo absoluto, antes de que empiece <span class="math">T_2</span>, entonces <span class="math">s_1 &lt; s_2</span>.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c11-externa-spanner">Teorema 11.5</a></summary><p>Sea <span class="math">t_{abs}(e)</span> el tiempo absoluto de un evento. Por la espera de confirmación, <span class="math">T_1</span> no se hace visible antes de que <span class="math">s_1</span> esté en el pasado: <span class="math">s_1 &lt; t_{abs}(e_1^{confirma})</span>. Por hipótesis, <span class="math">T_1</span> confirma antes de que empiece <span class="math">T_2</span>: <span class="math">t_{abs}(e_1^{confirma}) &lt; t_{abs}(e_2^{inicio})</span>. La petición de confirmar de <span class="math">T_2</span> llega al coordinador después de su inicio: <span class="math">t_{abs}(e_2^{inicio}) \le t_{abs}(e_2^{coordinador})</span>. Y por la regla de inicio, <span class="math">s_2</span> es al menos el límite superior de un intervalo que contiene <span class="math">t_{abs}(e_2^{coordinador})</span>, luego <span class="math">t_{abs}(e_2^{coordinador}) \le s_2</span>. Encadenando las cuatro desigualdades, <span class="math">s_1 &lt; s_2</span>. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>La demostración <b>depende de que el intervalo diga la verdad</b>: si el reloj se sale de su <span class="math">\varepsilon</span>, se rompe. El costo es la espera. El coordinador eligió <span class="math">s</span> en <code>latest</code>, es decir, <span class="math">\varepsilon</span> por delante de lo que cree que es la hora, y debe esperar a que <code>earliest</code> lo alcance, otros <span class="math">\varepsilon</span>: unos <b>2ε</b> (el artículo dice que la espera esperada es de al menos <span class="math">2\bar\varepsilon</span> y que suele solaparse con la comunicación de Paxos). Con <span class="math">\varepsilon</span> = 4 ms son 8 ms, y esos milisegundos son tiempo con cerrojos tomados. Cuanto mejores los relojes, menor la espera: es la razón de ser de los relojes atómicos. Sistemas sin ellos, como CockroachDB o YugabyteDB, usan relojes híbridos (capítulo 3) y ceden algo de esa garantía; sus documentaciones dicen cuánto.</p></div><figure class="fig fig-flujo" id="11-diagrama-7"><div class="lienzo"><svg viewBox="0 0 900 480" style="min-width:760px" role="img" aria-label="La espera de confirmación de Spanner con los valores por defecto del laboratorio: incertidumbre de reloj de 4 ms, un solo centro de datos con replicación de 1 ms, el reloj del nodo de T1 adelantado 4 ms y el del nodo de T2 atrasado 4 ms. Arriba, con TrueTime: T1 elige s1 igual a 8 ms, el más tarde del intervalo; replica en 1 ms y espera 8 ms antes de responder; T2 empieza a los 9 ms y recibe s2 igual a 9 ms, mayor que s1. Abajo, sin espera y con la hora del sistema: s1 es 4 ms, T1 responde a 1 ms, T2 empieza a 2 ms y recibe s2 igual a menos 2 ms, menor que s1: el orden queda al revés." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f117-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f117-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f117-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f117-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f117-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f117-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f117-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">ESPERA DE CONFIRMACIÓN: ESPERAR A QUE LA MARCA QUEDE EN EL PASADO</text>
+<text x="20" y="44" class="t t-s t-b" text-anchor="start">Con TrueTime (ε = 4 ms): s1 = reloj 4 + ε 4 = 8 ms; T2 toma su reloj −4 + ε 4 y suma 9 ms</text>
+<line x1="150" y1="182" x2="150" y2="188" class="ln"/>
+<text x="150" y="200" class="t t-xs t-m" text-anchor="middle">-4 ms</text>
+<line x1="218" y1="182" x2="218" y2="188" class="ln"/>
+<text x="218" y="200" class="t t-xs t-m" text-anchor="middle">-2 ms</text>
+<line x1="286" y1="182" x2="286" y2="188" class="ln"/>
+<text x="286" y="200" class="t t-xs t-m" text-anchor="middle">0 ms</text>
+<line x1="354" y1="182" x2="354" y2="188" class="ln"/>
+<text x="354" y="200" class="t t-xs t-m" text-anchor="middle">2 ms</text>
+<line x1="422" y1="182" x2="422" y2="188" class="ln"/>
+<text x="422" y="200" class="t t-xs t-m" text-anchor="middle">4 ms</text>
+<line x1="490" y1="182" x2="490" y2="188" class="ln"/>
+<text x="490" y="200" class="t t-xs t-m" text-anchor="middle">6 ms</text>
+<line x1="558" y1="182" x2="558" y2="188" class="ln"/>
+<text x="558" y="200" class="t t-xs t-m" text-anchor="middle">8 ms</text>
+<line x1="626" y1="182" x2="626" y2="188" class="ln"/>
+<text x="626" y="200" class="t t-xs t-m" text-anchor="middle">10 ms</text>
+<line x1="150" y1="185" x2="636" y2="185" class="ln"/>
+<line x1="286" y1="66" x2="286" y2="185" class="ln ln-d"/>
+<text x="286" y="214" class="t t-xs t-m" text-anchor="middle">T1 pide confirmar</text>
+<text x="20" y="92" class="t t-s" text-anchor="start">replicar</text>
+<rect x="286" y="78" width="34" height="18" rx="4" class="c-red"/>
+<text x="20" y="114" class="t t-s" text-anchor="start">esperar 2ε</text>
+<rect x="286" y="100" width="272" height="18" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="564" y="113" class="t t-xs t-m" text-anchor="start">8 ms</text>
+<line x1="558" y1="66" x2="558" y2="185" class="ln s-enl" style="stroke-width:2"/>
+<text x="562" y="68" class="t t-xs t-b" text-anchor="start">OK de T1 (8 ms)</text>
+<line x1="592" y1="126" x2="592" y2="185" class="ln s-red" style="stroke-width:2"/>
+<text x="596" y="138" class="t t-xs t-b" text-anchor="start">T2 empieza (9 ms)</text>
+<path d="M558 164L566 172L558 180L550 172Z" style="fill:var(--accent)"/>
+<text x="546" y="162" class="t t-xs t-b" text-anchor="end">s1 = 8</text>
+<path d="M592 164L600 172L592 180L584 172Z" style="fill:var(--accent)"/>
+<text x="604" y="162" class="t t-xs t-b" text-anchor="start">s2 = 9</text>
+<text x="870" y="110" class="t t-s t-b" text-anchor="end" style="fill:var(--good)">✔ s1 &lt; s2: el orden se respeta</text>
+<text x="20" y="244" class="t t-s t-b" text-anchor="start">Con la hora del sistema y sin espera: s1 = 4 ms (el reloj del nodo de T1 va adelantado)</text>
+<line x1="150" y1="382" x2="150" y2="388" class="ln"/>
+<text x="150" y="400" class="t t-xs t-m" text-anchor="middle">-4 ms</text>
+<line x1="218" y1="382" x2="218" y2="388" class="ln"/>
+<text x="218" y="400" class="t t-xs t-m" text-anchor="middle">-2 ms</text>
+<line x1="286" y1="382" x2="286" y2="388" class="ln"/>
+<text x="286" y="400" class="t t-xs t-m" text-anchor="middle">0 ms</text>
+<line x1="354" y1="382" x2="354" y2="388" class="ln"/>
+<text x="354" y="400" class="t t-xs t-m" text-anchor="middle">2 ms</text>
+<line x1="422" y1="382" x2="422" y2="388" class="ln"/>
+<text x="422" y="400" class="t t-xs t-m" text-anchor="middle">4 ms</text>
+<line x1="490" y1="382" x2="490" y2="388" class="ln"/>
+<text x="490" y="400" class="t t-xs t-m" text-anchor="middle">6 ms</text>
+<line x1="558" y1="382" x2="558" y2="388" class="ln"/>
+<text x="558" y="400" class="t t-xs t-m" text-anchor="middle">8 ms</text>
+<line x1="626" y1="382" x2="626" y2="388" class="ln"/>
+<text x="626" y="400" class="t t-xs t-m" text-anchor="middle">10 ms</text>
+<line x1="150" y1="385" x2="636" y2="385" class="ln"/>
+<line x1="286" y1="266" x2="286" y2="385" class="ln ln-d"/>
+<text x="286" y="414" class="t t-xs t-m" text-anchor="middle">T1 pide confirmar</text>
+<text x="20" y="292" class="t t-s" text-anchor="start">replicar</text>
+<rect x="286" y="278" width="34" height="18" rx="4" class="c-red"/>
+<text x="20" y="314" class="t t-s" text-anchor="start">sin espera</text>
+<line x1="320" y1="266" x2="320" y2="385" class="ln s-enl" style="stroke-width:2"/>
+<text x="324" y="268" class="t t-xs t-b" text-anchor="start">OK de T1 (1 ms)</text>
+<line x1="354" y1="326" x2="354" y2="385" class="ln s-red" style="stroke-width:2"/>
+<text x="358" y="338" class="t t-xs t-b" text-anchor="start">T2 empieza (2 ms)</text>
+<path d="M422 364L430 372L422 380L414 372Z" style="fill:var(--accent)"/>
+<text x="434" y="362" class="t t-xs t-b" text-anchor="start">s1 = 4</text>
+<path d="M218 364L226 372L218 380L210 372Z" style="fill:var(--warm)"/>
+<text x="206" y="362" class="t t-xs t-b" text-anchor="end">s2 = -2</text>
+<text x="870" y="310" class="t t-s t-b" text-anchor="end" style="fill:var(--warm)">✘ s2 &lt; s1: el orden queda al revés</text>
+<text x="450" y="462" class="t t-xs t-m" text-anchor="middle">Un solo centro de datos: la replicación tarda 1 ms y la espera de 2ε = 8 ms domina</text>
+</svg></div><figcaption><b>La espera de confirmación con los valores por defecto del laboratorio.</b> Incertidumbre de 4 ms, un solo centro de datos (replicación de 1 ms), reloj del nodo de T1 adelantado 4 ms y el de T2 atrasado 4 ms. Arriba, con TrueTime: T1 elige <span class="math">s_1 = 8</span> ms, replica en 1 ms y espera 8 ms antes de contestar; T2 empieza a los 9 ms y recibe <span class="math">s_2 = 9</span> ms, mayor que <span class="math">s_1</span>. Abajo, con la hora del sistema y sin espera: <span class="math">s_1 = 4</span> ms, T1 contesta a 1 ms, T2 empieza a 2 ms y recibe <span class="math">s_2 = -2</span> ms, menor que <span class="math">s_1</span>: el orden queda al revés.</figcaption></figure><div class="lab" id="11-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La espera de confirmación de Spanner: cambia la incertidumbre del reloj y mira cuánto tarda cada transacción</h3></div><p class="hint">Con los valores iniciales (ε = 4 ms, relojes con error de +4 y −4 ms, un centro de datos) T1 contesta a los 8 ms y el orden se respeta. Cambia a «Hora del sistema, sin espera»: T1 contesta a 1 ms y T2 recibe una marca menor. Vuelve a TrueTime y sube ε a 12 ms: la espera crece a 24 ms. Cambia la replicación a «Norte con Ciudad Ejemplo» (20 ms) y mira cómo la espera de 2ε = 8 ms queda escondida dentro de la replicación. Por último, baja ε a 2 ms sin tocar los errores de reloj de ±4 ms: la garantía se rompe, porque el reloj ya no cabe en su intervalo.</p><style>
+[id="11-lab-2"] .c11l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="11-lab-2"] .c11l2-ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px 16px}
+[id="11-lab-2"] .c11l2-ctl label{display:grid;gap:3px;font:600 .82rem var(--f-display);color:var(--muted)}
+[id="11-lab-2"] .c11l2-ctl input[type=range]{width:100%;accent-color:var(--accent)}
+[id="11-lab-2"] .c11l2-ctl output{font:600 .85rem var(--f-mono);color:var(--accent)}
+[id="11-lab-2"] .c11l2-caja{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="11-lab-2"] svg.c11l2-g{display:block;width:100%;min-width:660px;height:auto;font-family:var(--f-display)}
+[id="11-lab-2"] .c11l2-g text{fill:var(--ink);font-size:11px}
+[id="11-lab-2"] .c11l2-g text.nom{font-weight:700}
+[id="11-lab-2"] .c11l2-g text.m{fill:var(--muted);font-size:10px}
+[id="11-lab-2"] .c11l2-g .eje{stroke:var(--line);stroke-width:1}
+[id="11-lab-2"] .c11l2-g .cero{stroke:var(--muted);stroke-width:1.2;stroke-dasharray:3 3}
+[id="11-lab-2"] .c11l2-g .rep{fill:var(--accent-soft);stroke:var(--accent)}
+[id="11-lab-2"] .c11l2-g .esp{fill:var(--warm-soft);stroke:var(--warm)}
+[id="11-lab-2"] .c11l2-g .tt{fill:var(--good-soft);stroke:var(--good)}
+[id="11-lab-2"] .c11l2-g .ttmal{fill:var(--warm-soft);stroke:var(--warm)}
+[id="11-lab-2"] .c11l2-g .rd{fill:var(--paper);stroke:var(--accent)}
+[id="11-lab-2"] .c11l2-g .ack{stroke:var(--good);stroke-width:2}
+[id="11-lab-2"] .c11l2-g .ini2{stroke:var(--accent);stroke-width:2}
+[id="11-lab-2"] .c11l2-g .rombo{fill:var(--accent);stroke:var(--card);stroke-width:1.5}
+[id="11-lab-2"] .c11l2-g .rombo.mal{fill:var(--warm)}
+</style>
+<div class="c11l2-ctl">
+  <label>Cómo se eligen las marcas de tiempo
+    <select id="c11l2-modo">
+      <option value="tt" selected>TrueTime, con espera de confirmación</option>
+      <option value="sys">Hora del sistema, sin espera</option>
+    </select>
+  </label>
+  <label>Dónde se replica la decisión
+    <select id="c11l2-rep">
+      <option value="1" selected>Un solo centro de datos (≈ 1 ms)</option>
+      <option value="20">Norte con Ciudad Ejemplo (≈ 20 ms)</option>
+      <option value="45">Norte con Sur (≈ 45 ms)</option>
+    </select>
+  </label>
+  <label>Incertidumbre declarada ε <output id="c11l2-eo"></output>
+    <input type="range" id="c11l2-eps" min="0" max="20" step="1" value="4" aria-label="Incertidumbre del reloj en milisegundos">
+  </label>
+  <label>Error real del reloj del nodo de T1 <output id="c11l2-e1o"></output>
+    <input type="range" id="c11l2-e1" min="-20" max="20" step="1" value="4" aria-label="Error real del reloj del nodo 1 en milisegundos">
+  </label>
+  <label>Error real del reloj del nodo de T2 <output id="c11l2-e2o"></output>
+    <input type="range" id="c11l2-e2" min="-20" max="20" step="1" value="-4" aria-label="Error real del reloj del nodo 2 en milisegundos">
+  </label>
+  <label>Espera entre el OK de T1 y el inicio de T2 <output id="c11l2-go"></output>
+    <input type="range" id="c11l2-g" min="0" max="10" step="1" value="1" aria-label="Milisegundos entre el fin de T1 y el inicio de T2">
+  </label>
+</div>
+<span class="c11l2-rot">T1 transfiere 100 puntos y T2 los lee después (el eje es el tiempo real, en milisegundos)</span>
+<div class="c11l2-caja"><div id="c11l2-fig"></div></div>
+<div class="readout texto" id="c11l2-out" aria-live="polite"></div>
+<p class="hint">T1 pide confirmar en el instante 0 de tiempo real. Con TrueTime elige s1 = TT.now().latest = reloj + ε y no contesta hasta que TT.after(s1) es cierto, es decir, hasta pasar 2ε; esa espera corre al mismo tiempo que la replicación, así que el costo extra es max(replicación, 2ε) menos la replicación. T2 empieza cuando T1 ya respondió y toma s2 en su propio reloj (con TrueTime, reloj + ε). La garantía exige que el error real de cada reloj no pase de ε: súbelo por encima de ε y mira qué ocurre. Es una simplificación de Spanner, con los nodos de T1 y T2 como únicos relojes.</p></div><div class="prose"><p>El simulador usa una simplificación: la latencia es el máximo entre la replicación y <span class="math">2\varepsilon</span>. En las mediciones del propio artículo, con una sola réplica, la espera costaba unos 5 ms y Paxos unos 9 ms, y ambos se sumaban en la latencia medida; el solapamiento es la intención del diseño, no siempre un hecho. Brewer discute en «Spanner, TrueTime and the CAP Theorem» (2017) por qué, siendo un sistema que elige consistencia en una partición, en la práctica casi nunca queda indisponible.</p></div></section>
+<section><h2>Percolator y las marcas de tiempo; Calvin y el orden determinista</h2><div class="prose"><p>Spanner no es la única salida al coordinador frágil. <b>Percolator</b> (Peng y Dabek, Google, 2010) añadió transacciones entre filas a Bigtable, que solo ofrecía atomicidad dentro de <b>una</b> fila, con un truco: el estado de la decisión vive <b>en una fila</b>. Un servicio centralizado entrega marcas de tiempo crecientes (el <i>timestamp oracle</i>). Cada fila tiene columnas <code>data</code>, <code>lock</code> y <code>write</code>. Una transacción escribe primero el dato nuevo y un cerrojo en todas sus filas (<i>prewrite</i>); uno de esos cerrojos es el <b>primario</b>, y los demás apuntan a él. Luego confirma el primario: en un solo cambio de esa fila borra su cerrojo y escribe el registro <code>write</code> con la marca de confirmación. Ese cambio de una fila es el <b>punto sin retorno</b>. Los secundarios se limpian después. Si el cliente se cae a medias, quien se tope con un cerrojo mira la fila primaria: si ya tiene registro <code>write</code>, confirma el secundario; si no, y el cliente parece muerto, lo revierte. Ya no hay coordinador que pueda bloquear a los demás. Percolator ofrece aislamiento de instantánea (<i>snapshot isolation</i>), no serializabilidad, y es el modelo de TiDB sobre TiKV.</p><p><b>Calvin</b> (Thomson y otros, 2012) evita el protocolo de confirmación. Una <b>capa de secuenciación</b> reúne las transacciones en lotes (épocas de 10 ms), les da un orden global y lo replica; cada partición ejecuta ese orden con cerrojos <b>deterministas</b>. Como todas las réplicas ejecutan lo mismo en el mismo orden, llegan al mismo estado sin votar. La condición es conocer de antemano qué claves toca cada transacción; si depende de lo que lea, Calvin lanza antes una consulta de reconocimiento. La capa de secuenciación es, en el fondo, la difusión de orden total del <a href="04-difusion-y-estado-global.html">capítulo 4</a>.</p></div><figure class="fig fig-comparacion" id="11-diagrama-8"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Dos alternativas a 2PC con coordinador. A la izquierda, Percolator: cada fila de Bigtable tiene columnas de datos, de cerrojo y de escritura. Primero se escribe el dato nuevo y un cerrojo en puntos:2, que es la fila primaria, y en puntos:15, cuyo cerrojo apunta a la primaria. Después se confirma la primaria borrando su cerrojo y escribiendo el registro de escritura con la marca de confirmación 9; ese cambio de una sola fila es el punto sin retorno. Luego se limpian los cerrojos secundarios. A la derecha, Calvin: las transacciones llegan a una capa de secuenciación que las ordena en lotes y replica ese orden; cada partición ejecuta ese mismo orden de forma determinista, sin protocolo de confirmación." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f118-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f118-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f118-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f118-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f118-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f118-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f118-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">PERCOLATOR Y CALVIN: DOS FORMAS DE EVITAR UN COORDINADOR QUE SE CAE</text>
+<line x1="450" y1="40" x2="450" y2="450" class="ln ln-d"/>
+<text x="225" y="52" class="t t-s t-b" text-anchor="middle">Percolator (2010)</text>
+<text x="225" y="68" class="t t-xs t-m" text-anchor="middle">filas de Bigtable con columnas data, lock y write</text>
+<text x="20" y="84" class="t t-xs t-b" text-anchor="start">1. Prewrite: dato nuevo y cerrojo (start_ts = 7)</text>
+<rect x="20" y="90" width="78" height="22" rx="3" class="caja"/>
+<text x="59" y="105" class="t t-xs t-b" text-anchor="middle">fila</text>
+<rect x="100" y="90" width="113" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="156.5" y="105" class="t t-xs t-b" text-anchor="middle">data</text>
+<rect x="215" y="90" width="113" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="271.5" y="105" class="t t-xs t-b" text-anchor="middle">lock</text>
+<rect x="330" y="90" width="100" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="380" y="105" class="t t-xs t-b" text-anchor="middle">write</text>
+<rect x="20" y="112" width="78" height="24" rx="3" class="caja"/>
+<text x="59" y="128" class="t t-xs" text-anchor="middle">puntos:2</text>
+<rect x="100" y="112" width="113" height="24" rx="3" class="caja"/>
+<text x="156.5" y="128" class="t t-xs" text-anchor="middle">7: 254</text>
+<rect x="215" y="112" width="113" height="24" rx="3" class="caja"/>
+<text x="271.5" y="128" class="t t-xs" text-anchor="middle">7: primaria</text>
+<rect x="330" y="112" width="100" height="24" rx="3" class="caja"/>
+<text x="380" y="128" class="t t-xs" text-anchor="middle"></text>
+<rect x="20" y="136" width="78" height="24" rx="3" class="caja"/>
+<text x="59" y="152" class="t t-xs" text-anchor="middle">puntos:15</text>
+<rect x="100" y="136" width="113" height="24" rx="3" class="caja"/>
+<text x="156.5" y="152" class="t t-xs" text-anchor="middle">7: 359</text>
+<rect x="215" y="136" width="113" height="24" rx="3" class="caja"/>
+<text x="271.5" y="152" class="t t-xs" text-anchor="middle">7: → puntos:2</text>
+<rect x="330" y="136" width="100" height="24" rx="3" class="caja"/>
+<text x="380" y="152" class="t t-xs" text-anchor="middle"></text>
+<text x="20" y="184" class="t t-xs t-b" text-anchor="start">2. Commit de la primaria (commit_ts = 9): el punto sin retorno</text>
+<rect x="20" y="190" width="78" height="22" rx="3" class="caja"/>
+<text x="59" y="205" class="t t-xs t-b" text-anchor="middle">fila</text>
+<rect x="100" y="190" width="113" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="156.5" y="205" class="t t-xs t-b" text-anchor="middle">data</text>
+<rect x="215" y="190" width="113" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="271.5" y="205" class="t t-xs t-b" text-anchor="middle">lock</text>
+<rect x="330" y="190" width="100" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="380" y="205" class="t t-xs t-b" text-anchor="middle">write</text>
+<rect x="20" y="212" width="78" height="24" rx="3" class="caja"/>
+<text x="59" y="228" class="t t-xs" text-anchor="middle">puntos:2</text>
+<rect x="100" y="212" width="113" height="24" rx="3" class="caja"/>
+<text x="156.5" y="228" class="t t-xs" text-anchor="middle">7: 254</text>
+<rect x="215" y="212" width="113" height="24" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="271.5" y="228" class="t t-xs" text-anchor="middle">(borrado)</text>
+<rect x="330" y="212" width="100" height="24" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="380" y="228" class="t t-xs" text-anchor="middle">9: dato en 7</text>
+<rect x="20" y="236" width="78" height="24" rx="3" class="caja"/>
+<text x="59" y="252" class="t t-xs" text-anchor="middle">puntos:15</text>
+<rect x="100" y="236" width="113" height="24" rx="3" class="caja"/>
+<text x="156.5" y="252" class="t t-xs" text-anchor="middle">7: 359</text>
+<rect x="215" y="236" width="113" height="24" rx="3" class="caja"/>
+<text x="271.5" y="252" class="t t-xs" text-anchor="middle">7: → puntos:2</text>
+<rect x="330" y="236" width="100" height="24" rx="3" class="caja"/>
+<text x="380" y="252" class="t t-xs" text-anchor="middle"></text>
+<text x="20" y="284" class="t t-xs t-b" text-anchor="start">3. Limpiar el secundario: ahora también vale</text>
+<rect x="20" y="290" width="78" height="22" rx="3" class="caja"/>
+<text x="59" y="305" class="t t-xs t-b" text-anchor="middle">fila</text>
+<rect x="100" y="290" width="113" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="156.5" y="305" class="t t-xs t-b" text-anchor="middle">data</text>
+<rect x="215" y="290" width="113" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="271.5" y="305" class="t t-xs t-b" text-anchor="middle">lock</text>
+<rect x="330" y="290" width="100" height="22" rx="3" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="380" y="305" class="t t-xs t-b" text-anchor="middle">write</text>
+<rect x="20" y="312" width="78" height="24" rx="3" class="caja"/>
+<text x="59" y="328" class="t t-xs" text-anchor="middle">puntos:2</text>
+<rect x="100" y="312" width="113" height="24" rx="3" class="caja"/>
+<text x="156.5" y="328" class="t t-xs" text-anchor="middle">7: 254</text>
+<rect x="215" y="312" width="113" height="24" rx="3" class="caja"/>
+<text x="271.5" y="328" class="t t-xs" text-anchor="middle">(borrado)</text>
+<rect x="330" y="312" width="100" height="24" rx="3" class="caja"/>
+<text x="380" y="328" class="t t-xs" text-anchor="middle">9: dato en 7</text>
+<rect x="20" y="336" width="78" height="24" rx="3" class="caja"/>
+<text x="59" y="352" class="t t-xs" text-anchor="middle">puntos:15</text>
+<rect x="100" y="336" width="113" height="24" rx="3" class="caja"/>
+<text x="156.5" y="352" class="t t-xs" text-anchor="middle">7: 359</text>
+<rect x="215" y="336" width="113" height="24" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="271.5" y="352" class="t t-xs" text-anchor="middle">(borrado)</text>
+<rect x="330" y="336" width="100" height="24" rx="3" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="380" y="352" class="t t-xs" text-anchor="middle">9: dato en 7</text>
+<rect x="20" y="372" width="420" height="76" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="230" y="391.5" class="t t-xs t-b" text-anchor="middle">Si el cliente se cae a medias</text>
+<text x="230" y="406.5" class="t t-xs t-m" text-anchor="middle">quien se tope con un cerrojo mira la fila primaria:</text>
+<text x="230" y="421.5" class="t t-xs t-m" text-anchor="middle">si ya tiene registro de escritura, confirma el secundario;</text>
+<text x="230" y="436.5" class="t t-xs t-m" text-anchor="middle">si no, tras un plazo, lo revierte</text>
+<text x="675" y="52" class="t t-s t-b" text-anchor="middle">Calvin (2012)</text>
+<text x="675" y="68" class="t t-xs t-m" text-anchor="middle">ordenar primero, ejecutar después de forma determinista</text>
+<rect x="500" y="85" width="350" height="40" rx="6" class="c-apl"/>
+<text x="675" y="101.5" class="t t-xs t-b" text-anchor="middle">Clientes: transacciones con sus claves declaradas</text>
+<text x="675" y="116.5" class="t t-xs t-m" text-anchor="middle">transferir(puntos:2, puntos:15, 100)</text>
+<line x1="675" y1="127" x2="675" y2="152" class="ln" marker-end="url(#f118-m)"/>
+<rect x="500" y="154" width="350" height="70" rx="6" class="c-tra"/>
+<text x="675" y="178" class="t t-xs t-b" text-anchor="middle">Capa de secuenciación</text>
+<text x="675" y="193" class="t t-xs t-m" text-anchor="middle">agrupa en lotes (épocas de 10 ms)</text>
+<text x="675" y="208" class="t t-xs t-m" text-anchor="middle">y replica el orden: el mismo en todas partes</text>
+<line x1="590" y1="226" x2="590" y2="262" class="ln" marker-end="url(#f118-m)"/>
+<line x1="760" y1="226" x2="760" y2="262" class="ln" marker-end="url(#f118-m)"/>
+<rect x="500" y="264" width="170" height="62" rx="6" class="c-red"/>
+<text x="585" y="284" class="t t-xs t-b" text-anchor="middle">Partición A</text>
+<text x="585" y="299" class="t t-xs t-m" text-anchor="middle">planificador con cerrojos</text>
+<text x="585" y="314" class="t t-xs t-m" text-anchor="middle">en el orden dado</text>
+<rect x="690" y="264" width="160" height="62" rx="6" class="c-red"/>
+<text x="770" y="284" class="t t-xs t-b" text-anchor="middle">Partición B</text>
+<text x="770" y="299" class="t t-xs t-m" text-anchor="middle">mismo orden, mismo</text>
+<text x="770" y="314" class="t t-xs t-m" text-anchor="middle">resultado</text>
+<rect x="500" y="345" width="350" height="103" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="675" y="378" class="t t-xs t-b" text-anchor="middle">Sin votación</text>
+<text x="675" y="393" class="t t-xs t-m" text-anchor="middle">todas las réplicas ejecutan lo mismo y llegan al mismo estado</text>
+<text x="675" y="408" class="t t-xs t-m" text-anchor="middle">por eso no hace falta 2PC</text>
+<text x="675" y="423" class="t t-xs t-m" text-anchor="middle">Condición: saber de antemano qué claves toca cada transacción</text>
+</svg></div><figcaption><b>Percolator y Calvin.</b> A la izquierda, Percolator en tres pasos sobre dos filas: primero el dato nuevo y el cerrojo (<code>puntos:2</code> es la primaria, el cerrojo de <code>puntos:15</code> apunta a ella); después el commit de la primaria, que borra su cerrojo y escribe el registro de escritura con la marca 9 (el punto sin retorno); por último se limpia el secundario. A la derecha, Calvin: los clientes envían transacciones con sus claves declaradas, una capa de secuenciación las ordena en lotes y replica el orden, y cada partición lo ejecuta de forma determinista, sin votación.</figcaption></figure><div class="prose"><div class="tbl"><table><thead><tr><th></th><th>2PC clásico</th><th>2PC sobre Raft</th><th>Spanner</th><th>Percolator</th><th>Calvin</th></tr></thead><tbody><tr><td>Dónde vive la decisión</td><td>registro del coordinador</td><td>log replicado del coordinador</td><td>log replicado (Paxos)</td><td>fila primaria</td><td>no hay: el orden la implica</td></tr><tr><td>Si cae el coordinador</td><td>bloquea</td><td>otro nodo del grupo sigue</td><td>otro nodo sigue</td><td>otro cliente limpia</td><td>el secuenciador está replicado</td></tr><tr><td>Orden entre transacciones</td><td>cerrojos</td><td>cerrojos</td><td>marcas TrueTime con espera</td><td>marcas de un servicio central</td><td>orden dado por el secuenciador</td></tr><tr><td>Garantía</td><td>serializable</td><td>serializable</td><td>consistencia externa</td><td>aislamiento de instantánea</td><td>serializable</td></tr></tbody></table></div><p>Las <b>sagas</b> (<i>sagas</i>), que dividen una operación entre varios servicios en pasos con acciones de compensación, resuelven en otro nivel el mismo problema: están en <a href="https://aaramirez.github.io/backend/21-patrones-de-integracion.html" target="_blank" rel="noopener">Backend y APIs</a>.</p></div><div class="ml"><b>En la práctica</b><p><b>Dónde viven hoy estas ideas.</b> Cloud Spanner es el sistema de Google con TrueTime. CockroachDB y TiDB (con TiKV) dividen las tablas en pequeños rangos replicados con Raft y coordinan las transacciones entre rangos con una forma de 2PC cuyo estado vive en registros replicados; TiKV sigue el modelo de Percolator. PostgreSQL ofrece <code>PREPARE TRANSACTION</code> para que un coordinador externo (por ejemplo, un servidor de aplicaciones con XA) haga 2PC sobre varias bases. En todos, la práctica es la misma: diseñar los datos para que lo que se cambia junto viva junto, y dejar las transacciones entre particiones para lo indispensable.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Confirmar un cambio en varias particiones exige <b>votar primero y decidir después</b>: en la <b>confirmación en dos fases</b>, los participantes prometen (<code>PREPARADO</code>, con su cerrojo y su registro en disco) y el coordinador anota la decisión antes de enviarla. Es segura (acuerdo y validez), pero <b>puede bloquearse</b>: si el coordinador se cae tras los votos, los preparados no pueden decidir solos. La <b>confirmación en tres fases</b> lo evita solo si la red no se parte, por eso casi no se usa. La salida moderna es <b>replicar la decisión</b>: si coordinador y participantes son grupos Raft, el estado «preparado» y la decisión sobreviven a las caídas. <b>Spanner</b> añade orden en el tiempo real con TrueTime y la <b>espera de confirmación</b> (unos <span class="math">2\varepsilon</span>); <b>Percolator</b> guarda la decisión en una fila; <b>Calvin</b> ordena antes de ejecutar y no necesita votar. Si quien decide puede caerse, la decisión misma debe estar replicada.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué un participante que votó «sí» en 2PC no puede abortar por su cuenta si el coordinador deja de contestar?</summary><p>Porque quizá el coordinador ya decidió <code>COMMIT</code> y se lo envió a otro participante, que confirmó; si aborta, rompería el acuerdo. Desde su punto de vista, no distingue esa ejecución de una en que otro votó «no».</p></details><details><summary>En el almacén, el coordinador recibe los dos «sí» y se cae antes de anotar su decisión. ¿Qué hay en los registros y qué pasa al reiniciar?</summary><p>A y B tienen <code>PREPARADO</code>; el coordinador solo tiene <code>BEGIN</code>. Al reiniciar no encuentra decisión y aborta: quedan 354 y 259.</p></details><details><summary>¿Por qué «preparado» es una zona de duda?</summary><p>Porque el participante ya prometió confirmar si se lo piden, conserva su cerrojo y no puede decidir; solo sabe lo que decida el coordinador, y hasta recibirlo no puede ni confirmar ni abortar.</p></details><details><summary>¿En qué falla 3PC aunque evite el bloqueo?</summary><p>Si una partición de red separa a quien está en <code>precommit</code> del resto, esa mitad confirma y la otra, que no ve a nadie en <code>precommit</code>, aborta: se rompe el acuerdo.</p></details><details><summary>Con 2PC sobre grupos Raft, ¿qué pasa si se caen <code>n3</code> y <code>n5</code> a la vez?</summary><p>A y B pierden su mayoría (cada grupo queda con un solo nodo vivo), así que ninguno puede replicar nada y la transferencia espera; no se pierde ni se inventa ningún punto.</p></details><details><summary>Con ε = 4 ms, ¿cuánto espera Spanner para confirmar y por qué?</summary><p>Unos 8 ms (2ε): elige la marca en <code>latest</code>, ε por delante de la hora, y debe esperar a que <code>earliest</code> la alcance, otros ε.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Cómo se sincronizan los relojes de un centro de datos con GPS y con relojes atómicos, y por qué se necesitan los dos?<small>Pista: busca «Spanner TrueTime GPS atomic clocks time masters».</small></li><li>¿Qué es la «serializabilidad estricta» y en qué se diferencia de la serializabilidad y de la linealizabilidad?<small>Pista: busca «strict serializability vs linearizability vs serializability».</small></li><li>¿Qué hacen las funciones <code>xa_prepare</code> y <code>xa_recover</code> de XA, y cómo se resuelve una transacción que quedó preparada y huérfana?<small>Pista: busca «XA xa_recover heuristic completion in-doubt transaction».</small></li><li>¿Cómo predice Calvin con OLLP (<i>optimistic lock location prediction</i>) las claves de una transacción que depende de lo que lee, y qué pasa si la predicción resulta equivocada?<small>Pista: busca «Calvin optimistic lock location prediction dependent transactions».</small></li><li>¿Cómo evita CockroachDB la espera de confirmación sin relojes atómicos?<small>Pista: busca «CockroachDB hybrid logical clock uncertainty interval».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://research.google/pubs/spanner-googles-globally-distributed-database-2/" target="_blank" rel="noopener">Corbett y otros, «Spanner: Google's Globally-Distributed Database» (2012) <small>el artículo original, con TrueTime y la espera de confirmación, en inglés</small></a><a class="vid" href="https://lamport.azurewebsites.net/video/consensus-on-transaction-commit.pdf" target="_blank" rel="noopener">Gray y Lamport, «Consensus on Transaction Commit» (2006) <small>Paxos Commit: 2PC sin coordinador único, en inglés</small></a><a class="vid" href="https://research.google/pubs/large-scale-incremental-processing-using-distributed-transactions-and-notifications/" target="_blank" rel="noopener">Peng y Dabek, «Large-scale Incremental Processing Using Distributed Transactions and Notifications» (2010) <small>Percolator, en inglés</small></a><a class="vid" href="https://cs.brown.edu/courses/csci2270/archives/2012/papers/dtxn/p1-thomson.pdf" target="_blank" rel="noopener">Thomson y otros, «Calvin: Fast Distributed Transactions for Partitioned Database Systems» (2012) <small>transacciones con orden determinista, en inglés</small></a><a class="vid" href="https://www.postgresql.org/docs/current/sql-prepare-transaction.html" target="_blank" rel="noopener">PostgreSQL: PREPARE TRANSACTION <small>cómo una base ofrece la fase de preparación, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="11-lab-1"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const LANE={C:0,A:1,B:2};
+const NOMB={C:'Coordinador',A:'Partición A (n2)',B:'Partición B (n1)'};
+const FIN=['confirmado','abortado'];
+let E;
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+function nuevo(){
+  const monto=+$('#c11l1-monto').value,falla=$('#c11l1-falla').value;
+  E={monto:monto,falla:falla,t:0,ev:[],msgs:[],m:{},cola:[],reloj:0,espera:0,
+    C:{caido:false,estado:'activo',log:[],votos:{},decision:null},
+    A:{clave:'puntos:2',v:354,delta:-monto,nuevo:null,estado:'inicial',cerrojo:false,caido:false,log:[]},
+    B:{clave:'puntos:15',v:259,delta:monto,nuevo:null,estado:'inicial',cerrojo:false,caido:false,log:[]},
+    aviso:''};
+  E.cola=guion();
+  pinta();
+}
+function ev(l,txt,k,medio){E.ev.push({t:E.t+(medio?0.5:0),l:l,txt:txt,k:k||'',x:!!medio});}
+function env(de,a,txt,val){const m={de:de,a:a,txt:txt,val:val,ts:E.t,tr:null,perdido:false};E.msgs.push(m);return m;}
+function rec(m){m.tr=E.t;}
+function caer(l,txt){E[l].caido=true;if(l==='C')E.C.estado='caído';ev(l,txt,'mal',true);}
+function otro(x){return x==='A'?'B':'A';}
+function votar(x){
+  const P=E[x];rec(E.m['p'+x]);
+  if(P.v+P.delta<0){P.estado='abortado';P.log.push('ABORT (voto no)');ev(x,'voto no','mal');E.m['v'+x]=env(x,'C','no','no');}
+  else{P.estado='preparado';P.cerrojo=true;P.nuevo=P.v+P.delta;P.log.push('PREPARADO');ev(x,'PREPARADO');E.m['v'+x]=env(x,'C','sí','si');}
+  if(E.falla==='part'&&x==='B'&&P.estado==='preparado')caer('B','B se cae');
+}
+function aplicar(x,clave,reg){
+  const P=E[x],m=E.m[clave];rec(m);
+  if(m.txt==='COMMIT'){
+    if(P.estado==='preparado'){P.v=P.nuevo;P.estado='confirmado';P.log.push('COMMIT');ev(x,'COMMIT ✔','ok');}
+    else ev(x,'ya sabía');
+  }else{
+    if(P.estado==='preparado'){P.estado='abortado';P.log.push('ABORT');ev(x,'ABORT','mal');}
+    else ev(x,'ABORT');
+  }
+  P.cerrojo=false;
+  E.m['a'+x+(reg||'')]=env(x,'C','ack');
+}
+function guion(){
+  const g=[];
+  g.push({o:'C',f:()=>{
+    ev('C','BEGIN');E.C.log.push('BEGIN');
+    if(E.falla==='antes'){caer('C','C se cae');return;}
+    E.m.pA=env('C','A','PREPARE');E.m.pB=env('C','B','PREPARE');
+  }});
+  g.push({o:'A',n:'pA',f:()=>votar('A')});
+  g.push({o:'B',n:'pB',f:()=>votar('B')});
+  g.push({o:'C',n:'vA',f:()=>{rec(E.m.vA);E.C.votos.A=E.m.vA.val;ev('C',E.m.vA.txt+' de A');}});
+  g.push({o:'C',n:'vB',f:()=>{rec(E.m.vB);E.C.votos.B=E.m.vB.val;ev('C',E.m.vB.txt+' de B');}});
+  g.push({o:'C',n:'vB',f:()=>{
+    if(E.falla==='tras-votos'){caer('C','C se cae');return;}
+    const d=(E.C.votos.A==='si'&&E.C.votos.B==='si')?'COMMIT':'ABORT';
+    E.C.decision=d;E.C.log.push('DECISIÓN '+d);ev('C','decide '+d,d==='COMMIT'?'ok':'mal');
+    E.m.dA=env('C','A',d);
+    if(E.falla==='tras-decidir'){caer('C','C se cae');return;}
+    E.m.dB=env('C','B',d);
+  }});
+  g.push({o:'A',n:'dA',f:()=>aplicar('A','dA')});
+  g.push({o:'B',n:'dB',f:()=>aplicar('B','dB')});
+  g.push({o:'C',n:'aB',f:()=>{rec(E.m.aA);rec(E.m.aB);E.C.log.push('END');E.C.estado='terminó';ev('C','END','ok');}});
+  return g;
+}
+function siguiente(){
+  while(E.cola.length){
+    const a=E.cola.shift();
+    if(E[a.o].caido){if(a.n&&E.m[a.n]&&E.m[a.n].tr==null)E.m[a.n].perdido=true;continue;}
+    if(a.n&&!E.m[a.n])continue;
+    E.t++;a.f();return;
+  }
+}
+function reiniciaNodo(){
+  const c=E.C.caido?'C':(E.B.caido?'B':(E.A.caido?'A':null));
+  if(!c)return;
+  E[c].caido=false;if(c==='C')E.C.estado='activo';
+  const q=[];
+  if(c==='C'){
+    q.push({o:'C',f:()=>{
+      const dec=E.C.decision;
+      ev('C','reinicia','ok');
+      if(!dec){E.C.decision='ABORT';E.C.log.push('DECISIÓN ABORT (no había)');}
+      const d=E.C.decision;
+      ['A','B'].forEach(x=>{if(!FIN.includes(E[x].estado)){E.m['d'+x+'2']=env('C',x,d);}});
+    }});
+    ['A','B'].forEach(x=>q.push({o:x,n:'d'+x+'2',f:()=>aplicar(x,'d'+x+'2','2')}));
+    q.push({o:'C',f:()=>{E.C.log.push('END');E.C.estado='terminó';ev('C','END','ok');}});
+  }else if(c==='B'){
+    q.push({o:'B',f:()=>{ev('B','reinicia','ok');E.m.qB=env('B','C','¿qué pasó?');}});
+    q.push({o:'C',n:'qB',f:()=>{rec(E.m.qB);ev('C','responde');E.m.dB2=env('C','B',E.C.decision);}});
+    q.push({o:'B',n:'dB2',f:()=>aplicar('B','dB2','2')});
+    q.push({o:'C',n:'aB2',f:()=>{rec(E.m.aB2);E.C.log.push('END');E.C.estado='terminó';ev('C','END','ok');}});
+  }
+  E.cola=q.concat(E.cola);
+}
+function consultan(){
+  const q=[];
+  ['A','B'].forEach(x=>{
+    if(E[x].estado!=='preparado'||E[x].caido)return;
+    const y=otro(x);
+    q.push({o:x,f:()=>{ev(x,'¿qué sabes?');E.m['q'+x]=env(x,y,'¿estado?');}});
+    q.push({o:y,n:'q'+x,f:()=>{rec(E.m['q'+x]);ev(y,E[y].estado);E.m['r'+x]=env(y,x,E[y].estado,E[y].estado);}});
+    q.push({o:x,n:'r'+x,f:()=>{
+      const m=E.m['r'+x],P=E[x];rec(m);
+      if(P.estado!=='preparado'){ev(x,'ya resuelto');return;}
+      if(m.val==='confirmado'){P.v=P.nuevo;P.estado='confirmado';P.log.push('COMMIT (por consulta)');P.cerrojo=false;ev(x,'COMMIT ✔','ok');}
+      else if(m.val==='abortado'||m.val==='inicial'){P.estado='abortado';P.log.push('ABORT (por consulta)');P.cerrojo=false;ev(x,'ABORT','mal');
+        if(m.val==='inicial'&&!E[y].caido)E[y].estado='abortado';}
+      else{ev(x,'sigue bloqueado','mal');}
+    }});
+  });
+  E.cola=q.concat(E.cola);
+}
+function esperar(){
+  E.reloj+=10;
+  if(E.A.cerrojo||E.B.cerrojo)E.espera+=10;
+}
+function celda(id,l){
+  const P=E[l],el=$(id);el.textContent='';
+  const bloq=P.cerrojo&&E.C.caido;
+  el.className='c11l1-c'+(P.caido?' caido':'')+(bloq?' bloq':'')+(FIN.includes(P.estado)?' listo':'');
+  el.appendChild(h('h4',null,NOMB[l]+(P.caido?' · caído':'')));
+  const v=h('div','c11l1-v');
+  const b=h('b',null,P.clave+' = '+P.v);v.appendChild(b);
+  if(P.estado==='preparado')v.appendChild(document.createTextNode(' (provisional: '+P.nuevo+')'));
+  el.appendChild(v);
+  el.appendChild(h('div','c11l1-v','estado: '+P.estado));
+  el.appendChild(h('div','c11l1-v','cerrojo: '+(P.cerrojo?'TOMADO':'libre')));
+  const ul=h('ul','c11l1-reg');P.log.forEach(s=>ul.appendChild(h('li',null,s)));
+  if(!P.log.length)ul.appendChild(h('li',null,'registro vacío'));
+  el.appendChild(ul);
+}
+function celdaC(){
+  const el=$('#c11l1-C');el.textContent='';
+  el.className='c11l1-c'+(E.C.caido?' caido':'');
+  el.appendChild(h('h4',null,'Coordinador'+(E.C.caido?' · caído':'')));
+  el.appendChild(h('div','c11l1-v','estado: '+E.C.estado));
+  el.appendChild(h('div','c11l1-v','decisión: '+(E.C.decision||'ninguna')));
+  const ul=h('ul','c11l1-reg');E.C.log.forEach(s=>ul.appendChild(h('li',null,s)));
+  if(!E.C.log.length)ul.appendChild(h('li',null,'registro vacío'));
+  el.appendChild(ul);
+}
+function sv(tag,attrs,txt){
+  const e=document.createElementNS(NS,tag);
+  Object.keys(attrs||{}).forEach(k=>e.setAttribute(k,attrs[k]));
+  if(txt!=null)e.textContent=txt;return e;
+}
+function dibuja(){
+  const W=80,X0=150,Y=[45,130,215];
+  const slots=Math.max(E.t+2,11),ancho=X0+slots*W+30;
+  const s=sv('svg',{viewBox:'0 0 '+ancho+' 262',width:ancho,class:'c11l1-g',role:'img','aria-label':'Diagrama espacio-tiempo de la confirmación en dos fases con coordinador y dos particiones'});
+  const defs=sv('defs');
+  const mk=sv('marker',{id:'c11l1-fl',viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'7',markerHeight:'7',orient:'auto'});
+  mk.appendChild(sv('path',{d:'M0 0L10 5L0 10z',fill:'var(--accent)'}));defs.appendChild(mk);s.appendChild(defs);
+  ['C','A','B'].forEach(l=>{
+    s.appendChild(sv('text',{x:10,y:Y[LANE[l]]+4,class:'nom'},NOMB[l]));
+    s.appendChild(sv('line',{x1:X0-20,y1:Y[LANE[l]],x2:ancho-10,y2:Y[LANE[l]],class:'vida'}));
+  });
+  const px=t=>X0+t*W;
+  E.msgs.forEach(m=>{
+    const x1=px(m.ts),y1=Y[LANE[m.de]],y2=Y[LANE[m.a]];
+    let x2,cls='ln';
+    if(m.tr!=null){x2=px(m.tr);}
+    else{x2=x1+W*0.7;cls=m.perdido?'ln perd':'ln vuelo';}
+    const f=m.tr!=null?1:0.7,ye=y1+(y2-y1)*(m.tr!=null?1:0.7);
+    const l=sv('line',{x1:x1,y1:y1,x2:x2,y2:ye,class:cls});
+    if(m.tr!=null)l.setAttribute('marker-end','url(#c11l1-fl)');
+    s.appendChild(l);
+    if(m.tr==null&&m.perdido)s.appendChild(sv('text',{x:x2,y:ye+5,class:'x','text-anchor':'middle'},'✕'));
+    const mx=x1+(x2-x1)*0.42,my=y1+(ye-y1)*0.42;
+    s.appendChild(sv('text',{x:mx,y:my-4,class:'m','text-anchor':'middle'},m.txt));
+  });
+  E.ev.forEach(e=>{
+    const x=px(e.t),y=Y[LANE[e.l]];
+    if(e.x){s.appendChild(sv('text',{x:x,y:y+6,class:'x','text-anchor':'middle'},'✕'));s.appendChild(sv('text',{x:x,y:e.l==='C'?y+22:y-14,class:'m','text-anchor':'middle'},e.txt));return;}
+    s.appendChild(sv('circle',{cx:x,cy:y,r:5,class:'pt '+e.k}));
+    s.appendChild(sv('text',{x:x,y:e.l==='C'?y-10:y+20,'text-anchor':'middle'},e.txt));
+  });
+  const c=$('#c11l1-caja');c.textContent='';c.appendChild(s);
+  c.scrollLeft=c.scrollWidth;
+}
+function lectura(){
+  const A=E.A,B=E.B,C=E.C;
+  const fin=FIN.includes(A.estado)&&FIN.includes(B.estado);
+  let m='';
+  if(fin){
+    if(A.estado==='confirmado'&&B.estado==='confirmado')m='<b class="ok">Atómica: confirmada en las dos particiones.</b> puntos:2 = '+A.v+' y puntos:15 = '+B.v+', suman '+(A.v+B.v)+'.';
+    else if(A.estado==='abortado'&&B.estado==='abortado')m='<b class="ok">Atómica: abortada en las dos.</b> puntos:2 = '+A.v+' y puntos:15 = '+B.v+', suman '+(A.v+B.v)+'. '+(E.monto>354?'A votó no porque Simón solo tiene 354.':'');
+    else m='<b class="warn">Atomicidad rota.</b> Una confirmó y otra abortó.';
+    if(C.caido)m+=' El coordinador sigue caído, pero ya no hace falta para estas claves.';
+    else if(C.estado!=='terminó')m+=' El coordinador aún no cerró su registro.';
+    m+=' Cerrojos: ninguno.';
+  }else if(A.estado==='inicial'&&B.estado==='inicial'&&C.caido){
+    m='<b class="ok">Nadie votó.</b> El coordinador se cayó antes de pedir nada: ninguna partición tiene cerrojos y la transferencia simplemente no ocurrió. La aplicación la reintentará.';
+  }else if(C.caido&&(A.cerrojo||B.cerrojo)){
+    const pr=['A','B'].filter(x=>E[x].estado==='preparado');
+    m='<b class="warn">Bloqueo.</b> El coordinador está caído y '+pr.join(' y ')+' '+(pr.length>1?'están PREPARADAS':'está PREPARADA')+': votaron sí y no pueden decidir solas, porque tal vez la decisión ya salió. Cerrojos tomados sobre '+pr.map(x=>E[x].clave).join(' y ')+'.';
+    if(E.reloj)m+=' Pasaron '+E.reloj+' s y '+E.espera+' peticiones esperan esos cerrojos.';
+    m+=' Reinicia el coordinador o prueba que se consulten.';
+  }else if(B.caido){
+    m='B se cayó tras votar sí. Su registro dice PREPARADO, así que al volver deberá preguntar al coordinador. Mientras tanto, el cerrojo de puntos:15 sigue tomado.';
+  }else{
+    m='La transferencia avanza. Los cerrojos están tomados: '+(A.cerrojo||B.cerrojo?[A.cerrojo?A.clave:null,B.cerrojo?B.clave:null].filter(Boolean).join(' y '):'ninguno')+'.';
+  }
+  const o=$('#c11l1-out');o.textContent='';const sp=h('span');sp.innerHTML=m;o.appendChild(sp);
+}
+function pinta(){
+  celdaC();celda('#c11l1-A','A');celda('#c11l1-B','B');dibuja();lectura();
+  const caido=E.C.caido||E.A.caido||E.B.caido;
+  const hay=E.cola.some(a=>!E[a.o].caido&&(!a.n||E.m[a.n]));
+  $('#c11l1-sig').disabled=!hay;
+  $('#c11l1-rest').disabled=!caido;
+  $('#c11l1-cons').disabled=!(E.C.caido&&(E.A.estado==='preparado'||E.B.estado==='preparado')&&!hay);
+  $('#c11l1-esp').disabled=!(E.A.cerrojo||E.B.cerrojo);
+}
+$('#c11l1-sig').addEventListener('click',()=>{siguiente();pinta();});
+$('#c11l1-rest').addEventListener('click',()=>{reiniciaNodo();pinta();});
+$('#c11l1-cons').addEventListener('click',()=>{consultan();pinta();});
+$('#c11l1-esp').addEventListener('click',()=>{esperar();pinta();});
+$('#c11l1-rs').addEventListener('click',nuevo);
+$('#c11l1-monto').addEventListener('change',nuevo);
+$('#c11l1-falla').addEventListener('change',nuevo);
+nuevo();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="11-lab-3"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const NODOS=['n1','n2','n3','n4','n5'];
+const POS={n1:[150,40],n2:[231,99],n3:[200,195],n4:[100,195],n5:[69,99]};
+let E;
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+function sv(tag,at,txt){const e=document.createElementNS(NS,tag);Object.keys(at||{}).forEach(k=>e.setAttribute(k,at[k]));if(txt!=null)e.textContent=txt;return e;}
+function grupo(miembros){const g={miembros:miembros,lider:miembros[0],term:1,log:[],len:{}};miembros.forEach(m=>g.len[m]=0);return g;}
+function nuevo(){
+  const tres=$('#c11l3-rep').value==='3',monto=+$('#c11l3-monto').value;
+  E={tres:tres,monto:monto,paso:0,up:{n1:true,n2:true,n3:true,n4:true,n5:true},
+    A:grupo(tres?['n2','n3','n5']:['n2']),B:grupo(tres?['n1','n5','n3']:['n1']),
+    vA:354,vB:259,lockA:false,lockB:false,votoA:null,decision:null,nota:'Pulsa «Paso» para empezar.',espera:''};
+  pinta();
+}
+function quorum(G){const v=G.miembros.filter(m=>E.up[m]).length;return v>=Math.floor(G.miembros.length/2)+1;}
+function nombre(G){return G===E.A?'A':'B';}
+// Devuelve 'ok', 'eleccion' (consumio el paso) o 'bloqueada'
+function preparar(G){
+  if(!quorum(G)){
+    E.espera='La partición '+nombre(G)+' no tiene mayoría ('+G.miembros.filter(m=>E.up[m]).length+' vivo'+(G.miembros.filter(m=>E.up[m]).length===1?'':'s')+' de '+G.miembros.length+'): espera. No se pierde ni se inventa ningún punto, la transferencia solo queda detenida.';
+    return 'bloqueada';
+  }
+  if(!E.up[G.lider]){
+    const nuevoL=G.miembros.find(m=>E.up[m]);
+    const viejo=G.lider;G.lider=nuevoL;G.term++;
+    E.nota='<b>Elección en la partición '+nombre(G)+'.</b> '+viejo+', su líder, está caído. '+nuevoL+' gana la elección del término '+G.term+' y lee el registro que ya tenía replicado ('+G.log.length+' anotación'+(G.log.length===1?'':'es')+'). '+(nombre(G)==='B'?'Como líder de B, ahora es el coordinador. ':'')+'Pulsa «Paso» otra vez para seguir con la transferencia.';
+    return 'eleccion';
+  }
+  return 'ok';
+}
+function anota(G,txt,k){
+  G.log.push({t:txt,k:k||''});
+  G.miembros.forEach(m=>{if(E.up[m])G.len[m]=G.log.length;});
+}
+const PASOS=[
+  'El coordinador (líder de B) recibe la transferencia y envía PREPARE a la partición A',
+  'A prepara: toma el cerrojo de puntos:2, replica PREPARE en su grupo y vota',
+  'B prepara: toma el cerrojo de puntos:15 y replica PREPARE en su grupo',
+  'El coordinador replica la DECISIÓN en el grupo de B (el punto sin retorno)',
+  'A recibe la decisión, replica COMMIT o ABORT y libera su cerrojo',
+  'B replica COMMIT o ABORT, libera su cerrojo y responde a la app'
+];
+function haz(){
+  if(E.paso>=PASOS.length)return;
+  E.espera='';
+  const p=E.paso;
+  let G=(p===0||p===2||p===3||p===5)?E.B:E.A,r=preparar(G);
+  if(r==='eleccion')return;
+  if(r==='bloqueada')return;
+  const re=E.tres&&(G.log.length>0||E.A.term>1||E.B.term>1);
+  if(p===0){E.nota='El coordinador es '+E.B.lider+'. Manda PREPARE a '+E.A.lider+', el líder de A, y prepara su propia parte.';}
+  else if(p===1){
+    if(E.vA-E.monto<0){anota(E.A,'ABORT (no alcanza)','a');E.votoA='no';E.nota='<b>A vota NO.</b> Simón tiene '+E.vA+' y quiere regalar '+E.monto+': dejaría puntos:2 en '+(E.vA-E.monto)+'. A replica ABORT en su grupo y no toma cerrojo.';}
+    else{anota(E.A,'PREPARE −'+E.monto);E.lockA=true;E.votoA='si';E.nota='<b>A vota SÍ.</b> '+E.A.lider+' tomó el cerrojo de puntos:2 y replicó PREPARE (−'+E.monto+') en una mayoría de su grupo. Aunque '+E.A.lider+' se caiga, otro nodo de A sabe que A prometió confirmar.';}
+  }else if(p===2){
+    anota(E.B,'PREPARE +'+E.monto);E.lockB=true;E.nota='B anotó PREPARE (+'+E.monto+') en su grupo y tomó el cerrojo de puntos:15.'+(E.B.term>1?' (El nuevo coordinador volvió a pedirle el voto a A, que ya tenía su PREPARE en el registro y respondió igual.)':'');
+  }else if(p===3){
+    E.decision=E.votoA==='si'?'COMMIT':'ABORT';
+    anota(E.B,'DECISIÓN '+E.decision,E.decision==='COMMIT'?'d':'a');
+    E.nota='<b>Decisión '+E.decision+'.</b> El coordinador la replicó en el grupo de B: desde que una mayoría la tiene, no importa quién se caiga, la decisión sobrevive y manda.';
+  }else if(p===4){
+    if(E.decision==='COMMIT'){anota(E.A,'COMMIT','d');E.vA-=E.monto;}
+    else if(E.votoA!=='no'){anota(E.A,'ABORT','a');}
+    E.lockA=false;
+    E.nota='A '+(E.decision==='COMMIT'?'aplicó COMMIT: puntos:2 = '+E.vA+'.':'terminó en ABORT: puntos:2 = '+E.vA+'.')+' Cerrojo de A libre.';
+  }else if(p===5){
+    if(E.decision==='COMMIT'){anota(E.B,'COMMIT','d');E.vB+=E.monto;}
+    else anota(E.B,'ABORT','a');
+    E.lockB=false;
+    E.nota='B '+(E.decision==='COMMIT'?'aplicó COMMIT: puntos:15 = '+E.vB+'.':'terminó en ABORT: puntos:15 = '+E.vB+'.')+' Cerrojos libres. La app recibe '+(E.decision==='COMMIT'?'«transferencia hecha»':'«transferencia rechazada»')+'.';
+  }
+  E.paso++;
+}
+function dibujaGrafo(){
+  const s=sv('svg',{viewBox:'0 0 300 250',class:'c11l3-g',role:'img','aria-label':'Cinco nodos en pentágono con las dos particiones: A con n2, n3 y n5, y B con n1, n5 y n3'});
+  const pts=ms=>ms.map(m=>POS[m].join(',')).join(' ');
+  if(E.tres){s.appendChild(sv('polygon',{points:pts(['n2','n3','n5']),class:'gA'}));s.appendChild(sv('polygon',{points:pts(['n1','n5','n3']),class:'gB'}));}
+  NODOS.forEach(n=>{
+    const [x,y]=POS[n],cae=!E.up[n];
+    s.appendChild(sv('circle',{cx:x,cy:y,r:19,class:'nodo'+(cae?' cae':'')}));
+    if(E.A.lider===n)s.appendChild(sv('circle',{cx:x,cy:y,r:24,class:'anA'}));
+    if(E.B.lider===n)s.appendChild(sv('circle',{cx:x,cy:y,r:29,class:'anB'}));
+    s.appendChild(sv('text',{x:x,y:cae?y-2:y+5,class:'nt'+(cae?' cae':'')},n));
+    if(cae)s.appendChild(sv('text',{x:x,y:y+14,class:'x'},'✕'));
+  });
+  s.appendChild(sv('text',{x:150,y:228,class:'m'},'borde azul: líder de A (término '+E.A.term+')'));
+  s.appendChild(sv('text',{x:150,y:242,class:'m'},'borde verde: líder de B (término '+E.B.term+')'));
+  const f=$('#c11l3-fig');f.textContent='';f.appendChild(s);
+}
+function chips(G,m){
+  const td=h('td');
+  if(!G.miembros.includes(m)){td.textContent='—';return td;}
+  if(!E.up[m])td.className='cae';
+  const n=G.len[m];
+  for(let i=0;i<n;i++){const e=G.log[i];td.appendChild(h('span','c11l3-e '+e.k,e.t));}
+  if(!E.up[m]){td.appendChild(h('div',null,'caído'+(n<G.log.length?' · le faltan '+(G.log.length-n):'')));}
+  else if(!n)td.appendChild(document.createTextNode('vacío'));
+  return td;
+}
+function tabla(){
+  const t=h('table','c11l3-t'),th=h('tr');
+  ['nodo','partición A','partición B'].forEach(x=>th.appendChild(h('th',null,x)));t.appendChild(th);
+  NODOS.forEach(n=>{
+    const tr=h('tr');tr.appendChild(h('td',null,n+(E.A.lider===n?' (L-A)':'')+(E.B.lider===n?' (L-B)':'')));
+    tr.appendChild(chips(E.A,n));tr.appendChild(chips(E.B,n));t.appendChild(tr);
+  });
+  const c=$('#c11l3-tab');c.textContent='';c.appendChild(t);
+}
+function guion(){
+  const g=$('#c11l3-guion');g.textContent='';
+  PASOS.forEach((s,i)=>{const li=h('li',i<E.paso?'hecho':(i===E.paso?'sig':''));li.appendChild(h('b',null,i<E.paso?'✓':(i+1)+'.'));li.appendChild(h('span',null,s));g.appendChild(li);});
+}
+function botones(){
+  const b=$('#c11l3-nodos');b.textContent='';
+  NODOS.forEach(n=>{
+    const x=h('button',null,(E.up[n]?'Apagar ':'Encender ')+n);x.type='button';x.setAttribute('aria-pressed',E.up[n]?'false':'true');
+    x.addEventListener('click',()=>{
+      E.up[n]=!E.up[n];
+      if(E.up[n]){
+        ['A','B'].forEach(k=>{const G=E[k];if(G.miembros.includes(n)&&E.up[G.lider]&&quorum(G))G.len[n]=G.log.length;});
+        E.nota='<b>'+n+' vuelve.</b> Si su grupo tiene líder, se pone al día con el registro del líder.';
+      }else{
+        E.nota='<b>'+n+' se apaga.</b> '+((E.A.lider===n||E.B.lider===n)?'Era líder: su grupo deberá elegir otro en el siguiente paso.':'No era líder de nada: los grupos que lo tienen siguen con mayoría si les quedan dos nodos.');
+      }
+      E.espera='';pinta();
+    });
+    b.appendChild(x);
+  });
+}
+function lectura(){
+  const fin=E.paso>=PASOS.length;
+  let m=E.nota;
+  const sum=E.vA+E.vB;
+  if(E.espera){
+    m='<b class="warn">Detenida.</b> '+E.espera;
+    if(E.paso===5&&E.decision==='COMMIT')m+=' <b>Estado intermedio:</b> A ya aplicó COMMIT (puntos:2 = '+E.vA+') y B espera a tener mayoría para aplicarlo, así que los '+E.monto+' puntos restados aún no se han sumado y la suma es '+sum+', no '+(sum+E.monto)+'.'+(E.tres?'':' En esta versión la decisión vive solo en n1: hasta que vuelva, nadie más la conoce.')+' Cuando B pueda aplicarla, la suma vuelve a '+(sum+E.monto)+'.';
+  }
+  m+='<br>puntos:2 = <b>'+E.vA+'</b> · puntos:15 = <b>'+E.vB+'</b> · suman '+sum+' · cerrojos: '+((E.lockA?'puntos:2 ':'')+(E.lockB?'puntos:15':'')||'ninguno');
+  if(fin)m+=' · <b class="ok">'+(E.decision==='COMMIT'?'Completa: los dos cambios valen.':'Abortada: ninguno vale.')+'</b>';
+  else if(E.paso>=4)m+=' · la decisión ya está tomada y replicada; solo falta aplicarla.';
+  const o=$('#c11l3-out');o.textContent='';const sp=h('span');sp.innerHTML=m;o.appendChild(sp);
+}
+function pinta(){
+  botones();dibujaGrafo();tabla();guion();lectura();
+  $('#c11l3-sig').disabled=E.paso>=PASOS.length;
+}
+$('#c11l3-sig').addEventListener('click',()=>{haz();pinta();});
+$('#c11l3-rs').addEventListener('click',nuevo);
+$('#c11l3-monto').addEventListener('change',nuevo);
+$('#c11l3-rep').addEventListener('change',nuevo);
+nuevo();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="11-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+function sv(tag,at,txt){const e=document.createElementNS(NS,tag);Object.keys(at||{}).forEach(k=>e.setAttribute(k,at[k]));if(txt!=null)e.textContent=txt;return e;}
+const sg=n=>(n>0?'+':(n<0?'−':''))+Math.abs(n);
+function calcula(){
+  const tt=$('#c11l2-modo').value==='tt',L=+$('#c11l2-rep').value,eps=+$('#c11l2-eps').value,
+    e1=+$('#c11l2-e1').value,e2=+$('#c11l2-e2').value,g=+$('#c11l2-g').value;
+  const s1=tt?e1+eps:e1,espera=tt?2*eps:0,ack=Math.max(L,espera),ini2=ack+g,s2=tt?ini2+e2+eps:ini2+e2;
+  return {tt:tt,L:L,eps:eps,e1:e1,e2:e2,g:g,s1:s1,espera:espera,ack:ack,ini2:ini2,s2:s2,ok:s2>s1,
+    cubre1:Math.abs(e1)<=eps,cubre2:Math.abs(e2)<=eps};
+}
+function dibuja(r){
+  const lo=Math.floor(Math.min(0,r.e1-r.eps,r.s1,r.s2,r.e2-r.eps)-4),hi=Math.ceil(Math.max(r.ack+r.g+8,r.s1,r.s2,r.eps*2+4,r.e1+r.eps)+6);
+  const X0=170,XW=500,W=700,H=270;
+  const x=t=>X0+(t-lo)/(hi-lo)*XW;
+  const s=sv('svg',{viewBox:'0 0 '+W+' '+H,class:'c11l2-g',role:'img','aria-label':'Línea de tiempo de T1 con su replicación y su espera de confirmación, y de T2 con su marca de tiempo'});
+  // eje
+  s.appendChild(sv('line',{x1:X0,y1:232,x2:X0+XW,y2:232,class:'eje'}));
+  const paso=(hi-lo)>80?20:10;
+  for(let t=Math.ceil(lo/paso)*paso;t<=hi;t+=paso){s.appendChild(sv('line',{x1:x(t),y1:228,x2:x(t),y2:236,class:'eje'}));s.appendChild(sv('text',{x:x(t),y:249,'text-anchor':'middle',class:'m'},t+' ms'));}
+  s.appendChild(sv('line',{x1:x(0),y1:28,x2:x(0),y2:232,class:'cero'}));
+  s.appendChild(sv('text',{x:x(0),y:20,'text-anchor':'middle',class:'m'},'T1 pide confirmar'));
+  // fila 1: intervalo TT.now() de T1 (en el reloj del nodo 1)
+  s.appendChild(sv('text',{x:10,y:48,class:'nom'},'Reloj de T1: TT.now()'));
+  const cub=r.cubre1;
+  if(r.tt){
+    s.appendChild(sv('rect',{x:x(r.e1-r.eps),y:36,width:Math.max(2,x(r.e1+r.eps)-x(r.e1-r.eps)),height:18,rx:4,class:cub?'tt':'ttmal'}));
+    s.appendChild(sv('text',{x:x(r.e1+r.eps)+6,y:49,class:'m'},cub?'contiene el tiempo real':'NO contiene el tiempo real'));
+  }else{
+    s.appendChild(sv('line',{x1:x(r.e1),y1:34,x2:x(r.e1),y2:56,class:'ini2'}));
+    s.appendChild(sv('text',{x:x(r.e1)+6,y:49,class:'m'},'el reloj marca '+r.e1+' ms, sin intervalo'));
+  }
+  // fila 2: replicación
+  s.appendChild(sv('text',{x:10,y:80,class:'nom'},'T1: replicar la decisión'));
+  s.appendChild(sv('rect',{x:x(0),y:68,width:Math.max(2,x(r.L)-x(0)),height:18,rx:4,class:'rep'}));
+  s.appendChild(sv('text',{x:x(r.L)+6,y:81,class:'m'},r.L+' ms'));
+  // fila 3: espera
+  s.appendChild(sv('text',{x:10,y:112,class:'nom'},'T1: espera de confirmación'));
+  if(r.espera>0){s.appendChild(sv('rect',{x:x(0),y:100,width:x(r.espera)-x(0),height:18,rx:4,class:'esp'}));
+    s.appendChild(sv('text',{x:x(r.espera)+6,y:113,class:'m'},'2ε = '+r.espera+' ms'));}
+  else s.appendChild(sv('text',{x:x(0)+6,y:113,class:'m'},'sin espera'));
+  // OK de T1 e inicio de T2
+  s.appendChild(sv('line',{x1:x(r.ack),y1:60,x2:x(r.ack),y2:232,class:'ack'}));
+  s.appendChild(sv('text',{x:x(r.ack)+6,y:136,class:'m'},'OK de T1 · '+r.ack+' ms'));
+  // fila 4: T2
+  s.appendChild(sv('text',{x:10,y:162,class:'nom'},'T2: leer los puntos'));
+  s.appendChild(sv('rect',{x:x(r.ini2),y:150,width:Math.max(6,x(r.ini2+Math.max(r.g,0)+6)-x(r.ini2)),height:18,rx:4,class:'rd'}));
+  s.appendChild(sv('line',{x1:x(r.ini2),y1:146,x2:x(r.ini2),y2:232,class:'ini2'}));
+  s.appendChild(sv('text',{x:x(r.ini2)+8,y:181,class:'m'},'T2 empieza · '+r.ini2+' ms'));
+  // fila 5: marcas de tiempo en el eje del reloj
+  s.appendChild(sv('text',{x:10,y:208,class:'nom'},'Marcas de tiempo'));
+  const rombo=(t,et,cls)=>{const cx=x(t),cy=204;
+    s.appendChild(sv('path',{d:'M'+cx+' '+(cy-8)+'L'+(cx+8)+' '+cy+'L'+cx+' '+(cy+8)+'L'+(cx-8)+' '+cy+'Z',class:'rombo '+cls}));
+    s.appendChild(sv('text',{x:cx+(izq?-12:12),y:cy-10,'text-anchor':izq?'end':'start'},et));};
+  let izq=false;
+  izq=r.s1<=r.s2;rombo(r.s1,'s1 = '+r.s1,'');
+  izq=!(r.s1<=r.s2);rombo(r.s2,'s2 = '+r.s2,r.ok?'':'mal');
+  $('#c11l2-fig').textContent='';$('#c11l2-fig').appendChild(s);
+}
+function lectura(r){
+  const extra=r.ack-r.L;
+  let m='';
+  if(r.ok){
+    m='<b class="ok">Orden respetado.</b> T1 recibe s1 = '+r.s1+' ms y T2, que empezó después de que T1 respondiera, recibe s2 = '+r.s2+' ms, mayor. Quien lea con s2 ve la transferencia.';
+  }else{
+    m='<b class="warn">Orden roto.</b> T2 empezó cuando T1 ya había respondido, pero recibe s2 = '+r.s2+' ms, que no es mayor que s1 = '+r.s1+' ms. Una lectura con s2 no vería los 100 puntos ya transferidos: la historia parece ir al revés de lo que ocurrió en el mundo.';
+    if(r.tt&&(!r.cubre1||!r.cubre2))m+=' Aquí falló el supuesto de TrueTime: el error real de un reloj ('+(r.cubre1?sg(r.e2):sg(r.e1))+' ms) es mayor que la ε declarada ('+r.eps+' ms).';
+    else if(!r.tt)m+=' Sin espera, T1 contesta a los '+r.ack+' ms, pero el reloj del nodo 1 iba '+sg(r.e1)+' ms y el del nodo 2, '+sg(r.e2)+' ms, y nadie lo tuvo en cuenta.';
+  }
+  m+='<br>Latencia de T1: <b class="big">'+r.ack+' ms</b>'+(r.tt?' = máximo entre la replicación ('+r.L+' ms) y 2ε ('+r.espera+' ms)'+(extra>0?'; la espera añade '+extra+' ms':'; la espera queda escondida dentro de la replicación'):' (solo la replicación)');
+  m+='.<br>Como T1 retiene los cerrojos hasta responder, sobre esas dos claves caben como mucho unas '+Math.floor(1000/Math.max(r.ack,1))+' transferencias por segundo.';
+  const o=$('#c11l2-out');o.textContent='';const sp=document.createElement('span');sp.innerHTML=m;o.appendChild(sp);
+}
+function ciclo(){
+  $('#c11l2-eo').textContent=$('#c11l2-eps').value+' ms';
+  $('#c11l2-e1o').textContent=sg(+$('#c11l2-e1').value)+' ms';
+  $('#c11l2-e2o').textContent=sg(+$('#c11l2-e2').value)+' ms';
+  $('#c11l2-go').textContent=$('#c11l2-g').value+' ms';
+  const r=calcula();dibuja(r);lectura(r);
+}
+['#c11l2-modo','#c11l2-rep','#c11l2-eps','#c11l2-e1','#c11l2-e2','#c11l2-g'].forEach(i=>$(i).addEventListener('input',ciclo));
+ciclo();
+})();
+</script>
+</body>
+</html>

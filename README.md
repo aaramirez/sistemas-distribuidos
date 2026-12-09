@@ -4,7 +4,7 @@ Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y ve
 
 **Ver en línea:** https://aaramirez.github.io/sistemas-distribuidos/
 
-Este repositorio solo tiene el sitio generado. El curso está en preparación: la tabla de contenido ya está publicada para revisión.
+Este repositorio solo tiene el sitio generado. Curso completo: 14 capítulos con laboratorios interactivos, diagramas y prácticas. Los laboratorios son clústeres simulados en la página (cortas la red, apagas nodos, retrasas mensajes) y las prácticas levantan un clúster etcd de verdad en tu computador, sin Docker.
 
 | # | Capítulo |
 |---|---|

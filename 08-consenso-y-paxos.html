@@ -1,0 +1,1050 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Consenso y Paxos · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="consenso-y-paxos">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 08 DE 14</span><h1>El consenso y Paxos</h1><p class="lede">Cinco servidores deben acordar cuál escritura va primera, uno se cae a la mitad y la red pierde mensajes. Ese es el problema del consenso, y casi todo lo demás en un sistema distribuido (elegir un líder, ordenar un log, confirmar una transacción) es consenso con otro nombre. Este capítulo lo define con precisión, explica por qué equivale a mantener un log replicado y por qué hacen falta $2f + 1$ nodos para tolerar $f$ caídas, desarrolla Paxos de un solo valor con su demostración de seguridad, lo extiende a Multi-Paxos y muestra cómo esquiva el teorema de imposibilidad de Fischer, Lynch y Paterson (FLP): nunca se equivoca, y decide cuando la red se porta bien.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>El problema: acuerdo, validez y terminación</h2><div class="prose"><p>La app y la caja de Mirador intentan a la vez cambiar el carrito 15: la app agrega un Croissant y la caja quita el Capuchino. Las réplicas del almacén recibieron las dos peticiones en órdenes distintos y tienen que decidir <b>una sola</b> historia, que todas compartan y que no cambie después. Poner a todas de acuerdo en un valor, aun si algunas se caen y la red pierde mensajes, es el problema del <b>consenso</b> (<i>consensus</i>).</p></div><div class="analogia"><b>Imagínalo así</b><p>Un comité de cinco personas debe fijar la fecha de una reunión, pero solo se comunica por mensajes de texto que a veces no llegan, y cualquiera puede quedarse sin batería. Nadie puede esperar a todos. El comité necesita una regla tal que, una vez que alguien anuncie «quedó el martes», ese martes nunca se pueda cambiar, aunque quien lo anunció desaparezca, y que además el comité termine decidiendo algo y no se quede discutiendo para siempre.</p></div><div class="enunciado enunciado-definicion" id="c8-consenso"><p class="enunciado-t"><b>Definición 8.1</b> <span class="nombre">(consenso)</span></p><p>Cada proceso propone un valor. Un algoritmo resuelve el consenso si, en toda ejecución, cumple: - <b>Acuerdo</b> (<i>agreement</i>): dos procesos no deciden valores distintos (incluso si uno de ellos se cae después). - <b>Validez</b> (<i>validity</i>): el valor decidido fue propuesto por algún proceso. - <b>Terminación</b> (<i>termination</i>): todo proceso que no falla acaba por decidir. - <b>Integridad</b> (<i>integrity</i>): ningún proceso decide más de una vez.</p></div><figure class="fig fig-esquema" id="08-diagrama-1"><div class="lienzo"><svg viewBox="0 0 880 400" style="min-width:760px" role="img" aria-label="El problema del consenso. Cinco nodos proponen un valor cada uno: n1 propone A, n2 B, n3 B, n4 A y n5 B. El protocolo de consenso hace que todos los nodos que no han fallado decidan el mismo valor, B; n4 se cae y no decide. Debajo, las propiedades: acuerdo y validez son de seguridad, terminación es de vivacidad, e integridad dice que cada nodo decide una sola vez." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m081-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m081-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m081-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m081-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m081-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m081-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m081-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CINCO PROPUESTAS, UNA SOLA DECISIÓN</text>
+<text x="140" y="50" class="t t-s t-b" text-anchor="middle">propone A</text>
+<circle cx="140" cy="82" r="22" class="c-red"/>
+<text x="140" y="87" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="140" y1="106" x2="140" y2="138" class="ln s-red" marker-end="url(#m081-r)" style="stroke-width:1.4"/>
+<text x="290" y="50" class="t t-s t-b" text-anchor="middle">propone B</text>
+<circle cx="290" cy="82" r="22" class="c-red"/>
+<text x="290" y="87" class="t t-s t-b" text-anchor="middle">n2</text>
+<line x1="290" y1="106" x2="290" y2="138" class="ln s-red" marker-end="url(#m081-r)" style="stroke-width:1.4"/>
+<text x="440" y="50" class="t t-s t-b" text-anchor="middle">propone B</text>
+<circle cx="440" cy="82" r="22" class="c-red"/>
+<text x="440" y="87" class="t t-s t-b" text-anchor="middle">n3</text>
+<line x1="440" y1="106" x2="440" y2="138" class="ln s-red" marker-end="url(#m081-r)" style="stroke-width:1.4"/>
+<text x="590" y="50" class="t t-s t-b" text-anchor="middle">propone A</text>
+<circle cx="590" cy="82" r="22" class="caja s-warm"/>
+<text x="590" y="87" class="t t-s t-b" text-anchor="middle">n4</text>
+<line x1="590" y1="106" x2="590" y2="138" class="ln s-red" marker-end="url(#m081-r)" style="stroke-width:1.4"/>
+<text x="740" y="50" class="t t-s t-b" text-anchor="middle">propone B</text>
+<circle cx="740" cy="82" r="22" class="c-red"/>
+<text x="740" y="87" class="t t-s t-b" text-anchor="middle">n5</text>
+<line x1="740" y1="106" x2="740" y2="138" class="ln s-red" marker-end="url(#m081-r)" style="stroke-width:1.4"/>
+<rect x="90" y="140" width="700" height="46" rx="6" class="c-tra"/>
+<text x="440" y="168" class="t t-s t-b k-tra" text-anchor="middle">protocolo de consenso (Paxos, Raft…) sobre una red que pierde mensajes</text>
+<line x1="140" y1="186" x2="140" y2="212" class="ln s-enl" marker-end="url(#m081-g)" style="stroke-width:1.4"/>
+<circle cx="140" cy="232" r="20" class="c-enl"/>
+<text x="140" y="237" class="t t-s t-b" text-anchor="middle">B</text>
+<text x="140" y="268" class="t t-xs t-m" text-anchor="middle">n1 decide</text>
+<line x1="290" y1="186" x2="290" y2="212" class="ln s-enl" marker-end="url(#m081-g)" style="stroke-width:1.4"/>
+<circle cx="290" cy="232" r="20" class="c-enl"/>
+<text x="290" y="237" class="t t-s t-b" text-anchor="middle">B</text>
+<text x="290" y="268" class="t t-xs t-m" text-anchor="middle">n2 decide</text>
+<line x1="440" y1="186" x2="440" y2="212" class="ln s-enl" marker-end="url(#m081-g)" style="stroke-width:1.4"/>
+<circle cx="440" cy="232" r="20" class="c-enl"/>
+<text x="440" y="237" class="t t-s t-b" text-anchor="middle">B</text>
+<text x="440" y="268" class="t t-xs t-m" text-anchor="middle">n3 decide</text>
+<line x1="581" y1="223" x2="599" y2="241" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="581" y1="241" x2="599" y2="223" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="590" y="262" class="t t-xs t-m" text-anchor="middle">se cae: no decide</text>
+<line x1="740" y1="186" x2="740" y2="212" class="ln s-enl" marker-end="url(#m081-g)" style="stroke-width:1.4"/>
+<circle cx="740" cy="232" r="20" class="c-enl"/>
+<text x="740" y="237" class="t t-s t-b" text-anchor="middle">B</text>
+<text x="740" y="268" class="t t-xs t-m" text-anchor="middle">n5 decide</text>
+<rect x="20" y="296" width="200" height="84" rx="6" class="c-enl"/>
+<text x="120" y="318" class="t t-s t-b k-enl" text-anchor="middle">Acuerdo (seguridad)</text>
+<text x="120" y="342" class="t t-s" text-anchor="middle">Ningún par de nodos</text>
+<text x="120" y="358" class="t t-s" text-anchor="middle">decide valores distintos.</text>
+<rect x="235" y="296" width="200" height="84" rx="6" class="c-enl"/>
+<text x="335" y="318" class="t t-s t-b k-enl" text-anchor="middle">Validez (seguridad)</text>
+<text x="335" y="342" class="t t-s" text-anchor="middle">El valor decidido fue</text>
+<text x="335" y="358" class="t t-s" text-anchor="middle">propuesto por alguien.</text>
+<rect x="450" y="296" width="200" height="84" rx="6" class="c-apl"/>
+<text x="550" y="318" class="t t-s t-b k-apl" text-anchor="middle">Terminación (vivacidad)</text>
+<text x="550" y="342" class="t t-s" text-anchor="middle">Todo nodo que no falla</text>
+<text x="550" y="358" class="t t-s" text-anchor="middle">acaba por decidir.</text>
+<rect x="665" y="296" width="200" height="84" rx="6" class="caja"/>
+<text x="765" y="318" class="t t-s t-b" text-anchor="middle">Integridad</text>
+<text x="765" y="342" class="t t-s" text-anchor="middle">Cada nodo decide a</text>
+<text x="765" y="358" class="t t-s" text-anchor="middle">lo sumo una vez.</text>
+</svg></div><figcaption><b>Cinco propuestas, una sola decisión.</b> Cinco nodos, <code>n1</code> a <code>n5</code>, proponen A, B, B, A y B. Todos entran a un protocolo de consenso que corre sobre una red que pierde mensajes. <code>n4</code> se cae y no decide; los otros cuatro deciden B. Debajo, las cuatro propiedades: acuerdo y validez (de seguridad), terminación (de vivacidad) e integridad.</figcaption></figure><div class="prose"><p>Las cuatro propiedades son de dos clases, que el <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a> distingue. <b>Acuerdo</b>, <b>validez</b> e <b>integridad</b> son de <b>seguridad</b> (<i>safety</i>, ver <a href="https://aaramirez.github.io/logica-simbolica/11-modal-y-temporal.html" target="_blank" rel="noopener">lógica temporal</a>): dicen que nada malo ocurre, y si se violan lo hacen en un instante concreto, que se puede señalar. <b>Terminación</b> es de <b>vivacidad</b> (<i>liveness</i>): dice que algo bueno ocurre alguna vez, y ningún tramo finito de la ejecución la viola. Basta recordar una frase: un algoritmo de consenso nunca debe equivocarse, y debería acabar. El resultado de Fischer, Lynch y Paterson (FLP, 1985, <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a>) dice que en una red asíncrona con una caída no se pueden garantizar las dos cosas con un algoritmo determinista; la última sección muestra cuál de las dos sacrifica Paxos.</p><p>El consenso es la pieza de abajo de casi todo: elegir al líder de un grupo, decidir qué transacción se confirma, asignar un cerrojo, fijar quién es el dueño de una partición. Los productos lo usan con nombres distintos: etcd y Consul (Raft, <a href="09-raft.html">capítulo 9</a>), ZooKeeper (un protocolo parecido a Paxos), Spanner y Chubby (Paxos), y las cadenas de bloques (otra familia, <a href="10-tolerancia-bizantina.html">capítulo 10</a>).</p></div></section>
+<section><h2>Máquinas de estado replicadas: consenso sobre cada entrada de un log</h2><div class="prose"><p>Una <b>máquina de estado</b> (<i>state machine</i>) es un programa determinista: dado su estado y un comando, produce siempre el mismo estado nuevo. El almacén del curso lo es: sus comandos son <code>put(clave, valor)</code> y su estado es la tabla de claves. Si tres réplicas parten del mismo estado y aplican <b>los mismos comandos en el mismo orden</b>, terminan con el mismo estado. Esa es la idea de la <b>replicación de máquina de estado</b> (<i>state machine replication</i>), que Leslie Lamport bosquejó en 1978 y Fred Schneider desarrolló en 1990.</p><p>Lo único que hace falta, entonces, es que las réplicas se pongan de acuerdo en <b>el orden</b>. Para eso se arma un <b>log</b> (<i>registro</i>): una lista de ranuras numeradas, y para cada ranura se corre <b>una instancia de consenso</b> que decide qué comando ocupa esa ranura. Una vez decidida, la ranura no cambia nunca.</p></div><figure class="fig fig-esquema" id="08-diagrama-2"><div class="lienzo"><svg viewBox="0 0 880 360" style="min-width:760px" role="img" aria-label="Un log replicado. Tres réplicas, n1, n2 y n3, guardan cada una la misma lista de comandos del almacén numerada por ranuras. La ranura 1 es put de carrito:15 con los productos 3 y 13, la 2 es put de stock:3:14 a 0, la 3 es put de carrito:15 con solo el 13 y la 4 es put de carrito:15 vacío. Cada ranura se decide con una instancia de consenso. n1 y n2 tienen las cuatro ranuras y su estado es carrito:15 vacío y stock:3:14 en 0; n3 solo tiene las tres primeras y su estado es carrito:15 con el producto 13: un estado anterior pero consistente con el log de las otras." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m082-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m082-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m082-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m082-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m082-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m082-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m082-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">UN LOG REPLICADO: CADA RANURA ES UNA DECISIÓN DE CONSENSO, Y EL MISMO LOG DA EL MISMO ESTADO</text>
+<rect x="90" y="44" width="118" height="32" rx="6" class="c-tra"/>
+<text x="149" y="64" class="t t-s t-b k-tra" text-anchor="middle">ranura 1</text>
+<rect x="214" y="44" width="118" height="32" rx="6" class="c-tra"/>
+<text x="273" y="64" class="t t-s t-b k-tra" text-anchor="middle">ranura 2</text>
+<rect x="338" y="44" width="118" height="32" rx="6" class="c-tra"/>
+<text x="397" y="64" class="t t-s t-b k-tra" text-anchor="middle">ranura 3</text>
+<rect x="462" y="44" width="118" height="32" rx="6" class="c-tra"/>
+<text x="521" y="64" class="t t-s t-b k-tra" text-anchor="middle">ranura 4</text>
+<text x="90" y="96" class="t t-xs t-m" text-anchor="start">cada ranura se decide con una instancia de consenso, una sola vez y para siempre</text>
+<text x="20" y="138" class="t t-s t-b" text-anchor="start">n1</text>
+<rect x="90" y="112" width="118" height="48" rx="6" class="c-red"/>
+<text x="149" y="130" class="t t-xs t-m" text-anchor="middle">put carrito:15</text>
+<text x="149" y="146" class="t t-xs t-b" text-anchor="middle">{3:1, 13:1}</text>
+<rect x="214" y="112" width="118" height="48" rx="6" class="c-red"/>
+<text x="273" y="130" class="t t-xs t-m" text-anchor="middle">put stock:3:14</text>
+<text x="273" y="146" class="t t-xs t-b" text-anchor="middle">0</text>
+<rect x="338" y="112" width="118" height="48" rx="6" class="c-red"/>
+<text x="397" y="130" class="t t-xs t-m" text-anchor="middle">put carrito:15</text>
+<text x="397" y="146" class="t t-xs t-b" text-anchor="middle">{13:1}</text>
+<rect x="462" y="112" width="118" height="48" rx="6" class="c-red"/>
+<text x="521" y="130" class="t t-xs t-m" text-anchor="middle">put carrito:15</text>
+<text x="521" y="146" class="t t-xs t-b" text-anchor="middle">{}</text>
+<text x="20" y="200" class="t t-s t-b" text-anchor="start">n2</text>
+<rect x="90" y="174" width="118" height="48" rx="6" class="c-red"/>
+<text x="149" y="192" class="t t-xs t-m" text-anchor="middle">put carrito:15</text>
+<text x="149" y="208" class="t t-xs t-b" text-anchor="middle">{3:1, 13:1}</text>
+<rect x="214" y="174" width="118" height="48" rx="6" class="c-red"/>
+<text x="273" y="192" class="t t-xs t-m" text-anchor="middle">put stock:3:14</text>
+<text x="273" y="208" class="t t-xs t-b" text-anchor="middle">0</text>
+<rect x="338" y="174" width="118" height="48" rx="6" class="c-red"/>
+<text x="397" y="192" class="t t-xs t-m" text-anchor="middle">put carrito:15</text>
+<text x="397" y="208" class="t t-xs t-b" text-anchor="middle">{13:1}</text>
+<rect x="462" y="174" width="118" height="48" rx="6" class="c-red"/>
+<text x="521" y="192" class="t t-xs t-m" text-anchor="middle">put carrito:15</text>
+<text x="521" y="208" class="t t-xs t-b" text-anchor="middle">{}</text>
+<text x="20" y="262" class="t t-s t-b" text-anchor="start">n3</text>
+<rect x="90" y="236" width="118" height="48" rx="6" class="c-red"/>
+<text x="149" y="254" class="t t-xs t-m" text-anchor="middle">put carrito:15</text>
+<text x="149" y="270" class="t t-xs t-b" text-anchor="middle">{3:1, 13:1}</text>
+<rect x="214" y="236" width="118" height="48" rx="6" class="c-red"/>
+<text x="273" y="254" class="t t-xs t-m" text-anchor="middle">put stock:3:14</text>
+<text x="273" y="270" class="t t-xs t-b" text-anchor="middle">0</text>
+<rect x="338" y="236" width="118" height="48" rx="6" class="c-red"/>
+<text x="397" y="254" class="t t-xs t-m" text-anchor="middle">put carrito:15</text>
+<text x="397" y="270" class="t t-xs t-b" text-anchor="middle">{13:1}</text>
+<rect x="462" y="236" width="118" height="48" rx="6" class="caja" style="stroke-dasharray:4 3"/>
+<text x="521" y="264" class="t t-xs t-m" text-anchor="middle">todavía no llegó</text>
+<line x1="592" y1="130" x2="620" y2="130" class="ln s-enl" marker-end="url(#m082-g)" style="stroke-width:1.4"/>
+<rect x="626" y="112" width="200" height="48" rx="6" class="c-enl"/>
+<text x="726" y="132" class="t t-xs t-b" text-anchor="middle">estado de n1 y n2</text>
+<text x="726" y="148" class="t t-xs" text-anchor="middle">carrito:15 = {} · stock:3:14 = 0</text>
+<rect x="626" y="236" width="200" height="48" rx="6" class="c-enl"/>
+<text x="726" y="256" class="t t-xs t-b" text-anchor="middle">estado de n3 (va atrasada)</text>
+<text x="726" y="272" class="t t-xs" text-anchor="middle">carrito:15 = {13:1} · stock:3:14 = 0</text>
+<line x1="622" y1="266" x2="612" y2="266" class="ln s-enl" marker-end="url(#m082-g)" style="stroke-width:1.4"/>
+<text x="440" y="320" class="t t-s" text-anchor="middle">La máquina de estado es determinista: el mismo prefijo del log produce el mismo estado.</text>
+<text x="440" y="340" class="t t-s t-m" text-anchor="middle">Quien va atrasada no se contradice con las demás: solo ha aplicado menos comandos.</text>
+</svg></div><figcaption><b>Un log replicado.</b> Tres réplicas guardan cada una la misma lista de comandos del almacén en ranuras: 1, <code>put(carrito:15, {3:1, 13:1})</code>; 2, <code>put(stock:3:14, 0)</code>; 3, <code>put(carrito:15, {13:1})</code>; 4, <code>put(carrito:15, {})</code>. Cada ranura es una decisión de consenso. <code>n1</code> y <code>n2</code> tienen las cuatro y su estado es <code>carrito:15 = {}</code> y <code>stock:3:14 = 0</code>; <code>n3</code> solo recibió las tres primeras y su estado es <code>carrito:15 = {13:1}</code>: va atrasada, pero no se contradice con las demás.</figcaption></figure><div class="prose"><p>Tener un consenso sobre una ranura es equivalente a tener un log replicado, y lo mismo a una <b>difusión de orden total</b> (<i>total order broadcast</i>), la de la sección 4 del <a href="04-difusion-y-estado-global.html">capítulo 4</a>: Chandra y Toueg mostraron en 1996 que cada una se construye con la otra. Por eso este capítulo habla de un valor y el siguiente, de un log: son el mismo problema.</p></div></section>
+<section><h2>Quórums de mayoría y por qué hacen falta 2f + 1 nodos para tolerar f caídas</h2><div class="prose"><p>Un <b>quórum</b> (<i>quorum</i>) es un subconjunto de nodos cuya respuesta basta para avanzar. El más usado en consenso es la <b>mayoría</b> (<i>majority</i>): más de la mitad de los nodos. Su propiedad esencial es que <b>dos mayorías cualesquiera se cruzan</b>: si hay <span class="math">n</span> nodos y cada quórum tiene al menos <span class="math">\lfloor n/2 \rfloor + 1</span>, la intersección de dos quórums tiene al menos <span class="math">2(\lfloor n/2 \rfloor + 1) - n \ge 1</span> nodos. Ese nodo común es el testigo que impide que dos decisiones se contradigan: lo vio todo lo que cualquiera de las dos mayorías hizo.</p></div><figure class="fig fig-comparacion" id="08-diagrama-3"><div class="lienzo"><svg viewBox="0 0 880 360" style="min-width:760px" role="img" aria-label="Dos mayorías siempre se cruzan. A la izquierda, cinco nodos en pentágono, n1 arriba. Una mayoría, formada por n1, n2 y n3, y otra, formada por n3, n4 y n5, comparten el nodo n3. A la derecha, una tabla de cuántos nodos hacen falta: con 3 nodos la mayoría es 2 y se tolera 1 caída; con 4, la mayoría es 3 y se tolera 1 (no mejora); con 5, la mayoría es 3 y se toleran 2; con 7, la mayoría es 4 y se toleran 3. En general, para tolerar f caídas hacen falta 2f más 1 nodos." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m083-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m083-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m083-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m083-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m083-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m083-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m083-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">DOS MAYORÍAS SIEMPRE COMPARTEN UN NODO: DE AHÍ SALEN LOS 2F + 1</text>
+<line x1="200" y1="80" x2="300" y2="150" class="ln" style="stroke-width:1.2"/>
+<line x1="300" y1="150" x2="262" y2="262" class="ln" style="stroke-width:1.2"/>
+<line x1="262" y1="262" x2="138" y2="262" class="ln" style="stroke-width:1.2"/>
+<line x1="138" y1="262" x2="100" y2="150" class="ln" style="stroke-width:1.2"/>
+<line x1="100" y1="150" x2="200" y2="80" class="ln" style="stroke-width:1.2"/>
+<circle cx="200" cy="80" r="24" class="c-red"/>
+<text x="200" y="85" class="t t-s t-b" text-anchor="middle">n1</text>
+<circle cx="300" cy="150" r="24" class="c-red"/>
+<text x="300" y="155" class="t t-s t-b" text-anchor="middle">n2</text>
+<circle cx="262" cy="262" r="24" class="c-enl" style="stroke-width:3"/>
+<text x="262" y="267" class="t t-s t-b" text-anchor="middle">n3</text>
+<circle cx="138" cy="262" r="24" class="c-apl"/>
+<text x="138" y="267" class="t t-s t-b" text-anchor="middle">n4</text>
+<circle cx="100" cy="150" r="24" class="c-apl"/>
+<text x="100" y="155" class="t t-s t-b" text-anchor="middle">n5</text>
+<text x="200" y="50" class="t t-s t-b k-red" text-anchor="start">Q1 = {n1, n2, n3}</text>
+<text x="30" y="304" class="t t-s t-b k-apl" text-anchor="start">Q2 = {n3, n4, n5}</text>
+<text x="200" y="312" class="t t-s t-b k-enl" text-anchor="start">n3, en las dos, es el testigo</text>
+<text x="200" y="328" class="t t-s k-enl" text-anchor="start">que impide decidir dos cosas</text>
+<text x="430" y="50" class="t t-xs t-b t-m" text-anchor="start">CUÁNTOS NODOS PARA TOLERAR F CAÍDAS</text>
+<text x="470" y="78" class="t t-s t-b t-m" text-anchor="middle">Nodos n</text>
+<text x="600" y="78" class="t t-s t-b t-m" text-anchor="middle">Mayoría</text>
+<text x="760" y="78" class="t t-s t-b t-m" text-anchor="middle">Caídas que tolera</text>
+<rect x="430" y="94" width="420" height="30" rx="6" class="c-enl"/>
+<text x="470" y="114" class="t t-s t-b" text-anchor="middle">3</text>
+<text x="600" y="114" class="t t-s" text-anchor="middle">2</text>
+<text x="760" y="114" class="t t-s t-b" text-anchor="middle">1</text>
+<rect x="430" y="132" width="420" height="30" rx="6" class="caja s-warm"/>
+<text x="470" y="152" class="t t-s t-b" text-anchor="middle">4</text>
+<text x="600" y="152" class="t t-s" text-anchor="middle">3</text>
+<text x="760" y="152" class="t t-s t-b" text-anchor="middle">1</text>
+<rect x="430" y="170" width="420" height="30" rx="6" class="c-enl"/>
+<text x="470" y="190" class="t t-s t-b" text-anchor="middle">5</text>
+<text x="600" y="190" class="t t-s" text-anchor="middle">3</text>
+<text x="760" y="190" class="t t-s t-b" text-anchor="middle">2</text>
+<rect x="430" y="208" width="420" height="30" rx="6" class="c-enl"/>
+<text x="470" y="228" class="t t-s t-b" text-anchor="middle">7</text>
+<text x="600" y="228" class="t t-s" text-anchor="middle">4</text>
+<text x="760" y="228" class="t t-s t-b" text-anchor="middle">3</text>
+<text x="640" y="270" class="t t-s t-m" text-anchor="middle">Con n = 4 se tolera lo mismo que con 3: el cuarto nodo solo cuesta.</text>
+<text x="640" y="296" class="t t-s t-m" text-anchor="middle">Con n = 2f hay dos mitades que no se cruzan:</text>
+<text x="640" y="314" class="t t-s t-m" text-anchor="middle">podrían decidir cosas distintas.</text>
+</svg></div><figcaption><b>Dos mayorías siempre comparten un nodo.</b> A la izquierda, cinco nodos en pentágono, con <code>n1</code> arriba. La mayoría Q1 es <code>{n1, n2, n3}</code> y la Q2 es <code>{n3, n4, n5}</code>; <code>n3</code>, en las dos, es el testigo. A la derecha, una tabla: con 3 nodos la mayoría es 2 y se tolera 1 caída; con 4, la mayoría es 3 y se tolera 1 (no mejora); con 5, la mayoría es 3 y se toleran 2; con 7, la mayoría es 4 y se toleran 3.</figcaption></figure><div class="enunciado enunciado-teorema" id="c8-mayorias"><p class="enunciado-t"><b>Teorema 8.2</b> <span class="nombre">(cuántos nodos hacen falta)</span></p><p>Para tolerar <span class="math">f</span> caídas con mensajes que pueden tardar lo que quieran, un algoritmo de consenso necesita <span class="math">n \ge 2f + 1</span> nodos. Con <span class="math">n = 2f + 1</span> basta una mayoría, de <span class="math">f + 1</span> nodos.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c8-mayorias">Teorema 8.2</a></summary><p>Suficiencia: con <span class="math">n = 2f + 1</span> y a lo sumo <span class="math">f</span> caídas, siempre responden <span class="math">n - f = f + 1</span> nodos, que es una mayoría, así que un algoritmo puede esperar a una mayoría sin bloquearse; y dos mayorías se cruzan, porque <span class="math">2(f+1) &gt; 2f + 1</span>.</p><p>Necesidad: sea <span class="math">n \le 2f</span>. Dividamos los nodos en dos grupos <span class="math">A</span> y <span class="math">B</span>, cada uno con a lo sumo <span class="math">f</span> nodos. Todos los de <span class="math">A</span> proponen 0 y todos los de <span class="math">B</span> proponen 1. En una primera ejecución, los de <span class="math">B</span> se caen al empezar: como se toleran <span class="math">f</span> caídas, los de <span class="math">A</span> deben decidir, y deciden 0, porque no pueden distinguir esta ejecución de una en que todos proponen 0, y allí la validez exige decidir 0. En una segunda, se caen los de <span class="math">A</span> y los de <span class="math">B</span> deciden 1, por lo mismo: no la distinguen de una en que todos proponen 1. En una tercera nadie se cae, pero todos los mensajes entre <span class="math">A</span> y <span class="math">B</span> se retrasan hasta que los dos grupos hayan decidido. Para <span class="math">A</span>, esta ejecución es indistinguible de la primera, así que decide 0; para <span class="math">B</span>, de la segunda, así que decide 1. Se viola el acuerdo. Por lo tanto, con <span class="math">n \le 2f</span> no existe tal algoritmo. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>La consecuencia práctica es que se despliegan grupos de 3 o de 5 nodos (tolerar 1 o 2 caídas) y casi nunca de números pares: un cuarto nodo cuesta lo mismo que cualquier otro y no tolera más caídas que tres. Y que, mientras haya mayoría, el sistema sigue; si se pierde la mayoría, se detiene, pero no se equivoca.</p></div></section>
+<section><h2>Paxos de un solo valor (Lamport): preparar, prometer, aceptar</h2><div class="prose"><p><b>Paxos</b> es el algoritmo de consenso más conocido. Lamport lo describió en 1990 en un artículo, «The Part-Time Parliament», que se publicó en 1998 contado como la historia de un parlamento en una isla griega, y lo explicó en 2001 sin metáforas en «Paxos Made Simple».</p></div><div class="analogia"><b>Imagínalo así</b><p>En la isla de Paxos, los legisladores entran y salen del recinto a su antojo y solo se pueden dejar notas. Para aprobar un decreto, un legislador escoge un número de propuesta que nadie haya usado y pregunta a los demás: «¿prometen no aceptar nada con un número menor, y me dicen qué aceptaron ya?». Si una mayoría promete, el legislador propone un decreto, pero está <b>obligado</b> a proponer el de mayor número que alguien le haya contado, si existe. Así, un decreto que una mayoría ya aceptó sobrevive a cualquier cambio de legislador.</p></div><div class="prose"><p>El algoritmo tiene tres papeles que una misma máquina puede cumplir a la vez: los <b>proponentes</b> (<i>proposers</i>) quieren que se elija un valor; los <b>aceptadores</b> (<i>acceptors</i>) votan, y son los que guardan la memoria del algoritmo; los <b>aprendices</b> (<i>learners</i>) se enteran del resultado. Cada proponente usa <b>números de ronda</b> únicos y crecientes (por ejemplo, <code>p1</code> usa 1, 3, 5… y <code>p2</code> usa 2, 4, 6…). Cada aceptador recuerda dos cosas, en disco: la mayor promesa que hizo y el último par (número, valor) que aceptó.</p><p><b>Fase 1: preparar y prometer.</b> 1. El proponente elige un número <span class="math">n</span> y envía <code>prepare(n)</code> a todos los aceptadores. 2. Un aceptador que recibe <code>prepare(n)</code> con <span class="math">n</span> mayor que cualquier número que haya prometido <b>promete</b> no aceptar propuestas con número menor que <span class="math">n</span>, y responde <code>promise(n, (m, w))</code> con el par (número, valor) que aceptó por última vez, o con «nada». Si <span class="math">n</span> no es mayor que su promesa, la ignora (o responde que no).</p><p><b>Fase 2: proponer y aceptar.</b> 3. Si el proponente recibió promesas de una <b>mayoría</b>, elige el valor: el <span class="math">w</span> del par con mayor <span class="math">m</span> entre las respuestas, y su propio valor solo si nadie reportó nada. Envía <code>accept(n, v)</code> a los aceptadores. 4. Un aceptador que recibe <code>accept(n, v)</code> lo <b>acepta</b> si <span class="math">n</span> es al menos su promesa, y responde <code>accepted(n)</code>. 5. Cuando una mayoría de aceptadores aceptó el mismo par <span class="math">(n, v)</span>, el valor <span class="math">v</span> está <b>elegido</b> (<i>chosen</i>). El proponente que reúne los <code>accepted</code> lo sabe y lo anuncia.</p></div><figure class="fig fig-flujo" id="08-diagrama-4"><div class="lienzo"><svg viewBox="0 0 880 330" style="min-width:760px" role="img" aria-label="Paxos de un solo valor con un proponente, p1, y tres aceptadores, n1, n2 y n3. Fase 1: p1 envía prepare con el número 1 a los tres, y cada uno responde con una promesa, sin ningún valor aceptado antes. Fase 2: p1 envía accept con el número 1 y el valor A, y cada aceptador responde que lo aceptó. Cuando una mayoría aceptó, el valor A queda elegido. Cada fase cuesta un viaje de ida y vuelta." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m084-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m084-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m084-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m084-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m084-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m084-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m084-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">PAXOS CON UN SOLO VALOR: DOS FASES, DOS VIAJES DE IDA Y VUELTA</text>
+<text x="20" y="64" class="t t-s t-b k-apl" text-anchor="start">p1</text>
+<line x1="90" y1="60" x2="860" y2="60" class="vida"/>
+<text x="20" y="134" class="t t-s t-b k-red" text-anchor="start">n1</text>
+<line x1="90" y1="130" x2="860" y2="130" class="vida"/>
+<text x="20" y="194" class="t t-s t-b k-red" text-anchor="start">n2</text>
+<line x1="90" y1="190" x2="860" y2="190" class="vida"/>
+<text x="20" y="254" class="t t-s t-b k-red" text-anchor="start">n3</text>
+<line x1="90" y1="250" x2="860" y2="250" class="vida"/>
+<line x1="110" y1="60" x2="170" y2="130" class="ln s-apl" marker-end="url(#m084-a)" style="stroke-width:1.5"/>
+<line x1="215" y1="130" x2="300" y2="60" class="ln s-enl" marker-end="url(#m084-g)" style="stroke-width:1.5"/>
+<line x1="110" y1="60" x2="185" y2="190" class="ln s-apl" marker-end="url(#m084-a)" style="stroke-width:1.5"/>
+<line x1="230" y1="190" x2="315" y2="60" class="ln s-enl" marker-end="url(#m084-g)" style="stroke-width:1.5"/>
+<line x1="110" y1="60" x2="200" y2="250" class="ln s-apl" marker-end="url(#m084-a)" style="stroke-width:1.5"/>
+<line x1="245" y1="250" x2="330" y2="60" class="ln s-enl" marker-end="url(#m084-g)" style="stroke-width:1.5"/>
+<text x="112" y="46" class="t t-s t-b k-apl" text-anchor="start">① prepare(1)</text>
+<text x="262" y="46" class="t t-s t-b k-enl" text-anchor="start">② promise(1, —)</text>
+<line x1="420" y1="60" x2="480" y2="130" class="ln s-apl" marker-end="url(#m084-a)" style="stroke-width:1.5"/>
+<line x1="525" y1="130" x2="610" y2="60" class="ln s-enl" marker-end="url(#m084-g)" style="stroke-width:1.5"/>
+<line x1="420" y1="60" x2="495" y2="190" class="ln s-apl" marker-end="url(#m084-a)" style="stroke-width:1.5"/>
+<line x1="540" y1="190" x2="625" y2="60" class="ln s-enl" marker-end="url(#m084-g)" style="stroke-width:1.5"/>
+<line x1="420" y1="60" x2="510" y2="250" class="ln s-apl" marker-end="url(#m084-a)" style="stroke-width:1.5"/>
+<line x1="555" y1="250" x2="640" y2="60" class="ln s-enl" marker-end="url(#m084-g)" style="stroke-width:1.5"/>
+<text x="422" y="46" class="t t-s t-b k-apl" text-anchor="start">③ accept(1, A)</text>
+<text x="580" y="46" class="t t-s t-b k-enl" text-anchor="start">④ accepted(1, A)</text>
+<rect x="715" y="40" width="130" height="40" rx="6" class="c-enl"/>
+<text x="780" y="58" class="t t-s t-b" text-anchor="middle">⑤ A elegido</text>
+<text x="780" y="72" class="t t-xs t-m" text-anchor="middle">(mayoría aceptó)</text>
+<text x="700" y="134" class="t t-xs t-m" text-anchor="start">promesa 1 · aceptó (1, A)</text>
+<text x="700" y="194" class="t t-xs t-m" text-anchor="start">promesa 1 · aceptó (1, A)</text>
+<text x="700" y="254" class="t t-xs t-m" text-anchor="start">promesa 1 · aceptó (1, A)</text>
+<line x1="110" y1="292" x2="330" y2="292" class="ln s-red" style="stroke-width:1.4"/>
+<text x="220" y="312" class="t t-s t-b k-red" text-anchor="middle">Fase 1 (preparar): 1 RTT</text>
+<line x1="420" y1="292" x2="640" y2="292" class="ln s-apl" style="stroke-width:1.4"/>
+<text x="530" y="312" class="t t-s t-b k-apl" text-anchor="middle">Fase 2 (aceptar): 1 RTT</text>
+</svg></div><figcaption><b>Paxos con un solo valor: dos fases, dos viajes de ida y vuelta.</b> El tiempo corre hacia la derecha. El proponente <code>p1</code> envía ① <code>prepare(1)</code> a <code>n1</code>, <code>n2</code> y <code>n3</code>; ② cada uno responde <code>promise(1, —)</code>. Luego ③ envía <code>accept(1, A)</code> y ④ cada uno responde <code>accepted(1, A)</code>. ⑤ Una mayoría aceptó: A queda elegido. Abajo, los corchetes de la fase 1 y la fase 2, cada una de un viaje de ida y vuelta (RTT, <i>round-trip time</i>).</figcaption></figure><div class="prose"><p>Fíjate en que no hay nada sobre tiempos de espera, relojes ni quién está vivo: los mensajes pueden perderse, repetirse o llegar en cualquier orden, y los nodos pueden caerse y volver. Solo se exige que los aceptadores no olviden: <b>deben escribir en disco su promesa y lo que aceptaron antes de responder</b>, igual que el diario de una <a href="https://aaramirez.github.io/bases-de-datos/11-transacciones-y-recuperacion.html" target="_blank" rel="noopener">base de datos</a>. El primer laboratorio lo muestra: un aceptador que se reinicia sin su disco permite elegir dos valores.</p></div><div class="lab" id="08-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Paxos paso a paso con tres aceptadores: elige qué mensajes llegan y en qué orden, y comprueba que nunca se eligen dos valores</h3></div><p class="hint">Empieza con el guion B (el segundo proponente hereda el valor): pulsa «Siguiente del guion» y mira cómo <code>n2</code>, que está en las dos mayorías, le cuenta a <code>p2</code> lo que aceptó, de modo que <code>p2</code> propone A y no su propio B. Después prueba el guion A (el camino feliz) y el C, donde un aceptador se reinicia sin disco y el laboratorio muestra dos valores elegidos. Por último, elige «Libre»: inicia rondas de <code>p1</code> y <code>p2</code>, entrega o pierde mensajes de la lista, apaga aceptadores o usa «Paso al azar» con la pérdida activada, e intenta que se elijan dos valores.</p><style>
+[id="08-lab-1"] .c08l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 4px}
+[id="08-lab-1"] .c08l1-caja{overflow-x:auto;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="08-lab-1"] svg{display:block;height:auto;font-family:var(--f-display)}
+[id="08-lab-1"] .c08l1-t{fill:var(--ink);font-size:11px}
+[id="08-lab-1"] .c08l1-tm{fill:var(--muted);font-size:10px}
+[id="08-lab-1"] .c08l1-tb{font-weight:700}
+[id="08-lab-1"] .c08l1-vida{stroke:var(--line);stroke-width:1.2;stroke-dasharray:3 5}
+[id="08-lab-1"] .c08l1-m{fill:none;stroke-width:1.6}
+[id="08-lab-1"] .c08l1-m-prepare{stroke:var(--accent)}
+[id="08-lab-1"] .c08l1-m-accept{stroke:var(--warm)}
+[id="08-lab-1"] .c08l1-m-promise,[id="08-lab-1"] .c08l1-m-accepted{stroke:var(--good)}
+[id="08-lab-1"] .c08l1-vuelo{stroke-dasharray:3 4;opacity:.5;stroke-width:1.2}
+[id="08-lab-1"] .c08l1-fp-prepare{fill:var(--accent)}
+[id="08-lab-1"] .c08l1-fp-accept{fill:var(--warm)}
+[id="08-lab-1"] .c08l1-fp-promise,[id="08-lab-1"] .c08l1-fp-accepted{fill:var(--good)}
+[id="08-lab-1"] .c08l1-x{stroke:var(--warm);stroke-width:2.4}
+[id="08-lab-1"] .c08l1-pt{fill:var(--card);stroke:var(--ink);stroke-width:1.4}
+[id="08-lab-1"] .c08l1-ptw{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1.6}
+[id="08-lab-1"] .c08l1-ptg{fill:var(--good-soft);stroke:var(--good);stroke-width:1.6}
+[id="08-lab-1"] .c08l1-ev{fill:var(--warm);font-size:10px;font-weight:700}
+[id="08-lab-1"] .c08l1-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
+[id="08-lab-1"] .c08l1-card{border:1.5px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--card);font-size:.84rem;display:grid;gap:2px;min-width:0}
+[id="08-lab-1"] .c08l1-card b{font:700 .8rem var(--f-display);color:var(--accent)}
+[id="08-lab-1"] .c08l1-card.off{border-style:dashed;opacity:.7}
+[id="08-lab-1"] .c08l1-card.mal{border-color:var(--warm)}
+[id="08-lab-1"] .c08l1-card .m{font:500 .8rem var(--f-mono);overflow-wrap:anywhere}
+[id="08-lab-1"] .c08l1-vuelo-l{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+[id="08-lab-1"] .c08l1-vuelo-l li{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;background:var(--paper);font:500 .82rem var(--f-mono)}
+[id="08-lab-1"] .c08l1-vuelo-l li span{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+[id="08-lab-1"] .c08l1-vuelo-l button{padding:2px 8px;font-size:.78rem}
+[id="08-lab-1"] .c08l1-vacio{color:var(--muted);font-size:.9rem}
+[id="08-lab-1"] .c08l1-desc{margin:0;font-size:.92rem}
+</style>
+<div class="opciones">
+  <label>Guion de escenario
+    <select id="c08l1-sc">
+      <option value="feliz">A. Camino feliz: un proponente, tres aceptadores</option>
+      <option value="hereda" selected>B. El segundo proponente hereda el valor ya elegido</option>
+      <option value="sindisco">C. Un aceptador reinicia sin disco: se rompe la seguridad</option>
+      <option value="libre">D. Libre: tú decides todo</option>
+    </select>
+  </label>
+  <label>Pérdida en «Paso al azar»
+    <select id="c08l1-perd">
+      <option value="0" selected>0 % (solo orden al azar)</option>
+      <option value="0.25">25 % de los mensajes se pierden</option>
+    </select>
+  </label>
+  <label>Aceptador para apagar o reiniciar
+    <select id="c08l1-nodo"><option>n1</option><option selected>n2</option><option>n3</option></select>
+  </label>
+</div>
+<p class="c08l1-desc" id="c08l1-desc"></p>
+<div class="btns" role="group" aria-label="Guion y control">
+  <button type="button" class="primary" id="c08l1-sig">Siguiente del guion</button>
+  <button type="button" id="c08l1-todo">Ejecutar el guion completo</button>
+  <button type="button" id="c08l1-az">Paso al azar</button>
+  <button type="button" id="c08l1-sem">Otra semilla</button>
+  <button type="button" id="c08l1-rs">Reiniciar</button>
+</div>
+<div class="btns" role="group" aria-label="Acciones manuales">
+  <button type="button" id="c08l1-ip1">p1 inicia una ronda (valor A)</button>
+  <button type="button" id="c08l1-ip2">p2 inicia una ronda (valor B)</button>
+  <button type="button" id="c08l1-ap">Apagar el aceptador</button>
+  <button type="button" id="c08l1-en">Encender el aceptador</button>
+  <button type="button" id="c08l1-sd">Reiniciar sin disco</button>
+</div>
+<span class="c08l1-rot">Diagrama espacio-tiempo: cada acción avanza una columna (línea punteada: en vuelo; ✕ a mitad de camino: perdido)</span>
+<div class="c08l1-caja" id="c08l1-caja"><svg id="c08l1-svg" role="img" aria-label="Mensajes de Paxos entre dos proponentes, p1 y p2, y tres aceptadores, n1, n2 y n3, con el tiempo hacia la derecha."></svg></div>
+<span class="c08l1-rot">Estado de cada nodo</span>
+<div class="c08l1-cards" id="c08l1-cards"></div>
+<span class="c08l1-rot">Mensajes en vuelo: elige cuál llega y cuál se pierde</span>
+<ul class="c08l1-vuelo-l" id="c08l1-lista"></ul>
+<div class="readout texto" id="c08l1-out" aria-live="polite"></div>
+<p class="hint">p1 quiere elegir A (la app agrega un Croissant al carrito) y p2 quiere elegir B (la caja quita el Capuchino). Los números de ronda son 1, 3, 5… para p1 y 2, 4, 6… para p2. Una mayoría son 2 de los 3 aceptadores. Cada aceptador guarda su promesa y lo que aceptó «en disco»: apagarlo y encenderlo no los cambia, pero «Reiniciar sin disco» los borra, que es justo lo que no debe pasar. «Elegido» lo calcula el laboratorio mirando qué aceptaron los aceptadores, no lo que cree cada proponente.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Paxos de un solo valor en 100 líneas de Python</h3></div><p>Vas a correr una simulación de Paxos con dos proponentes (<code>p1</code> quiere A y <code>p2</code> quiere B) y tres aceptadores, donde cada mensaje puede perderse, y vas a comprobar que nunca se eligen dos valores. Es un simulador sin red: cada paso de un proponente es una fase completa hacia los tres aceptadores. Usa solo la biblioteca estándar. Necesitas la carpeta <code>distribuidos</code> y el entorno virtual de las prácticas anteriores; si no los tienes, créalos como en el <a href="07-modelos-de-consistencia.html">capítulo 7</a> (carpeta <code>distribuidos</code>, <code>python -m venv .venv</code> y activarlo). Guarda este programa como <code>paxos.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import random</span>
+<span class="ln">import sys</span>
+<span class="ln"></span>
+<span class="ln">MAYORIA = 2  # de 3 aceptadores</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Aceptador:</span>
+<span class="ln">    def __init__(self, nombre, registro):</span>
+<span class="ln">        self.nombre, self.registro = nombre, registro</span>
+<span class="ln">        self.promesa = 0          # el mayor número prometido</span>
+<span class="ln">        self.aceptado = None      # (número, valor) del último accept aceptado</span>
+<span class="ln"></span>
+<span class="ln">    def prepara(self, n):</span>
+<span class="ln">        if n &gt; self.promesa:</span>
+<span class="ln">            self.promesa = n</span>
+<span class="ln">            return ("promesa", self.aceptado)</span>
+<span class="ln">        return ("no", self.promesa)</span>
+<span class="ln"></span>
+<span class="ln">    def acepta(self, n, v):</span>
+<span class="ln">        if n &gt;= self.promesa:</span>
+<span class="ln">            self.promesa, self.aceptado = n, (n, v)</span>
+<span class="ln">            self.registro.setdefault((n, v), set()).add(self.nombre)</span>
+<span class="ln">            return ("aceptado", None)</span>
+<span class="ln">        return ("no", self.promesa)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Proponente:</span>
+<span class="ln">    def __init__(self, nombre, ident, valor):</span>
+<span class="ln">        self.nombre, self.ident, self.valor = nombre, ident, valor</span>
+<span class="ln">        self.ronda, self.n, self.fase, self.v, self.decidido = 0, 0, "preparar", None, None</span>
+<span class="ln"></span>
+<span class="ln">    def paso(self, aceptadores, rng, perdida):</span>
+<span class="ln">        """Una fase completa. Cada mensaje (ida o vuelta) se pierde con probabilidad `perdida`."""</span>
+<span class="ln">        resp = []</span>
+<span class="ln">        if self.fase == "preparar":</span>
+<span class="ln">            self.ronda += 1</span>
+<span class="ln">            self.n = 2 * (self.ronda - 1) + self.ident   # p1: 1, 3, 5…  p2: 2, 4, 6…</span>
+<span class="ln">            msg = f"{self.nombre} prepare({self.n}):"</span>
+<span class="ln">            for a in aceptadores:</span>
+<span class="ln">                if rng.random() &lt; perdida:</span>
+<span class="ln">                    msg += f" {a.nombre} no lo recibe;"</span>
+<span class="ln">                    continue</span>
+<span class="ln">                r = a.prepara(self.n)</span>
+<span class="ln">                if rng.random() &lt; perdida:</span>
+<span class="ln">                    msg += f" {a.nombre} responde pero se pierde;"</span>
+<span class="ln">                    continue</span>
+<span class="ln">                resp.append(r)</span>
+<span class="ln">                msg += f" {a.nombre} {'promete' if r[0] == 'promesa' else 'ignora (ya prometió ' + str(r[1]) + ')'};"</span>
+<span class="ln">            promesas = [r[1] for r in resp if r[0] == "promesa"]</span>
+<span class="ln">            if len(promesas) &gt;= MAYORIA:</span>
+<span class="ln">                previos = [p for p in promesas if p is not None]</span>
+<span class="ln">                self.v = max(previos)[1] if previos else self.valor   # hereda el valor del mayor número</span>
+<span class="ln">                self.fase = "aceptar"</span>
+<span class="ln">                msg += f"  -&gt; mayoría; propone {self.v}" + (" (heredado)" if previos else "")</span>
+<span class="ln">            return msg</span>
+<span class="ln">        msg = f"{self.nombre} accept({self.n}, {self.v}):"</span>
+<span class="ln">        for a in aceptadores:</span>
+<span class="ln">            if rng.random() &lt; perdida:</span>
+<span class="ln">                msg += f" {a.nombre} no lo recibe;"</span>
+<span class="ln">                continue</span>
+<span class="ln">            r = a.acepta(self.n, self.v)</span>
+<span class="ln">            if rng.random() &lt; perdida:</span>
+<span class="ln">                msg += f" {a.nombre} responde pero se pierde;"</span>
+<span class="ln">                continue</span>
+<span class="ln">            resp.append(r)</span>
+<span class="ln">            msg += f" {a.nombre} {'acepta' if r[0] == 'aceptado' else 'ignora (ya prometió ' + str(r[1]) + ')'};"</span>
+<span class="ln">        if sum(r[0] == "aceptado" for r in resp) &gt;= MAYORIA:</span>
+<span class="ln">            self.decidido = self.v</span>
+<span class="ln">            msg += f"  -&gt; {self.nombre} sabe que {self.v} quedó elegido"</span>
+<span class="ln">        else:</span>
+<span class="ln">            self.fase = "preparar"</span>
+<span class="ln">        return msg</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def elegidos(registro):</span>
+<span class="ln">    return {v for (n, v), quienes in registro.items() if len(quienes) &gt;= MAYORIA}</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def correr(politica, semilla=1, perdida=0.0, max_pasos=24, traza=True):</span>
+<span class="ln">    rng = random.Random(semilla)</span>
+<span class="ln">    registro = {}</span>
+<span class="ln">    acept = [Aceptador(f"n{i}", registro) for i in (1, 2, 3)]</span>
+<span class="ln">    p = {"p1": Proponente("p1", 1, "A"), "p2": Proponente("p2", 2, "B")}</span>
+<span class="ln">    guion = ["p1", "p2"] + ["p1", "p1", "p2", "p2"] * 50</span>
+<span class="ln">    for k in range(max_pasos):</span>
+<span class="ln">        if politica == "duelo":</span>
+<span class="ln">            quien = guion[k]</span>
+<span class="ln">        elif politica == "lider":</span>
+<span class="ln">            quien = "p1"          # p2 espera: p1 es el líder</span>
+<span class="ln">        else:</span>
+<span class="ln">            quien = rng.choice(["p1", "p2"])</span>
+<span class="ln">        if p[quien].decidido is not None:</span>
+<span class="ln">            if all(x.decidido is not None for x in p.values()) or politica == "lider":</span>
+<span class="ln">                break</span>
+<span class="ln">            continue</span>
+<span class="ln">        msg = p[quien].paso(acept, rng, perdida)</span>
+<span class="ln">        if traza:</span>
+<span class="ln">            print(f"paso {k + 1:2d}  {msg}")</span>
+<span class="ln">        if len(elegidos(registro)) &gt; 1:</span>
+<span class="ln">            print("¡SEGURIDAD VIOLADA!", elegidos(registro))</span>
+<span class="ln">    if traza:</span>
+<span class="ln">        for a in acept:</span>
+<span class="ln">            print(f"  {a.nombre}: promesa={a.promesa} aceptado={a.aceptado}")</span>
+<span class="ln">        print("valores elegidos:", sorted(elegidos(registro)) or "ninguno")</span>
+<span class="ln">    return elegidos(registro), k + 1</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == "__main__":</span>
+<span class="ln">    modo = sys.argv[1] if len(sys.argv) &gt; 1 else "azar"</span>
+<span class="ln">    if modo == "muchas":</span>
+<span class="ln">        n = int(sys.argv[2]) if len(sys.argv) &gt; 2 else 2000</span>
+<span class="ln">        perdida = float(sys.argv[3]) if len(sys.argv) &gt; 3 else 0.3</span>
+<span class="ln">        decidieron = violaciones = 0</span>
+<span class="ln">        for s in range(n):</span>
+<span class="ln">            ev, _ = correr("azar", semilla=s, perdida=perdida, max_pasos=60, traza=False)</span>
+<span class="ln">            decidieron += len(ev) &gt;= 1</span>
+<span class="ln">            violaciones += len(ev) &gt; 1</span>
+<span class="ln">        print(f"{n} ejecuciones con {perdida:.0%} de mensajes perdidos: decidieron {decidieron}, "</span>
+<span class="ln">              f"sin decisión {n - decidieron}, con dos valores elegidos {violaciones}")</span>
+<span class="ln">    else:</span>
+<span class="ln">        semilla = int(sys.argv[2]) if len(sys.argv) &gt; 2 else 1</span>
+<span class="ln">        perdida = float(sys.argv[3]) if len(sys.argv) &gt; 3 else 0.0</span>
+<span class="ln">        correr(modo, semilla, perdida)</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 123 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python paxos.py lider</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python paxos.py azar 3 0.2</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Con <code>lider</code>, cuenta los pasos hasta que se elige un valor.</span></li><li><span>Con <code>azar 3 0.2</code>, lee la traza: busca una fase 2 en que el proponente propone un valor «(heredado)» en lugar del suyo.</span></li><li><span>Cambia la semilla (el 3) y la pérdida (el 0.2) y vuelve a correr.</span></li></ol><p><b>Qué observar:</b> que con un solo proponente y sin pérdida se elige A en dos pasos (una fase 1 y una fase 2); que en la traza con pérdida hay rondas que fracasan y se reintentan con un número mayor (los números suben de dos en dos), y que cuando un aceptador ya había aceptado un valor, el proponente siguiente lo adopta en lugar del suyo, de modo que <code>valores elegidos</code> nunca tiene más de un elemento. Con la semilla 3 y 20 % de pérdida, <code>p2</code> termina eligiendo B y <code>p1</code> lo hereda.</p></div></section>
+<section><h2>La demostración de seguridad de Paxos</h2><div class="prose"><p>La seguridad de Paxos (nunca se eligen dos valores) se demuestra con un argumento corto. Una <b>propuesta</b> es un par <span class="math">(n, v)</span> que algún proponente envía en un <code>accept</code>. Se supone que cada proponente usa números distintos de los de los demás y que, con un número, propone a lo sumo un valor (así dos propuestas con el mismo número tienen el mismo valor). Los aceptadores cumplen las reglas de la sección anterior: su promesa <span class="math">p</span> nunca baja; si prometen <span class="math">n</span> nunca aceptan después un número menor; y reportan el par de mayor número que aceptaron hasta ese momento.</p></div><div class="enunciado enunciado-teorema" id="c8-seguridad"><p class="enunciado-t"><b>Teorema 8.3</b> <span class="nombre">(seguridad de Paxos)</span></p><p>Si la propuesta <span class="math">(n, v)</span> fue elegida (aceptada por una mayoría), toda propuesta <span class="math">(n', v')</span> con <span class="math">n' &gt; n</span> que se envíe tiene <span class="math">v' = v</span>. En consecuencia, a lo sumo un valor puede ser elegido.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c8-seguridad">Teorema 8.3</a></summary><p>Por inducción fuerte sobre <span class="math">n'</span>. Supongamos que toda propuesta enviada con número <span class="math">m</span>, <span class="math">n \le m &lt; n'</span>, tiene valor <span class="math">v</span> (para <span class="math">m = n</span> es la hipótesis). Sea <span class="math">(n', v')</span> una propuesta enviada. Su proponente recibió promesas para <span class="math">n'</span> de una mayoría <span class="math">R</span>. Sea <span class="math">Q</span> la mayoría que aceptó <span class="math">(n, v)</span>. Como dos mayorías se cruzan, hay un aceptador <span class="math">a \in Q \cap R</span>.</p><p>El aceptador <span class="math">a</span> aceptó <span class="math">(n, v)</span> <b>antes</b> de prometer <span class="math">n'</span>: si hubiera prometido <span class="math">n'</span> antes, no habría aceptado después el número <span class="math">n &lt; n'</span>. Cuando <span class="math">a</span> prometió <span class="math">n'</span>, reportó el par de mayor número que había aceptado hasta entonces, digamos <span class="math">(m, w)</span>. Como el número aceptado por <span class="math">a</span> no decrece, <span class="math">m \ge n</span>; y como cualquier número aceptado antes de prometer <span class="math">n'</span> es menor que <span class="math">n'</span>, <span class="math">m &lt; n'</span>. Así <span class="math">n \le m &lt; n'</span>, y por la hipótesis de inducción, <span class="math">w = v</span>.</p><p>El proponente toma el valor del par de mayor número entre las promesas de <span class="math">R</span>. Ese número es al menos <span class="math">m \ge n</span> y, por la misma razón, menor que <span class="math">n'</span>, de modo que por la hipótesis de inducción su valor es <span class="math">v</span>. Entonces <span class="math">v' = v</span>.</p><p>Para la consecuencia: si dos propuestas <span class="math">(n_1, v_1)</span> y <span class="math">(n_2, v_2)</span> fueran elegidas con <span class="math">n_1 \le n_2</span>, la propuesta <span class="math">(n_2, v_2)</span> se envió, así que <span class="math">v_2 = v_1</span>: si <span class="math">n_2 &gt; n_1</span> por lo anterior, y si <span class="math">n_2 = n_1</span> porque un número tiene un solo valor. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>El argumento muestra dónde vive la seguridad: en el aceptador común a las dos mayorías, que obliga al proponente nuevo a <b>heredar</b> el valor. Es lo que dibuja la figura. También explica la regla de disco: si <code>a</code> olvidara lo que aceptó, ya no pondría a salvo el valor.</p></div><figure class="fig fig-flujo" id="08-diagrama-5"><div class="lienzo"><svg viewBox="0 0 880 410" style="min-width:760px" role="img" aria-label="Cómo Paxos hereda un valor ya elegido. Ronda 1: p1 envía prepare con el número 1 a n1 y n2, que prometen; luego envía accept con el número 1 y el valor A, y n1 y n2 lo aceptan: A queda elegido por una mayoría. p1 se cae. Ronda 2: p2 envía prepare con el número 2 a n2 y n3 (n1 no responde). n2 promete y reporta que aceptó A con el número 1; n3 promete sin valor. Como n2 está en las dos mayorías, p2 se ve obligado a proponer A, y A es de nuevo el valor decidido." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m085-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m085-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m085-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m085-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m085-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m085-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m085-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LA CLAVE DE LA SEGURIDAD: LA MAYORÍA DE LA RONDA 2 INCLUYE A ALGUIEN QUE ACEPTÓ A</text>
+<text x="20" y="60" class="t t-s t-b k-apl" text-anchor="start">p1</text>
+<line x1="90" y1="56" x2="860" y2="56" class="vida"/>
+<text x="20" y="120" class="t t-s t-b k-apl" text-anchor="start">p2</text>
+<line x1="90" y1="116" x2="860" y2="116" class="vida"/>
+<text x="20" y="200" class="t t-s t-b k-red" text-anchor="start">n1</text>
+<line x1="90" y1="196" x2="860" y2="196" class="vida"/>
+<text x="20" y="260" class="t t-s t-b k-red" text-anchor="start">n2</text>
+<line x1="90" y1="256" x2="860" y2="256" class="vida"/>
+<text x="20" y="320" class="t t-s t-b k-red" text-anchor="start">n3</text>
+<line x1="90" y1="316" x2="860" y2="316" class="vida"/>
+<line x1="100" y1="56" x2="150" y2="196" class="ln s-apl" marker-end="url(#m085-a)" style="stroke-width:1.5"/>
+<line x1="100" y1="56" x2="162" y2="256" class="ln s-apl" marker-end="url(#m085-a)" style="stroke-width:1.5"/>
+<line x1="180" y1="196" x2="250" y2="56" class="ln s-enl" marker-end="url(#m085-g)" style="stroke-width:1.5"/>
+<line x1="192" y1="256" x2="262" y2="56" class="ln s-enl" marker-end="url(#m085-g)" style="stroke-width:1.5"/>
+<line x1="345" y1="56" x2="395" y2="196" class="ln s-apl" marker-end="url(#m085-a)" style="stroke-width:1.5"/>
+<line x1="345" y1="56" x2="407" y2="256" class="ln s-apl" marker-end="url(#m085-a)" style="stroke-width:1.5"/>
+<text x="98" y="44" class="t t-s t-b k-apl" text-anchor="start">① prepare(1)</text>
+<text x="246" y="44" class="t t-s t-b k-enl" text-anchor="start">② promise</text>
+<text x="347" y="44" class="t t-s t-b k-apl" text-anchor="start">③ accept(1, A)</text>
+<text x="412" y="214" class="t t-xs t-b k-enl" text-anchor="start">④ aceptó (1, A)</text>
+<text x="424" y="274" class="t t-xs t-b k-enl" text-anchor="start">④ aceptó (1, A)</text>
+<rect x="80" y="340" width="230" height="44" rx="6" class="c-enl"/>
+<text x="195" y="358" class="t t-s t-b" text-anchor="middle">A elegido: n1 y n2 son mayoría</text>
+<text x="195" y="374" class="t t-xs t-m" text-anchor="middle">(p1 todavía no lo sabe)</text>
+<line x1="462" y1="48" x2="478" y2="64" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="462" y1="64" x2="478" y2="48" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="486" y="60" class="t t-s t-b k-warm" text-anchor="start">p1 se cae</text>
+<line x1="540" y1="116" x2="595" y2="256" class="ln s-apl" marker-end="url(#m085-a)" style="stroke-width:1.5"/>
+<line x1="540" y1="116" x2="612" y2="316" class="ln s-apl" marker-end="url(#m085-a)" style="stroke-width:1.5"/>
+<line x1="540" y1="116" x2="563" y2="165" class="ln ln-d s-apl" style="stroke-width:1.3"/>
+<line x1="561" y1="166" x2="573" y2="178" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="561" y1="178" x2="573" y2="166" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="578" y="176" class="t t-xs t-m" text-anchor="start">n1 no responde</text>
+<line x1="630" y1="256" x2="700" y2="116" class="ln s-enl" marker-end="url(#m085-g)" style="stroke-width:1.5"/>
+<line x1="642" y1="316" x2="716" y2="116" class="ln s-enl" marker-end="url(#m085-g)" style="stroke-width:1.5"/>
+<line x1="770" y1="116" x2="820" y2="256" class="ln s-apl" marker-end="url(#m085-a)" style="stroke-width:1.5"/>
+<line x1="770" y1="116" x2="832" y2="316" class="ln s-apl" marker-end="url(#m085-a)" style="stroke-width:1.5"/>
+<text x="538" y="104" class="t t-s t-b k-apl" text-anchor="start">⑤ prepare(2)</text>
+<text x="690" y="104" class="t t-s t-b k-enl" text-anchor="start">⑥ promise</text>
+<text x="772" y="104" class="t t-s t-b k-apl" text-anchor="start">⑦ accept(2, A)</text>
+<rect x="470" y="338" width="390" height="62" rx="6" class="caja s-warm"/>
+<text x="665" y="356" class="t t-s t-b" text-anchor="middle">n2 respondió «acepté (1, A)» y n3, «nada»:</text>
+<text x="665" y="374" class="t t-s t-b" text-anchor="middle">n2 está en las dos mayorías, así que p2 debe</text>
+<text x="665" y="391" class="t t-s t-b" text-anchor="middle">proponer A en lugar de su propio valor</text>
+</svg></div><figcaption><b>La clave de la seguridad: la mayoría de la ronda 2 incluye a alguien que aceptó A.</b> Cinco líneas de vida: <code>p1</code>, <code>p2</code>, <code>n1</code>, <code>n2</code> y <code>n3</code>. Ronda 1: <code>p1</code> envía ① <code>prepare(1)</code> a <code>n1</code> y <code>n2</code>, que ② prometen; ③ <code>accept(1, A)</code> y ④ ambos aceptan: A queda elegido por una mayoría; <code>p1</code> se cae sin saberlo. Ronda 2: ⑤ <code>p2</code> envía <code>prepare(2)</code> a <code>n2</code> y <code>n3</code> (a <code>n1</code> el mensaje se pierde); ⑥ <code>n2</code> promete y responde que aceptó (1, A), y <code>n3</code> promete sin nada; ⑦ <code>p2</code> debe proponer <code>accept(2, A)</code>, no su propio valor.</figcaption></figure></section>
+<section><h2>Multi-Paxos: un líder estable para muchas decisiones</h2><div class="prose"><p>Paxos de un solo valor decide una ranura y cuesta dos viajes de ida y vuelta. Para un log hay que correrlo una vez por ranura, y repetir la fase 1 cada vez sería un desperdicio. <b>Multi-Paxos</b> lo evita con un <b>líder estable</b> (<i>stable leader</i>): un proponente que hace la fase 1 <b>una sola vez</b> con un número <span class="math">n</span> que vale para todas las ranuras desde la siguiente libre, y desde entonces cada comando cuesta solo la fase 2: el líder le asigna la siguiente ranura, envía <code>accept</code> a una mayoría y, cuando esta responde, el comando está decidido. El costo de un comando baja a un viaje de ida y vuelta entre el líder y su mayoría.</p></div><figure class="fig fig-flujo" id="08-diagrama-6"><div class="lienzo"><svg viewBox="0 0 880 350" style="min-width:760px" role="img" aria-label="Multi-Paxos con un líder estable. El líder, n1, ejecuta la fase 1 una sola vez con el número 5 para todas las ranuras desde la 7, y recibe promesas de n2 y n3. Después, cada comando de un cliente cuesta solo la fase 2: el líder asigna la siguiente ranura, envía accept a n2 y n3, recibe accepted y responde al cliente. Se muestran tres comandos, en las ranuras 7, 8 y 9, cada uno con un viaje de ida y vuelta." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m086-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m086-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m086-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m086-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m086-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m086-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m086-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">MULTI-PAXOS: LA FASE 1 UNA SOLA VEZ, Y DESPUÉS SOLO LA FASE 2 POR CADA COMANDO</text>
+<text x="20" y="60" class="t t-s t-b" text-anchor="start">c1</text>
+<line x1="90" y1="56" x2="860" y2="56" class="vida"/>
+<text x="20" y="130" class="t t-s t-b k-apl" text-anchor="start">n1 (líder)</text>
+<line x1="90" y1="126" x2="860" y2="126" class="vida"/>
+<text x="20" y="200" class="t t-s t-b k-red" text-anchor="start">n2</text>
+<line x1="90" y1="196" x2="860" y2="196" class="vida"/>
+<text x="20" y="270" class="t t-s t-b k-red" text-anchor="start">n3</text>
+<line x1="90" y1="266" x2="860" y2="266" class="vida"/>
+<line x1="100" y1="126" x2="150" y2="196" class="ln s-apl" marker-end="url(#m086-a)" style="stroke-width:1.5"/>
+<line x1="100" y1="126" x2="162" y2="266" class="ln s-apl" marker-end="url(#m086-a)" style="stroke-width:1.5"/>
+<line x1="175" y1="196" x2="225" y2="126" class="ln s-enl" marker-end="url(#m086-g)" style="stroke-width:1.5"/>
+<line x1="187" y1="266" x2="237" y2="126" class="ln s-enl" marker-end="url(#m086-g)" style="stroke-width:1.5"/>
+<text x="104" y="114" class="t t-xs t-b k-apl" text-anchor="start">prepare(5)</text>
+<text x="236" y="114" class="t t-xs t-b k-enl" text-anchor="start">promise</text>
+<rect x="96" y="290" width="176" height="34" rx="6" class="c-apl"/>
+<text x="184" y="305" class="t t-s t-b" text-anchor="middle">Fase 1: una sola vez</text>
+<text x="184" y="319" class="t t-xs t-m" text-anchor="middle">prepare(5) cubre las ranuras ≥ 7</text>
+<line x1="290" y1="56" x2="320" y2="126" class="ln" marker-end="url(#m086-m)" style="stroke-width:1.4"/>
+<line x1="328" y1="126" x2="360" y2="196" class="ln s-apl" marker-end="url(#m086-a)" style="stroke-width:1.5"/>
+<line x1="328" y1="126" x2="372" y2="266" class="ln s-apl" marker-end="url(#m086-a)" style="stroke-width:1.5"/>
+<line x1="380" y1="196" x2="415" y2="126" class="ln s-enl" marker-end="url(#m086-g)" style="stroke-width:1.5"/>
+<line x1="392" y1="266" x2="425" y2="126" class="ln s-enl" marker-end="url(#m086-g)" style="stroke-width:1.5"/>
+<line x1="430" y1="126" x2="460" y2="56" class="ln" marker-end="url(#m086-m)" style="stroke-width:1.4"/>
+<text x="286" y="44" class="t t-xs t-b" text-anchor="start">put → ranura 7</text>
+<text x="330" y="116" class="t t-xs t-b k-apl" text-anchor="start">accept(5, 7)</text>
+<text x="466" y="60" class="t t-xs t-b k-enl" text-anchor="start">ok</text>
+<line x1="480" y1="56" x2="510" y2="126" class="ln" marker-end="url(#m086-m)" style="stroke-width:1.4"/>
+<line x1="518" y1="126" x2="550" y2="196" class="ln s-apl" marker-end="url(#m086-a)" style="stroke-width:1.5"/>
+<line x1="518" y1="126" x2="562" y2="266" class="ln s-apl" marker-end="url(#m086-a)" style="stroke-width:1.5"/>
+<line x1="570" y1="196" x2="605" y2="126" class="ln s-enl" marker-end="url(#m086-g)" style="stroke-width:1.5"/>
+<line x1="582" y1="266" x2="615" y2="126" class="ln s-enl" marker-end="url(#m086-g)" style="stroke-width:1.5"/>
+<line x1="620" y1="126" x2="650" y2="56" class="ln" marker-end="url(#m086-m)" style="stroke-width:1.4"/>
+<text x="476" y="44" class="t t-xs t-b" text-anchor="start">put → ranura 8</text>
+<text x="520" y="116" class="t t-xs t-b k-apl" text-anchor="start">accept(5, 8)</text>
+<text x="656" y="60" class="t t-xs t-b k-enl" text-anchor="start">ok</text>
+<line x1="670" y1="56" x2="700" y2="126" class="ln" marker-end="url(#m086-m)" style="stroke-width:1.4"/>
+<line x1="708" y1="126" x2="740" y2="196" class="ln s-apl" marker-end="url(#m086-a)" style="stroke-width:1.5"/>
+<line x1="708" y1="126" x2="752" y2="266" class="ln s-apl" marker-end="url(#m086-a)" style="stroke-width:1.5"/>
+<line x1="760" y1="196" x2="795" y2="126" class="ln s-enl" marker-end="url(#m086-g)" style="stroke-width:1.5"/>
+<line x1="772" y1="266" x2="805" y2="126" class="ln s-enl" marker-end="url(#m086-g)" style="stroke-width:1.5"/>
+<line x1="810" y1="126" x2="840" y2="56" class="ln" marker-end="url(#m086-m)" style="stroke-width:1.4"/>
+<text x="666" y="44" class="t t-xs t-b" text-anchor="start">put → ranura 9</text>
+<text x="710" y="116" class="t t-xs t-b k-apl" text-anchor="start">accept(5, 9)</text>
+<text x="846" y="60" class="t t-xs t-b k-enl" text-anchor="start">ok</text>
+<rect x="290" y="290" width="530" height="34" rx="6" class="c-red"/>
+<text x="555" y="305" class="t t-s t-b" text-anchor="middle">Cada comando: solo fase 2, un viaje de ida y vuelta del líder a una mayoría</text>
+<text x="555" y="319" class="t t-xs t-m" text-anchor="middle">(0,5 ms entre nodos en Nube Ejemplo; el cliente está a 20 ms)</text>
+</svg></div><figcaption><b>Multi-Paxos: la fase 1 una sola vez, y después solo la fase 2.</b> Cuatro líneas de vida: el cliente <code>c1</code>, el líder <code>n1</code>, <code>n2</code> y <code>n3</code>. El líder envía <code>prepare(5)</code> para todas las ranuras desde la 7 y recibe promesas. Después, tres comandos del cliente (ranuras 7, 8 y 9): cada uno llega al líder, que envía <code>accept(5, ranura)</code> a <code>n2</code> y <code>n3</code>, recibe <code>accepted</code> y responde <code>ok</code> al cliente. Cada comando cuesta una sola fase 2.</figcaption></figure><div class="prose"><p>En una red del centro de datos de Nube Ejemplo, donde el RTT (<i>round-trip time</i>, tiempo de ida y vuelta) entre nodos es de 0,5 ms, el viaje del líder a su mayoría casi no pesa frente a los 20 ms que separan al cliente del centro de datos; lo que más suele costar es esperar a que cada aceptador escriba en disco (el <code>fsync</code>, la llamada que obliga al sistema operativo a dejar los datos en el disco y no en memoria), por lo que las implementaciones agrupan varios comandos en un solo <code>accept</code>. Hay detalles que el algoritmo del papel no cubre y las implementaciones resuelven: <b>elegir al líder</b> (con tiempos de espera y latidos, y arriendos del líder para poder leer sin consultar a la mayoría), <b>llenar huecos</b> del log con comandos vacíos cuando un líder nuevo encuentra ranuras a medias, <b>compactar</b> el log con instantáneas y <b>cambiar la membresía</b> del grupo. El artículo «Paxos Made Live» (Chandra, Griesemer y Redstone, 2007) cuenta lo que costó llevarlo a Chubby, el servicio de cerrojos de Google, y Spanner corre una máquina Multi-Paxos por cada partición. Raft (<a href="09-raft.html">capítulo 9</a>) es, en esencia, Multi-Paxos reorganizado para que cada una de esas piezas esté especificada de antemano. Variantes posteriores como EPaxos (sin líder) y Flexible Paxos (que relaja qué quórums deben cruzarse) no se tratan aquí.</p></div></section>
+<section><h2>Cómo esquiva Paxos a FLP: seguridad siempre, vivacidad cuando la red se porta bien</h2><div class="prose"><p>FLP dice que ningún algoritmo determinista garantiza acuerdo, validez y terminación en una red asíncrona con una caída posible. Paxos no lo contradice: <b>mantiene siempre la seguridad</b> (el teorema de la sección anterior no supone nada sobre el tiempo) y <b>sacrifica la vivacidad en el peor caso</b>. Hay ejecuciones en que nadie decide jamás. La más conocida es el <b>duelo de proponentes</b>: <code>p1</code> prepara con el 1 y recibe promesas; <code>p2</code> prepara con el 2, lo que invalida las promesas de <code>p1</code>; el <code>accept(1, A)</code> de <code>p1</code> es ignorado; <code>p1</code> prepara con el 3, lo que invalida a <code>p2</code>, cuyo <code>accept(2, B)</code> es ignorado; y así sin fin. Se llama <b>bloqueo vivo</b> (<i>livelock</i>) porque los dos proponentes avanzan sin cesar y no llegan a ningún lado.</p></div><figure class="fig fig-flujo" id="08-diagrama-7"><div class="lienzo"><svg viewBox="0 0 880 370" style="min-width:760px" role="img" aria-label="El duelo de dos proponentes. p1 y p2 intentan alternadamente sobre los mismos tres aceptadores, que están en la banda inferior. p1 prepara con el 1 y se le promete; p2 prepara con el 2 y se le promete, lo que invalida la promesa de p1; el accept con el 1 de p1 es ignorado. p1 prepara con el 3; el accept con el 2 de p2 es ignorado. p2 prepara con el 4; el accept con el 3 de p1 es ignorado, y así sin fin. Nadie decide, pero nada se contradice: se pierde la vivacidad, no la seguridad." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="m087-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="m087-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="m087-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="m087-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="m087-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="m087-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="m087-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">BLOQUEO VIVO: DOS PROPONENTES QUE SE INTERRUMPEN PARA SIEMPRE</text>
+<text x="20" y="64" class="t t-s t-b k-apl" text-anchor="start">p1</text>
+<line x1="90" y1="60" x2="860" y2="60" class="vida"/>
+<text x="20" y="124" class="t t-s t-b k-tra" text-anchor="start">p2</text>
+<line x1="90" y1="120" x2="860" y2="120" class="vida"/>
+<rect x="20" y="218" width="840" height="44" rx="6" class="c-red"/>
+<text x="40" y="245" class="t t-s t-b k-red" text-anchor="start">n1, n2, n3</text>
+<line x1="130" y1="60" x2="152" y2="216" class="ln s-apl" marker-end="url(#m087-a)" style="stroke-width:1.6"/>
+<text x="134" y="50" class="t t-xs t-b k-apl" text-anchor="start">prepare(1)</text>
+<text x="160" y="284" class="t t-xs t-b k-enl" text-anchor="middle">promesa 1</text>
+<line x1="236" y1="120" x2="258" y2="216" class="ln s-tra" marker-end="url(#m087-t)" style="stroke-width:1.6"/>
+<text x="240" y="110" class="t t-xs t-b k-tra" text-anchor="start">prepare(2)</text>
+<text x="266" y="284" class="t t-xs t-b k-enl" text-anchor="middle">promesa 2</text>
+<line x1="342" y1="60" x2="364" y2="216" class="ln s-apl" marker-end="url(#m087-a)" style="stroke-width:1.6"/>
+<text x="346" y="50" class="t t-xs t-b k-apl" text-anchor="start">accept(1, A)</text>
+<line x1="358" y1="224" x2="370" y2="236" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="358" y1="236" x2="370" y2="224" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="372" y="284" class="t t-xs t-b k-warm" text-anchor="middle">ignorado</text>
+<line x1="448" y1="60" x2="470" y2="216" class="ln s-apl" marker-end="url(#m087-a)" style="stroke-width:1.6"/>
+<text x="452" y="50" class="t t-xs t-b k-apl" text-anchor="start">prepare(3)</text>
+<text x="478" y="284" class="t t-xs t-b k-enl" text-anchor="middle">promesa 3</text>
+<line x1="554" y1="120" x2="576" y2="216" class="ln s-tra" marker-end="url(#m087-t)" style="stroke-width:1.6"/>
+<text x="558" y="110" class="t t-xs t-b k-tra" text-anchor="start">accept(2, B)</text>
+<line x1="570" y1="224" x2="582" y2="236" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="570" y1="236" x2="582" y2="224" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="584" y="284" class="t t-xs t-b k-warm" text-anchor="middle">ignorado</text>
+<line x1="660" y1="120" x2="682" y2="216" class="ln s-tra" marker-end="url(#m087-t)" style="stroke-width:1.6"/>
+<text x="664" y="110" class="t t-xs t-b k-tra" text-anchor="start">prepare(4)</text>
+<text x="690" y="284" class="t t-xs t-b k-enl" text-anchor="middle">promesa 4</text>
+<line x1="766" y1="60" x2="788" y2="216" class="ln s-apl" marker-end="url(#m087-a)" style="stroke-width:1.6"/>
+<text x="770" y="50" class="t t-xs t-b k-apl" text-anchor="start">accept(3, A)</text>
+<line x1="782" y1="224" x2="794" y2="236" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="782" y1="236" x2="794" y2="224" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="796" y="284" class="t t-xs t-b k-warm" text-anchor="middle">ignorado</text>
+<text x="850" y="284" class="t t-s t-b" text-anchor="end">…</text>
+<rect x="20" y="304" width="840" height="44" rx="6" class="caja s-warm"/>
+<text x="440" y="324" class="t t-s t-b" text-anchor="middle">Sin un líder, cada prepare más alto invalida al accept de la ronda anterior.</text>
+<text x="440" y="340" class="t t-s" text-anchor="middle">Seguridad intacta (nunca se eligen dos valores); vivacidad perdida (nadie decide).</text>
+</svg></div><figcaption><b>Bloqueo vivo: dos proponentes que se interrumpen para siempre.</b> <code>p1</code> y <code>p2</code>, arriba, envían alternadamente mensajes a los tres aceptadores, en la banda inferior. <code>prepare(1)</code> y <code>prepare(2)</code> obtienen promesas; el <code>accept(1, A)</code> de <code>p1</code> es ignorado (✕) porque ya se prometió el 2; <code>p1</code> prepara con el 3 y el <code>accept(2, B)</code> de <code>p2</code> es ignorado; <code>p2</code> prepara con el 4 y el <code>accept(3, A)</code> de <code>p1</code> es ignorado, y así siempre. Ningún valor se elige y ninguno se contradice.</figcaption></figure><div class="prose"><p>La salida práctica es hacer que ese caso casi nunca ocurra, no que sea imposible. En el modelo <b>parcialmente síncrono</b> de Dwork, Lynch y Stockmeyer (1988), la red tarda lo que quiera hasta un momento desconocido y, desde entonces, se porta bien. Basta con un <b>detector de fallas</b> que, con el tiempo, haga que todos confíen en el mismo proponente vivo: ese es el <b>líder</b>, y un solo proponente no se interrumpe a sí mismo. Chandra, Hadzilacos y Toueg mostraron en 1996 que este detector, llamado <span class="math">\Omega</span>, es el más débil que hace falta para resolver el consenso con mayoría de nodos correctos. En la práctica, además, se añade una <b>espera al azar</b> antes de reintentar, como en Ethernet, para romper la simetría cuando dos proponentes coinciden. El segundo laboratorio compara esas políticas.</p></div><div class="lab" id="08-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Dos proponentes que se interrumpen: provoca el bloqueo vivo y resuélvelo con un líder</h3></div><p class="hint">Empieza con «Turnos adversos» y pulsa «10 pasos» varias veces: los números de ronda suben, las promesas crecen y ningún aceptador acepta nada. Cambia a «A mano» e intenta provocarlo tú con «Paso de p1» y «Paso de p2». Luego prueba «Con espera al azar» y «Con líder» y pulsa «Probar 200 semillas» para ver en cuántas ejecuciones se decide y en cuánto tiempo. Activa la pérdida de mensajes y observa que la seguridad se mantiene.</p><style>
+[id="08-lab-2"] .c08l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 4px}
+[id="08-lab-2"] .c08l2-caja{overflow-x:auto;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="08-lab-2"] svg{display:block;height:auto;font-family:var(--f-display)}
+[id="08-lab-2"] .c08l2-t{fill:var(--ink);font-size:11px}
+[id="08-lab-2"] .c08l2-tm{fill:var(--muted);font-size:10px}
+[id="08-lab-2"] .c08l2-tb{font-weight:700}
+[id="08-lab-2"] .c08l2-vida{stroke:var(--line);stroke-width:1.2;stroke-dasharray:3 5}
+[id="08-lab-2"] .c08l2-pb{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6}
+[id="08-lab-2"] .c08l2-pm{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1.8}
+[id="08-lab-2"] .c08l2-pg{fill:var(--good-soft);stroke:var(--good);stroke-width:1.8}
+[id="08-lab-2"] .c08l2-c{fill:var(--paper);stroke:var(--line);stroke-width:1}
+[id="08-lab-2"] .c08l2-cg{fill:var(--good-soft);stroke:var(--good);stroke-width:1}
+[id="08-lab-2"] .c08l2-cw{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1}
+[id="08-lab-2"] .c08l2-lg{stroke:var(--good);stroke-width:1}
+[id="08-lab-2"] .c08l2-lw{stroke:var(--warm);stroke-width:1;stroke-dasharray:3 3}
+[id="08-lab-2"] .c08l2-ln{stroke:var(--muted);stroke-width:1;stroke-dasharray:1 4}
+[id="08-lab-2"] .c08l2-gw{fill:var(--warm);font-size:10px;font-weight:700}
+[id="08-lab-2"] .c08l2-gg{fill:var(--good);font-size:10px;font-weight:700}
+[id="08-lab-2"] .c08l2-cont{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
+[id="08-lab-2"] .c08l2-k{border:1.5px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--card);display:grid;gap:0;min-width:0}
+[id="08-lab-2"] .c08l2-k b{font:700 .72rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+[id="08-lab-2"] .c08l2-k span{font:700 1.25rem var(--f-mono);color:var(--ink)}
+[id="08-lab-2"] .c08l2-k.mal span{color:var(--warm)}
+[id="08-lab-2"] .c08l2-k.ok span{color:var(--good)}
+[id="08-lab-2"] .c08l2-desc{margin:0;font-size:.92rem}
+</style>
+<div class="opciones">
+  <label>Cómo se reparten los turnos
+    <select id="c08l2-pol">
+      <option value="duelo" selected>Turnos adversos: cada uno interrumpe al otro</option>
+      <option value="azar">Al azar: cada paso lo da quien sortea la semilla</option>
+      <option value="retro">Con espera al azar tras cada fracaso</option>
+      <option value="lider">Con líder: p1 manda y p2 espera</option>
+      <option value="manual">A mano: tú eliges quién da cada paso</option>
+    </select>
+  </label>
+  <label>Pérdida de mensajes
+    <select id="c08l2-perd">
+      <option value="0" selected>0 %</option>
+      <option value="0.2">20 %</option>
+    </select>
+  </label>
+</div>
+<p class="c08l2-desc" id="c08l2-desc"></p>
+<div class="btns" role="group" aria-label="Control de la simulación">
+  <button type="button" class="primary" id="c08l2-paso">Paso</button>
+  <button type="button" id="c08l2-d10">10 pasos</button>
+  <button type="button" id="c08l2-dec">Hasta decidir (máx. 60)</button>
+  <button type="button" id="c08l2-m1">Paso de p1</button>
+  <button type="button" id="c08l2-m2">Paso de p2</button>
+  <button type="button" id="c08l2-200">Probar 200 semillas</button>
+  <button type="button" id="c08l2-sem">Otra semilla</button>
+  <button type="button" id="c08l2-rs">Reiniciar</button>
+</div>
+<span class="c08l2-rot">Un paso es una fase completa de un proponente (prepare o accept) hacia los tres aceptadores. Debajo de cada paso, el estado de cada aceptador</span>
+<div class="c08l2-caja" id="c08l2-caja"><svg id="c08l2-svg" role="img" aria-label="Línea de tiempo de los pasos de dos proponentes sobre tres aceptadores, con la respuesta de cada aceptador y su estado después de cada paso."></svg></div>
+<div class="c08l2-cont" id="c08l2-cont"></div>
+<div class="readout texto" id="c08l2-out" aria-live="polite"></div>
+<p class="hint">p1 quiere elegir A y p2 quiere elegir B; los números de ronda son 1, 3, 5… para p1 y 2, 4, 6… para p2. Mayoría: 2 de 3. Un aceptador responde «no» (con la promesa que ya hizo) a un número menor, como en la optimización habitual del protocolo. «Turnos adversos» es el peor orden posible: p1 prepara, p2 prepara, p1 propone (y falla), p1 prepara de nuevo, p2 propone (y falla), p2 prepara de nuevo… Con una semilla fija, el sorteo da siempre lo mismo; «Otra semilla» cambia el sorteo.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El duelo de proponentes y miles de ejecuciones con mensajes perdidos</h3></div><p>Con el programa <code>paxos.py</code> de la práctica anterior, vas a provocar el bloqueo vivo con un orden de turnos adverso, a resolverlo con un líder y a comprobar la seguridad en 2.000 ejecuciones al azar con mensajes perdidos. Necesitas la carpeta <code>distribuidos</code> y el entorno virtual activo.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python paxos.py duelo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python paxos.py lider</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python paxos.py muchas 2000 0.6</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Cuenta cuántas veces se repite el patrón «prepare, accept ignorado» con <code>duelo</code>, y mira las promesas de los aceptadores al final.</span></li><li><span>Corre <code>python paxos.py muchas 2000 0.3</code> y compara con el de 0.6.</span></li></ol><p><b>Qué observar:</b> que con <code>duelo</code> hay 24 pasos y <code>valores elegidos: ninguno</code>, con las promesas subiendo hasta el 13 y ningún aceptador con nada aceptado; que con <code>lider</code> se elige A en dos pasos; y que con 2.000 ejecuciones al azar y 60 % de mensajes perdidos, 1.041 deciden y 959 no han decidido en 60 pasos, pero <b>ninguna</b> tiene dos valores elegidos. Con 30 % de pérdida decidieron las 2.000. La vivacidad depende de la red, la seguridad no.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>El <b>consenso</b> exige acuerdo, validez, integridad (seguridad) y terminación (vivacidad), y es lo mismo que ordenar un log: se corre una instancia por ranura de una máquina de estado replicada. Hacen falta <span class="math">2f + 1</span> nodos para tolerar <span class="math">f</span> caídas, porque <b>dos mayorías siempre se cruzan</b> y ese nodo común es el testigo que impide decisiones contradictorias. <b>Paxos</b> lo logra en dos fases: preparar y prometer, proponer y aceptar, con la regla de que el proponente debe heredar el valor de mayor número que le reporten, y con la de que los aceptadores guardan su estado en disco antes de responder. Su seguridad no depende del tiempo; su vivacidad sí, así que esquiva a FLP sacrificando la terminación en el peor caso (el duelo de proponentes) y recuperándola con un líder estable, que es lo que hace <b>Multi-Paxos</b> para decidir cada comando con un solo viaje de ida y vuelta.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Cuántos nodos hacen falta para tolerar 2 caídas, y por qué cuatro nodos no mejoran a tres?</summary><p>Cinco, porque <span class="math">2f + 1 = 5</span>. Con cuatro la mayoría es 3 y solo se toleran 1 caída, lo mismo que con tres: el cuarto nodo solo agrega costo.</p></details><details><summary>Un proponente recibe promesas de <code>n2</code>, que aceptó (1, A), y de <code>n3</code>, que no aceptó nada. ¿Qué valor debe proponer en su <code>accept</code>?</summary><p>A, el valor del par de mayor número reportado, aunque quiera otro valor. Es la regla que impide contradecir una decisión que una mayoría pudo haber tomado.</p></details><details><summary>¿Por qué un aceptador debe escribir su promesa en disco antes de responder?</summary><p>Si se reiniciara sin recordarla, podría aceptar un número menor que uno que ya prometió, o decir «no he aceptado nada» cuando sí lo hizo, y entonces dos valores distintos podrían ser elegidos (el guion C del laboratorio).</p></details><details><summary>¿Qué propiedad de consenso sacrifica Paxos para esquivar el teorema FLP y cuándo se recupera?</summary><p>La terminación (vivacidad), en el peor caso, por ejemplo con el duelo de proponentes. Se recupera cuando la red se porta bien el tiempo suficiente para que haya un líder estable.</p></details><details><summary>¿Qué cambia entre Paxos de un solo valor y Multi-Paxos?</summary><p>Con un líder estable se hace la fase 1 una sola vez para todas las ranuras futuras, y cada comando cuesta solo la fase 2: un viaje de ida y vuelta del líder a una mayoría.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es Flexible Paxos y por qué los quórums de la fase 1 y los de la fase 2 solo necesitan cruzarse entre sí, no consigo mismos?<small>Pista: busca «Flexible Paxos quorum intersection revisited».</small></li><li>¿Cómo evita EPaxos tener un líder y qué ocurre con los comandos que entran en conflicto?<small>Pista: busca «Egalitarian Paxos Moraru Andersen Kaminsky».</small></li><li>¿Qué es un arriendo del líder (<i>leader lease</i>) y por qué su seguridad depende de que los relojes tengan una deriva acotada?<small>Pista: busca «leader lease clock drift Paxos Raft».</small></li><li>¿Cómo cambia la membresía de un grupo Paxos sin perder la seguridad, y qué papel cumple el parámetro <span class="math">\alpha</span> de Lamport?<small>Pista: busca «Paxos reconfiguration alpha Lamport».</small></li><li>¿Qué pasa si el líder de Multi-Paxos cae a mitad de una ranura, y cómo la completa el líder nuevo?<small>Pista: busca «Multi-Paxos leader failure gap filling no-op».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://lamport.azurewebsites.net/pubs/paxos-simple.pdf" target="_blank" rel="noopener">Lamport, «Paxos Made Simple» (2001) <small>el algoritmo contado sin la isla, en inglés</small></a><a class="vid" href="https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf" target="_blank" rel="noopener">Lamport, «The Part-Time Parliament» (1998) <small>el artículo original, con la metáfora griega, en inglés</small></a><a class="vid" href="https://www.cs.cornell.edu/fbs/publications/SMSurvey.pdf" target="_blank" rel="noopener">Schneider, «Implementing Fault-Tolerant Services Using the State Machine Approach» (1990) <small>la replicación de máquina de estado, en inglés</small></a><a class="vid" href="https://research.google.com/archive/chubby-osdi06.pdf" target="_blank" rel="noopener">Burrows, «The Chubby Lock Service» (2006) <small>el servicio de cerrojos de Google construido sobre Paxos, en inglés</small></a><a class="vid" href="https://www.cs.cornell.edu/home/rvr/Paxos/paxos.pdf" target="_blank" rel="noopener">van Renesse y Altinbuken, «Paxos Made Moderately Complex» (2015) <small>Multi-Paxos con todos los detalles, en inglés</small></a><a class="vid" href="https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf" target="_blank" rel="noopener">Fischer, Lynch y Paterson, «Impossibility of Distributed Consensus with One Faulty Process» (1985) <small>el teorema FLP, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="08-lab-1"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+function S(tag,at,txt){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);if(txt!=null)e.textContent=txt;return e;}
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const ACE=['n1','n2','n3'],PRO=['p1','p2'],VAL={p1:'A',p2:'B'},ID={p1:1,p2:2};
+const LANE={p1:40,p2:88,n1:150,n2:198,n3:246},X0=84,CW=40,HH=282;
+const TIPOS=['prepare','promise','accept','accepted'];
+const GUIONES={
+ feliz:{desc:'p1 prepara, los tres aceptadores prometen, p1 propone A y los tres lo aceptan. Dos viajes de ida y vuelta.',
+  pasos:[
+   {t:'iniciar',p:'p1',d:'p1 inicia la ronda 1: envía prepare(1) a n1, n2 y n3.'},
+   {t:'ent',tipo:'prepare',de:'p1',a:'n1',d:'Llega prepare(1) a n1.'},
+   {t:'ent',tipo:'prepare',de:'p1',a:'n2',d:'Llega prepare(1) a n2.'},
+   {t:'ent',tipo:'prepare',de:'p1',a:'n3',d:'Llega prepare(1) a n3.'},
+   {t:'ent',tipo:'promise',de:'n1',a:'p1',d:'Llega la promesa de n1 a p1.'},
+   {t:'ent',tipo:'promise',de:'n2',a:'p1',d:'Llega la promesa de n2 a p1: ya es mayoría, p1 envía accept(1, A).'},
+   {t:'ent',tipo:'promise',de:'n3',a:'p1',d:'Llega la promesa de n3, ya sin efecto.'},
+   {t:'ent',tipo:'accept',de:'p1',a:'n1',d:'Llega accept(1, A) a n1.'},
+   {t:'ent',tipo:'accept',de:'p1',a:'n2',d:'Llega accept(1, A) a n2: con n1 forman una mayoría y A queda elegido.'},
+   {t:'ent',tipo:'accept',de:'p1',a:'n3',d:'Llega accept(1, A) a n3.'},
+   {t:'ent',tipo:'accepted',de:'n1',a:'p1',d:'p1 recibe el primer accepted.'},
+   {t:'ent',tipo:'accepted',de:'n2',a:'p1',d:'p1 recibe el segundo: ya sabe que A fue elegido.'},
+   {t:'ent',tipo:'accepted',de:'n3',a:'p1',d:'Llega el tercero.'}]},
+ hereda:{desc:'p1 logra que n1 y n2 acepten A y se cae sin enterarse. p2 llega después con su propio valor, B, pero n2 le cuenta lo que aceptó y p2 debe proponer A.',
+  pasos:[
+   {t:'iniciar',p:'p1',d:'p1 inicia la ronda 1: prepare(1) a los tres.'},
+   {t:'ent',tipo:'prepare',de:'p1',a:'n1',d:'prepare(1) llega a n1, que promete.'},
+   {t:'ent',tipo:'prepare',de:'p1',a:'n2',d:'prepare(1) llega a n2, que promete.'},
+   {t:'perd',tipo:'prepare',de:'p1',a:'n3',d:'El prepare(1) hacia n3 se pierde.'},
+   {t:'ent',tipo:'promise',de:'n1',a:'p1',d:'La promesa de n1 llega a p1.'},
+   {t:'ent',tipo:'promise',de:'n2',a:'p1',d:'La promesa de n2 llega a p1: mayoría, envía accept(1, A).'},
+   {t:'ent',tipo:'accept',de:'p1',a:'n1',d:'accept(1, A) llega a n1, que lo acepta.'},
+   {t:'ent',tipo:'accept',de:'p1',a:'n2',d:'accept(1, A) llega a n2: A queda elegido por {n1, n2}. p1 se cae antes de enterarse.'},
+   {t:'perd',tipo:'accept',de:'p1',a:'n3',d:'El accept hacia n3 se pierde.'},
+   {t:'iniciar',p:'p2',d:'p2 inicia la ronda 2 con su valor B: prepare(2) a los tres.'},
+   {t:'perd',tipo:'prepare',de:'p2',a:'n1',d:'El prepare(2) hacia n1 se pierde.'},
+   {t:'ent',tipo:'prepare',de:'p2',a:'n2',d:'prepare(2) llega a n2: promete y responde que ya aceptó (1, A).'},
+   {t:'ent',tipo:'prepare',de:'p2',a:'n3',d:'prepare(2) llega a n3: promete, sin nada aceptado.'},
+   {t:'ent',tipo:'promise',de:'n2',a:'p2',d:'p2 recibe la promesa de n2, con (1, A).'},
+   {t:'ent',tipo:'promise',de:'n3',a:'p2',d:'p2 recibe la de n3: mayoría. Hay un valor aceptado, así que p2 debe proponer A.'},
+   {t:'ent',tipo:'accept',de:'p2',a:'n2',d:'accept(2, A) llega a n2.'},
+   {t:'ent',tipo:'accept',de:'p2',a:'n3',d:'accept(2, A) llega a n3: A sigue siendo el único valor elegido.'},
+   {t:'ent',tipo:'accepted',de:'n2',a:'p2',d:'p2 recibe el primer accepted.'},
+   {t:'ent',tipo:'accepted',de:'n3',a:'p2',d:'p2 recibe el segundo: sabe que A fue elegido.'}]},
+ sindisco:{desc:'Igual que el guion B, pero n2 se reinicia sin conservar su estado antes de que llegue p2. n2 «olvida» que aceptó A, y p2 puede elegir B: dos valores elegidos.',
+  pasos:[
+   {t:'iniciar',p:'p1',d:'p1 inicia la ronda 1: prepare(1) a los tres.'},
+   {t:'ent',tipo:'prepare',de:'p1',a:'n1',d:'prepare(1) llega a n1.'},
+   {t:'ent',tipo:'prepare',de:'p1',a:'n2',d:'prepare(1) llega a n2.'},
+   {t:'perd',tipo:'prepare',de:'p1',a:'n3',d:'El prepare(1) hacia n3 se pierde.'},
+   {t:'ent',tipo:'promise',de:'n1',a:'p1',d:'Promesa de n1 a p1.'},
+   {t:'ent',tipo:'promise',de:'n2',a:'p1',d:'Promesa de n2 a p1: mayoría, envía accept(1, A).'},
+   {t:'ent',tipo:'accept',de:'p1',a:'n1',d:'n1 acepta (1, A).'},
+   {t:'ent',tipo:'accept',de:'p1',a:'n2',d:'n2 acepta (1, A): A queda elegido por {n1, n2}.'},
+   {t:'sd',n:'n2',d:'n2 se reinicia SIN disco: pierde su promesa y lo que aceptó.'},
+   {t:'iniciar',p:'p2',d:'p2 inicia la ronda 2 con B: prepare(2) a los tres.'},
+   {t:'perd',tipo:'prepare',de:'p2',a:'n1',d:'El prepare(2) hacia n1 se pierde.'},
+   {t:'ent',tipo:'prepare',de:'p2',a:'n2',d:'n2 promete y responde «no he aceptado nada»: ya no lo recuerda.'},
+   {t:'ent',tipo:'prepare',de:'p2',a:'n3',d:'n3 promete, sin nada aceptado.'},
+   {t:'ent',tipo:'promise',de:'n2',a:'p2',d:'Promesa de n2 a p2.'},
+   {t:'ent',tipo:'promise',de:'n3',a:'p2',d:'Promesa de n3: mayoría, sin valores previos; p2 propone su propio valor, B.'},
+   {t:'ent',tipo:'accept',de:'p2',a:'n2',d:'n2 acepta (2, B).'},
+   {t:'ent',tipo:'accept',de:'p2',a:'n3',d:'n3 acepta (2, B): B queda elegido por {n2, n3}, y A ya lo estaba. Dos valores elegidos.'}]},
+ libre:{desc:'Sin guion: inicia rondas con los botones, entrega o pierde los mensajes de la lista y apaga o reinicia aceptadores. Prueba a que los dos proponentes se interrumpan.',pasos:[]}
+};
+let E;
+function nuevo(sem){
+  const ace={};ACE.forEach(n=>{ace[n]={prom:0,acc:null,vivo:true};});
+  const pr={};PRO.forEach(p=>{pr[p]={ronda:0,n:0,fase:'ocioso',prom:{},acpt:{},v:null,sabe:null};});
+  return {sem:sem,rng:mulberry(sem),col:0,msgs:[],ev:[],ace:ace,pr:pr,reg:{},gi:0,nota:'',viol:false};
+}
+function envia(tipo,de,a,x){E.msgs.push(Object.assign({id:E.msgs.length,tipo:tipo,de:de,a:a,c0:E.col,c1:null,est:'vuelo',ign:false},x));}
+function etiq(m){
+  if(m.tipo==='prepare')return 'prepare('+m.n+')';
+  if(m.tipo==='accept')return 'accept('+m.n+', '+m.v+')';
+  if(m.tipo==='accepted')return 'accepted('+m.n+')';
+  return 'promise('+m.n+(m.acc?', '+m.acc.n+':'+m.acc.v:'')+')';
+}
+function elegidos(){const r={};Object.keys(E.reg).forEach(k=>{if(E.reg[k].length>=2){const v=k.split('|')[1];(r[v]=r[v]||[]).push(k.split('|')[0]);}});return r;}
+function inicia(p){
+  const P=E.pr[p];E.col++;P.ronda++;P.n=2*(P.ronda-1)+ID[p];P.fase='prep';P.prom={};P.acpt={};P.v=null;
+  ACE.forEach(a=>envia('prepare',p,a,{n:P.n}));
+  E.nota='<b>'+p+'</b> empieza la ronda '+P.n+' y envía prepare('+P.n+') a los tres aceptadores.';
+}
+function entrega(m){
+  E.col++;m.c1=E.col;m.est='entregado';
+  const d=m.a;let n='';
+  if(ACE.indexOf(d)>=0){
+    const a=E.ace[d];
+    if(!a.vivo){m.est='perdido';E.nota='<b>'+d+'</b> está apagado: '+etiq(m)+' se pierde.';return;}
+    if(m.tipo==='prepare'){
+      if(m.n>a.prom){a.prom=m.n;envia('promise',d,m.de,{n:m.n,acc:a.acc?{n:a.acc.n,v:a.acc.v}:null});
+        n='<b>'+d+'</b> promete no aceptar números menores que '+m.n+(a.acc?' y responde que ya aceptó ('+a.acc.n+', '+a.acc.v+')':' (no ha aceptado nada)')+'.';}
+      else{m.ign=true;n='<b>'+d+'</b> ignora '+etiq(m)+': ya prometió '+a.prom+'.';}
+    }else{
+      if(m.n>=a.prom){a.prom=m.n;a.acc={n:m.n,v:m.v};const k=m.n+'|'+m.v;E.reg[k]=E.reg[k]||[];if(E.reg[k].indexOf(d)<0)E.reg[k].push(d);
+        envia('accepted',d,m.de,{n:m.n,v:m.v});n='<b>'+d+'</b> acepta ('+m.n+', '+m.v+').';}
+      else{m.ign=true;n='<b>'+d+'</b> ignora '+etiq(m)+': ya prometió '+a.prom+'.';}
+    }
+  }else{
+    const P=E.pr[d];
+    if(m.tipo==='promise'){
+      if(P.fase!=='prep'||m.n!==P.n){m.ign=true;n='<b>'+d+'</b> recibe una promesa de la ronda '+m.n+', pero ya no la necesita.';}
+      else{P.prom[m.de]=m.acc;
+        if(Object.keys(P.prom).length>=2){
+          let best=null;Object.keys(P.prom).forEach(k=>{const x=P.prom[k];if(x&&(!best||x.n>best.n))best=x;});
+          P.v=best?best.v:VAL[d];P.fase='acep';
+          ACE.forEach(a=>envia('accept',d,a,{n:P.n,v:P.v}));
+          n='<b>'+d+'</b> reúne la mayoría de promesas y '+(best?'debe proponer <b>'+P.v+'</b>, el valor de mayor número que le reportaron ('+best.n+', '+best.v+')':'propone su propio valor, <b>'+P.v+'</b>')+': envía accept('+P.n+', '+P.v+').';
+        }else n='<b>'+d+'</b> recibe una promesa ('+Object.keys(P.prom).length+' de 2 necesarias).';}
+    }else{
+      if(P.fase!=='acep'||m.n!==P.n){m.ign=true;n='<b>'+d+'</b> recibe un accepted de la ronda '+m.n+', pero ya no lo necesita.';}
+      else{P.acpt[m.de]=1;
+        if(Object.keys(P.acpt).length>=2){P.fase='listo';P.sabe=P.v;n='<b>'+d+'</b> reúne la mayoría de accepted: sabe que '+P.v+' fue elegido.';}
+        else n='<b>'+d+'</b> recibe un accepted (1 de 2 necesarios).';}
+    }
+  }
+  E.nota=n;
+}
+function pierde(m){E.col++;m.est='perdido';m.c1=E.col;E.nota='Se pierde '+etiq(m)+' ('+m.de+' → '+m.a+').';}
+function apaga(n){E.col++;E.ace[n].vivo=false;E.ev.push({col:E.col,n:n,t:'apagado'});E.nota='<b>'+n+'</b> se apaga (conserva su estado en disco).';}
+function enciende(n){E.col++;E.ace[n].vivo=true;E.ev.push({col:E.col,n:n,t:'enciende'});E.nota='<b>'+n+'</b> se enciende con el estado que tenía en disco.';}
+function sinDisco(n){E.col++;const a=E.ace[n];a.vivo=true;a.prom=0;a.acc=null;E.ev.push({col:E.col,n:n,t:'sin disco'});E.nota='<b>'+n+'</b> se reinicia sin disco: olvidó su promesa y lo que había aceptado.';}
+function buscar(p){return E.msgs.find(m=>m.est==='vuelo'&&m.tipo===p.tipo&&m.de===p.de&&m.a===p.a);}
+function siguiente(){
+  const g=GUIONES[$('#c08l1-sc').value];
+  if(E.gi>=g.pasos.length)return false;
+  const p=g.pasos[E.gi];
+  if(p.t==='iniciar')inicia(p.p);
+  else if(p.t==='sd')sinDisco(p.n);
+  else{const m=buscar(p);if(!m){E.gi++;return siguiente();}
+    if(p.t==='ent')entrega(m);else pierde(m);}
+  E.gi++;return true;
+}
+function alAzar(){
+  const v=E.msgs.filter(m=>m.est==='vuelo');
+  if(!v.length){E.nota='No hay mensajes en vuelo: inicia una ronda.';return;}
+  const m=v[Math.floor(E.rng()*v.length)];
+  if(E.rng()<+$('#c08l1-perd').value)pierde(m);else entrega(m);
+}
+function dibuja(){
+  const svg=$('#c08l1-svg');svg.textContent='';
+  const W=X0+(E.col+3)*CW;
+  svg.setAttribute('viewBox','0 0 '+W+' '+HH);svg.setAttribute('width',W);svg.style.width=W+'px';
+  const defs=S('defs',{});
+  TIPOS.forEach(t=>{const mk=S('marker',{id:'c08l1-mk-'+t,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto'});
+    mk.appendChild(S('path',{d:'M0 0L10 5L0 10z',class:'c08l1-fp-'+t}));defs.appendChild(mk);});
+  svg.appendChild(defs);
+  Object.keys(LANE).forEach(k=>{
+    svg.appendChild(S('text',{x:12,y:LANE[k]+4,class:'c08l1-t c08l1-tb'},k));
+    svg.appendChild(S('line',{x1:X0-14,y1:LANE[k],x2:W-6,y2:LANE[k],class:'c08l1-vida'}));
+  });
+  svg.appendChild(S('line',{x1:X0-14,y1:118,x2:W-6,y2:118,class:'c08l1-vida',style:'opacity:.4'}));
+  const px=c=>X0+c*CW;
+  E.msgs.forEach(m=>{
+    const x0=px(m.c0),y0=LANE[m.de],y1=LANE[m.a];
+    let x1,fin=true;
+    if(m.est==='vuelo'){x1=px(E.col+1.3);fin=false;}else x1=px(m.c1);
+    if(m.est==='perdido'){
+      const mx=(x0+x1)/2,my=(y0+y1)/2;
+      svg.appendChild(S('line',{x1:x0,y1:y0,x2:mx,y2:my,class:'c08l1-m c08l1-m-'+m.tipo}));
+      svg.appendChild(S('line',{x1:mx-5,y1:my-5,x2:mx+5,y2:my+5,class:'c08l1-x'}));
+      svg.appendChild(S('line',{x1:mx-5,y1:my+5,x2:mx+5,y2:my-5,class:'c08l1-x'}));
+    }else{
+      const l=S('line',{x1:x0,y1:y0,x2:x1,y2:y1,class:'c08l1-m c08l1-m-'+m.tipo+(fin?'':' c08l1-vuelo'),'marker-end':fin?'url(#c08l1-mk-'+m.tipo+')':''});
+      svg.appendChild(l);
+    }
+  });
+  // etiquetas: una por (columna de envío, emisor, tipo)
+  const vistos={};
+  E.msgs.forEach(m=>{const k=m.c0+m.de+m.tipo;if(vistos[k])return;vistos[k]=1;
+    const arriba=LANE[m.de]<LANE[m.a];
+    svg.appendChild(S('text',{x:px(m.c0)+3,y:LANE[m.de]+(arriba?-7:-6),class:'c08l1-t c08l1-tb'},etiq(m)));});
+  // puntos de llegada
+  E.msgs.forEach(m=>{if(m.est==='entregado'){
+    svg.appendChild(S('circle',{cx:px(m.c1),cy:LANE[m.a],r:4.5,class:m.ign?'c08l1-ptw':'c08l1-ptg'}));}});
+  E.ev.forEach(e=>{svg.appendChild(S('text',{x:px(e.col),y:LANE[e.n]+22,'text-anchor':'middle',class:'c08l1-ev'},e.t==='enciende'?'↑ enciende':(e.t==='apagado'?'✕ apagado':'↺ sin disco')));});
+  const caja=$('#c08l1-caja');caja.scrollLeft=caja.scrollWidth;
+}
+function tarjetas(){
+  const c=$('#c08l1-cards');c.textContent='';
+  PRO.forEach(p=>{const P=E.pr[p];const d=h('div','c08l1-card');
+    d.appendChild(h('b',null,p+' · quiere '+VAL[p]));
+    const fases={ocioso:'sin empezar',prep:'esperando promesas ('+Object.keys(P.prom).length+' de 2)',acep:'esperando accepted ('+Object.keys(P.acpt).length+' de 2)',listo:'sabe que '+P.sabe+' fue elegido'};
+    d.appendChild(h('span','m','ronda '+(P.n||'—')+' · '+fases[P.fase]));
+    if(P.v)d.appendChild(h('span','m','propone: '+P.v));
+    c.appendChild(d);});
+  ACE.forEach(n=>{const a=E.ace[n];const d=h('div','c08l1-card'+(a.vivo?'':' off'));
+    d.appendChild(h('b',null,n+(a.vivo?'':' · apagado')));
+    d.appendChild(h('span','m','promesa: '+(a.prom||'—')));
+    d.appendChild(h('span','m','aceptó: '+(a.acc?'('+a.acc.n+', '+a.acc.v+')':'nada')));
+    c.appendChild(d);});
+}
+function lista(){
+  const ul=$('#c08l1-lista');ul.textContent='';
+  const v=E.msgs.filter(m=>m.est==='vuelo');
+  if(!v.length){ul.appendChild(h('li','c08l1-vacio','Ninguno en vuelo.'));return;}
+  v.forEach(m=>{
+    const li=h('li');li.appendChild(h('span',null,m.de+' → '+m.a+' · '+etiq(m)));
+    const b1=h('button',null,'Entregar'),b2=h('button',null,'Perder');
+    b1.type='button';b2.type='button';
+    b1.addEventListener('click',()=>{entrega(m);pinta();});
+    b2.addEventListener('click',()=>{pierde(m);pinta();});
+    li.appendChild(b1);li.appendChild(b2);ul.appendChild(li);});
+}
+function pinta(){
+  dibuja();tarjetas();lista();
+  const el=elegidos(),vs=Object.keys(el);
+  const g=GUIONES[$('#c08l1-sc').value];
+  let m='';
+  if(E.nota)m+=E.nota+' ';
+  if(vs.length>1){E.viol=true;m+='<br><b class="warn">¡Dos valores elegidos! '+vs.map(v=>v+' (aceptado por mayoría en la ronda '+el[v].join(', ')+')').join(' y ')+'. La seguridad se rompió: en el protocolo correcto, cada aceptador conserva su estado en disco.</b>';}
+  else if(vs.length===1)m+='<br><b class="ok">Valor elegido: '+vs[0]+'</b> (una mayoría lo aceptó en la ronda '+el[vs[0]].join(', ')+'). Nunca habrá otro.';
+  else m+='<br>Todavía no se ha elegido ningún valor: hace falta que una mayoría de aceptadores acepte el mismo (número, valor).';
+  if(E.gi<g.pasos.length)m+='<br><b>Siguiente del guion:</b> '+g.pasos[E.gi].d;
+  else if(g.pasos.length)m+='<br>El guion terminó: puedes seguir con los botones o con «Paso al azar».';
+  const out=$('#c08l1-out');out.textContent='';const sp=h('span');sp.innerHTML=m;out.appendChild(sp);
+  $('#c08l1-desc').textContent=g.desc;
+  $('#c08l1-sig').disabled=E.gi>=g.pasos.length;$('#c08l1-todo').disabled=E.gi>=g.pasos.length;
+}
+function reinicia(sem){E=nuevo(sem==null?(E?E.sem:1):sem);pinta();}
+$('#c08l1-sig').addEventListener('click',()=>{siguiente();pinta();});
+$('#c08l1-todo').addEventListener('click',()=>{let g=0;while(siguiente()&&g++<60){}pinta();});
+$('#c08l1-az').addEventListener('click',()=>{alAzar();pinta();});
+$('#c08l1-sem').addEventListener('click',()=>{reinicia(E.sem+1);});
+$('#c08l1-rs').addEventListener('click',()=>{reinicia(E.sem);});
+$('#c08l1-ip1').addEventListener('click',()=>{inicia('p1');pinta();});
+$('#c08l1-ip2').addEventListener('click',()=>{inicia('p2');pinta();});
+$('#c08l1-ap').addEventListener('click',()=>{apaga($('#c08l1-nodo').value);pinta();});
+$('#c08l1-en').addEventListener('click',()=>{enciende($('#c08l1-nodo').value);pinta();});
+$('#c08l1-sd').addEventListener('click',()=>{sinDisco($('#c08l1-nodo').value);pinta();});
+$('#c08l1-sc').addEventListener('change',()=>{reinicia(E.sem);});
+E=null;reinicia(1);
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="08-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+function S(tag,at,txt){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);if(txt!=null)e.textContent=txt;return e;}
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const ACE=['n1','n2','n3'],PRO=['p1','p2'],VAL={p1:'A',p2:'B'},ID={p1:1,p2:2};
+const GUION=['p1','p2'];for(let i=0;i<40;i++)GUION.push('p1','p1','p2','p2');
+const POLS={
+ duelo:'Turnos adversos: p1 prepara, p2 prepara, y a partir de ahí cada uno propone justo cuando el otro acaba de preparar. Nadie llega a una mayoría de accepted.',
+ azar:'Cada paso lo da un proponente elegido al azar con una semilla fija. Casi siempre alguien termina enseguida, pero nada lo garantiza.',
+ retro:'Tras un fracaso, cada proponente espera un número de pasos al azar antes de reintentar, como las colisiones en Ethernet. Rompe la simetría.',
+ lider:'p1 es el líder y p2 espera: con un solo proponente no hay a quién interrumpir y se decide en dos pasos (una fase 1 y una fase 2).',
+ manual:'Tú decides quién da cada paso con «Paso de p1» y «Paso de p2». Prueba a provocar el bloqueo: cuando uno acaba de preparar, haz que el otro prepare con un número mayor antes de que el primero proponga.'
+};
+let E;
+function crear(pol,sem,perd){
+  const ace={};ACE.forEach(n=>{ace[n]={prom:0,acc:null};});
+  const pr={};PRO.forEach(p=>{pr[p]={ronda:0,n:0,fase:'preparar',v:null,sabe:null,espera:0,fallos:0};});
+  return {pol:pol,sem:sem,rng:mulberry(sem),perd:perd,ace:ace,pr:pr,reg:{},pasos:[],msgs:0,fall:0,elegidoEn:null};
+}
+function elegidos(S){const r={};Object.keys(S.reg).forEach(k=>{if(S.reg[k].length>=2)r[k.split('|')[1]]=1;});return Object.keys(r);}
+function fase(S,p){
+  const P=S.pr[p],paso={p:p,res:[],ok:false,fallo:false};
+  const pierde=()=>S.rng()<S.perd;
+  if(P.fase==='preparar'){
+    P.ronda++;P.n=2*(P.ronda-1)+ID[p];paso.tipo='prepare';paso.n=P.n;
+    const rep=[];
+    ACE.forEach(a=>{const A=S.ace[a];S.msgs++;
+      if(pierde()){paso.res.push({a:a,r:'perdido'});return;}
+      const ok=P.n>A.prom;if(ok)A.prom=P.n;S.msgs++;
+      if(pierde()){paso.res.push({a:a,r:'resp. perdida'});return;}
+      paso.res.push({a:a,r:ok?'promete':'ignora'});if(ok)rep.push(A.acc?{n:A.acc.n,v:A.acc.v}:null);});
+    if(rep.length>=2){let best=null;rep.forEach(x=>{if(x&&(!best||x.n>best.n))best=x;});
+      P.v=best?best.v:VAL[p];P.fase='aceptar';paso.ok=true;paso.nota=best?'propone '+P.v+' (heredado)':'propone '+P.v;}
+    else{S.fall++;P.fallos++;paso.fallo=true;}
+  }else{
+    paso.tipo='accept';paso.n=P.n;paso.v=P.v;let c=0;
+    ACE.forEach(a=>{const A=S.ace[a];S.msgs++;
+      if(pierde()){paso.res.push({a:a,r:'perdido'});return;}
+      const ok=P.n>=A.prom;if(ok){A.prom=P.n;A.acc={n:P.n,v:P.v};const k=P.n+'|'+P.v;S.reg[k]=S.reg[k]||[];if(S.reg[k].indexOf(a)<0)S.reg[k].push(a);}
+      S.msgs++;
+      if(pierde()){paso.res.push({a:a,r:'resp. perdida'});return;}
+      paso.res.push({a:a,r:ok?'acepta':'ignora'});if(ok)c++;});
+    if(c>=2){P.fase='listo';P.sabe=P.v;paso.ok=true;paso.nota='sabe que '+P.v+' fue elegido';}
+    else{P.fase='preparar';S.fall++;P.fallos++;paso.fallo=true;}
+  }
+  paso.est=ACE.map(a=>({prom:S.ace[a].prom,acc:S.ace[a].acc?{n:S.ace[a].acc.n,v:S.ace[a].acc.v}:null}));
+  S.pasos.push(paso);
+  if(S.elegidoEn==null&&elegidos(S).length)S.elegidoEn=S.pasos.length;
+  return paso;
+}
+function activos(S){return PRO.filter(p=>S.pr[p].fase!=='listo');}
+function terminado(S){
+  if(S.pol==='lider')return S.pr.p1.fase==='listo';
+  return activos(S).length===0;
+}
+function quien(S){
+  const k=S.pasos.length,act=activos(S);
+  if(!act.length)return null;
+  if(S.pol==='duelo')return act.indexOf(GUION[k])>=0?GUION[k]:act[0];
+  if(S.pol==='lider')return 'p1';
+  if(S.pol==='azar')return act[Math.floor(S.rng()*act.length)];
+  if(S.pol==='retro'){
+    const listos=act.filter(p=>S.pr[p].espera===0);
+    if(!listos.length){act.forEach(p=>{S.pr[p].espera--;});return 'espera';}
+    return listos[Math.floor(S.rng()*listos.length)];
+  }
+  return null;
+}
+function paso(S,forz){
+  if(terminado(S))return false;
+  let p=forz||quien(S);
+  if(p==='espera'){S.pasos.push({p:null,res:[],espera:true,est:ACE.map(a=>({prom:S.ace[a].prom,acc:S.ace[a].acc?{n:S.ace[a].acc.n,v:S.ace[a].acc.v}:null}))});return true;}
+  if(!p||S.pr[p].fase==='listo')return false;
+  const r=fase(S,p);
+  if(S.pol==='retro'){PRO.forEach(q=>{if(q!==p&&S.pr[q].espera>0)S.pr[q].espera--;});
+    if(r.fallo)S.pr[p].espera=1+Math.floor(S.rng()*(2+S.pr[p].fallos));}
+  return true;
+}
+const SEM0=3;
+function nuevo(sem){return crear($('#c08l2-pol').value,sem,+$('#c08l2-perd').value);}
+function dibuja(){
+  const svg=$('#c08l2-svg');svg.textContent='';
+  const X0=70,CW=76,Y={p1:36,p2:84,n1:150,n2:206,n3:262},HH=300;
+  const n=E.pasos.length,W=X0+(n+1)*CW+20;
+  svg.setAttribute('viewBox','0 0 '+W+' '+HH);svg.setAttribute('width',W);svg.style.width=W+'px';
+  Object.keys(Y).forEach(k=>{svg.appendChild(S('text',{x:12,y:Y[k]+4,class:'c08l2-t c08l2-tb'},k));svg.appendChild(S('line',{x1:X0-16,y1:Y[k],x2:W-6,y2:Y[k],class:'c08l2-vida'}));});
+  E.pasos.forEach((p,i)=>{
+    const cx=X0+i*CW+CW/2;
+    svg.appendChild(S('text',{x:cx,y:HH-6,'text-anchor':'middle',class:'c08l2-tm'},String(i+1)));
+    if(p.espera){svg.appendChild(S('text',{x:cx,y:Y.p1+4,'text-anchor':'middle',class:'c08l2-tm'},'(esperan)'));}
+    else{
+      const y=Y[p.p];
+      p.res.forEach((r,j)=>{
+        const ya=Y[ACE[j]],bien=r.r==='promete'||r.r==='acepta';
+        svg.appendChild(S('line',{x1:cx,y1:y+12,x2:cx,y2:ya-17,class:bien?'c08l2-lg':(r.r==='ignora'?'c08l2-lw':'c08l2-ln'),transform:'translate('+(j-1)*8+' 0)'}));
+      });
+      const lbl=(p.tipo==='prepare'?'prep ':'acc ')+p.n+(p.tipo==='accept'?','+p.v:'');
+      svg.appendChild(S('rect',{x:cx-33,y:y-12,width:66,height:24,rx:6,class:p.ok?'c08l2-pg':'c08l2-pm'}));
+      svg.appendChild(S('text',{x:cx,y:y+4,'text-anchor':'middle',class:'c08l2-t c08l2-tb'},lbl));
+      if(p.fallo)svg.appendChild(S('text',{x:cx+36,y:y-8,class:'c08l2-gw'},'✕'));
+    }
+    p.est.forEach((e,j)=>{
+      const r=p.res[j],ya=Y[ACE[j]];
+      const cls=r?(r.r==='promete'||r.r==='acepta'?'c08l2-cg':(r.r==='ignora'?'c08l2-cw':'c08l2-c')):'c08l2-c';
+      svg.appendChild(S('rect',{x:cx-33,y:ya-17,width:66,height:34,rx:6,class:cls}));
+      svg.appendChild(S('text',{x:cx,y:ya-3,'text-anchor':'middle',class:'c08l2-t c08l2-tb'},r?r.r:'—'));
+      svg.appendChild(S('text',{x:cx,y:ya+11,'text-anchor':'middle',class:'c08l2-tm'},'p'+e.prom+' · '+(e.acc?'('+e.acc.n+','+e.acc.v+')':'—')));
+    });
+  });
+  const caja=$('#c08l2-caja');caja.scrollLeft=caja.scrollWidth;
+}
+function contadores(){
+  const c=$('#c08l2-cont');c.textContent='';
+  const el=elegidos(E);
+  const items=[['pasos',E.pasos.length,''],['fases fracasadas',E.fall,E.fall>6&&!el.length?'mal':''],['mensajes enviados',E.msgs,''],['valor elegido',el.length?el.join(' y '):'ninguno',el.length?'ok':(E.pasos.length>=8?'mal':'')]];
+  items.forEach(i=>{const d=h('div','c08l2-k '+i[2]);d.appendChild(h('b',null,i[0]));d.appendChild(h('span',null,String(i[1])));c.appendChild(d);});
+}
+function pinta(nota){
+  dibuja();contadores();
+  const el=elegidos(E);let m='';
+  const u=E.pasos[E.pasos.length-1];
+  if(!E.pasos.length)m='Pulsa «Paso» (o elige quién actúa, si estás en «A mano»). Empieza con los turnos adversos y mira que, por muchos pasos que des, nunca se elige un valor.';
+  else{
+    if(u&&u.espera)m+='Los dos esperan su tiempo al azar antes de reintentar. ';
+    else if(u)m+='<b>Paso '+E.pasos.length+':</b> '+u.p+' '+(u.tipo==='prepare'?'prepara con el '+u.n:'propone ('+u.n+', '+u.v+')')+(u.ok?' y lo logra'+(u.nota?': '+u.nota:'')+'. ':' y fracasa: no reúne una mayoría. ');
+    if(el.length)m+='<br><b class="ok">Se eligió '+el.join(' y ')+' en el paso '+E.elegidoEn+'</b> después de '+E.fall+' fases fracasadas. ';
+    else m+='<br><b class="warn">Nadie ha decidido en '+E.pasos.length+' pasos</b> ('+E.fall+' fases fracasadas) y no se contradijo nada: la seguridad sigue intacta; lo que falta es la vivacidad. ';
+    if(el.length&&terminado(E))m+='Los proponentes ya saben el resultado.';
+  }
+  if(nota)m+='<br>'+nota;
+  const out=$('#c08l2-out');out.textContent='';const sp=h('span');sp.innerHTML=m;out.appendChild(sp);
+  $('#c08l2-desc').textContent=POLS[E.pol];
+  const man=E.pol==='manual',fin=terminado(E);
+  $('#c08l2-m1').disabled=!man||fin||E.pr.p1.fase==='listo';$('#c08l2-m2').disabled=!man||fin||E.pr.p2.fase==='listo';
+  ['#c08l2-paso','#c08l2-d10','#c08l2-dec'].forEach(s=>{$(s).disabled=man||fin;});
+}
+function reinicia(sem){E=nuevo(sem==null?E.sem:sem);pinta();}
+function veces(n){let g=0;while(g++<n&&paso(E)){}}
+$('#c08l2-paso').addEventListener('click',()=>{paso(E);pinta();});
+$('#c08l2-d10').addEventListener('click',()=>{veces(10);pinta();});
+$('#c08l2-dec').addEventListener('click',()=>{let g=0;while(g++<60&&!terminado(E)&&!(E.elegidoEn&&E.pr.p1.fase==='listo'&&E.pr.p2.fase==='listo')&&paso(E)){}pinta();});
+$('#c08l2-m1').addEventListener('click',()=>{paso(E,'p1');pinta();});
+$('#c08l2-m2').addEventListener('click',()=>{paso(E,'p2');pinta();});
+$('#c08l2-sem').addEventListener('click',()=>{reinicia(E.sem+1);});
+$('#c08l2-rs').addEventListener('click',()=>{reinicia(E.sem);});
+$('#c08l2-200').addEventListener('click',()=>{
+  const pol=$('#c08l2-pol').value,perd=+$('#c08l2-perd').value;
+  if(pol==='manual'){pinta('«A mano» no se puede repetir: elige otra política para probar 200 semillas.');return;}
+  let dec=0,tot=0,max=0;
+  for(let s=1;s<=200;s++){const T=crear(pol,s,perd);let g=0;while(g++<60&&!terminado(T)&&paso(T)){}
+    if(T.elegidoEn){dec++;tot+=T.elegidoEn;max=Math.max(max,T.elegidoEn);}}
+  pinta('<b>200 semillas con esta política y '+Math.round(perd*100)+' % de pérdida (60 pasos como máximo):</b> decidieron '+dec+' y '+(200-dec)+' no; '+(dec?'en las que decidieron, el valor quedó elegido en promedio en el paso '+(tot/dec).toFixed(1)+' y, a lo sumo, en el '+max+'.':'ninguna eligió un valor.'));
+});
+$('#c08l2-pol').addEventListener('change',()=>{reinicia(E.sem);});
+$('#c08l2-perd').addEventListener('change',()=>{reinicia(E.sem);});
+E=nuevo(SEM0);pinta();
+})();
+</script>
+</body>
+</html>

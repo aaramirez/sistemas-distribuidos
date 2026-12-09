@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tolerancia bizantina · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="tolerancia-bizantina">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 10 DE 14</span><h1>Tolerancia a fallas bizantinas: cuando un nodo miente</h1><p class="lede">Hasta aquí los nodos podían caerse, tardar o perder mensajes, pero nunca mentían: si una réplica decía «el valor es 0», era 0. Este capítulo quita esa confianza. Un nodo con un error de programa, un disco corrupto o un intruso al mando puede decirle a cada vecino algo distinto, y aun así los honestos tienen que ponerse de acuerdo. Veremos por qué para tolerar f nodos que mienten hacen falta más de 3f, cómo las firmas digitales cambian el problema, cómo PBFT (*Practical Byzantine Fault Tolerance*, tolerancia práctica a fallas bizantinas) lo resuelve en tres fases y cómo la cadena de bloques de Nakamoto lo evita con una apuesta probabilística, y cuándo vale la pena pagar ese costo en vez de usar Raft.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Los generales bizantinos (Lamport, Shostak y Pease, 1982)</h2><div class="prose"><p>En el <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a> clasificamos las fallas: un nodo puede <b>caerse</b> (deja de responder), <b>omitir</b> mensajes o, la peor, tener una <b>falla bizantina</b> (<i>Byzantine fault</i>): hace cualquier cosa, incluida mentir de manera distinta a cada interlocutor. Los capítulos <a href="08-consenso-y-paxos.html">8</a> y <a href="09-raft.html">9</a> resolvieron el consenso sin esa última. Paxos y Raft suponen que cada mensaje que llega fue enviado de buena fe: un líder de Raft que dijera a un seguidor «confirmé la entrada 5» sin haberla confirmado rompería todo, y nada en el algoritmo lo detectaría.</p><p>Leslie Lamport, Robert Shostak y Marshall Pease plantearon en 1982 el problema con una parábola: «El problema de los generales bizantinos» (<i>The Byzantine Generals Problem</i>). Los motivaba el control de aviones con varias computadoras, en que un componente averiado puede dar información contradictoria a distintas partes del sistema.</p></div><div class="analogia"><b>Imagínalo así</b><p>Varios generales sitian una ciudad, cada uno con su ejército, y solo se comunican con mensajeros. Si todos atacan a la vez, ganan; si solo algunos atacan, pierden. Hay un comandante que da la orden y varios tenientes que la repiten. Pero algunos generales pueden ser traidores: dirán «atacar» a uno y «retirarse» a otro, o mentirán sobre lo que otro les dijo. Los leales deben terminar con una decisión común sin saber quiénes son los traidores.</p></div><div class="enunciado enunciado-definicion" id="c10-generales"><p class="enunciado-t"><b>Definición 10.1</b> <span class="nombre">(el problema de los generales bizantinos)</span></p><p>Un <b>comandante</b> manda una orden, atacar o retirarse, a <span class="math">n - 1</span> <b>tenientes</b>. Algunos de los generales, el comandante incluido, pueden ser <b>traidores</b>. Se pide un algoritmo que cumpla dos condiciones: - <b>IC1</b> (acuerdo): todos los tenientes leales obedecen la misma orden. - <b>IC2</b> (validez): si el comandante es leal, todos los tenientes leales obedecen la orden que dio.</p></div><div class="prose"><p>Es el consenso de siempre con un adversario peor: acuerdo y validez, pero los nodos defectuosos ya no se limitan a callar. Un enfoque ingenuo falla enseguida. Si cada teniente simplemente obedeciera lo que oyó del comandante y este fuera traidor, mandaría «atacar» a unos y «retirarse» a otros y violaría IC1. Los tenientes pueden repetirse entre ellos lo que oyeron, pero entonces el traidor puede ser un teniente que miente al repetirlo. Los dos algoritmos del artículo suponen un sistema síncrono, donde se sabe cuánto esperar y por tanto se detecta que un mensaje no llegó. Hay dos modelos de mensajes: <b>orales</b> (<i>oral messages</i>), que cualquiera puede inventar, y <b>firmados</b> (<i>signed messages</i>), que no se pueden falsificar. Empezamos por los orales.</p></div></section>
+<section><h2>Por qué hacen falta 3f + 1 nodos, con la demostración para tres generales</h2><div class="prose"><p>El resultado central del artículo es una cota exacta: con mensajes orales, el problema tiene solución si y solo si hay <b>más de <span class="math">3f</span> generales</b> para <span class="math">f</span> traidores, es decir, <span class="math">n \ge 3f + 1</span>. Con un traidor hacen falta cuatro. Veamos por qué con tres es imposible.</p></div><figure class="fig fig-comparacion" id="10-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 446" style="min-width:760px" role="img" aria-label="Por qué tres generales no pueden con un traidor: dos escenarios que el teniente 1 no puede distinguir. En el escenario A, el comandante es leal y manda atacar a los dos tenientes; el teniente 2 es traidor y le dice al teniente 1 que el comandante le ordenó retirarse. En el escenario B, el comandante es traidor: manda atacar al teniente 1 y retirarse al teniente 2; el teniente 2 es leal y repite honestamente al teniente 1 que el comandante le ordenó retirarse. En los dos escenarios el teniente 1 recibe exactamente lo mismo: del comandante, atacar, y del teniente 2, que el comandante dijo retirarse. En A debe atacar para cumplir la orden de un comandante leal; en B debe retirarse para coincidir con el teniente 2, que cumple lo que oyó. Como no sabe en cuál está, ninguna regla funciona en los dos." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="r101-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="r101-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="r101-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="r101-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="r101-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="r101-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">TRES GENERALES, UN TRAIDOR: EL TENIENTE 1 VE LO MISMO EN LOS DOS CASOS</text>
+<rect x="20" y="40" width="420" height="250" rx="8" class="caja" />
+<text x="230" y="64" class="t t-s t-b" text-anchor="middle">Escenario A</text>
+<rect x="170" y="82" width="120" height="44" rx="6" class="c-red" />
+<text x="230" y="101" class="t t-s t-b" text-anchor="middle">Comandante</text>
+<text x="230" y="116" class="t t-xs t-m" text-anchor="middle">leal</text>
+<rect x="50" y="226" width="120" height="44" rx="6" class="c-red" />
+<text x="110" y="245" class="t t-s t-b" text-anchor="middle">Teniente 1</text>
+<text x="110" y="260" class="t t-xs t-m" text-anchor="middle">leal</text>
+<rect x="290" y="226" width="120" height="44" rx="6" class="c-apl" />
+<text x="350" y="245" class="t t-s t-b" text-anchor="middle">Teniente 2</text>
+<text x="350" y="260" class="t t-xs t-m" text-anchor="middle">traidor</text>
+<line x1="210" y1="128" x2="130" y2="224" class="ln s-red" marker-end="url(#r101-red)"/>
+<text x="148" y="158" class="t t-xs t-b" text-anchor="end">«atacar»</text>
+<line x1="250" y1="128" x2="330" y2="224" class="ln s-red" marker-end="url(#r101-red)"/>
+<text x="316" y="158" class="t t-xs t-b" text-anchor="start">«atacar»</text>
+<line x1="288" y1="248" x2="172" y2="248" class="ln s-apl ln-d" marker-end="url(#r101-apl)"/>
+<text x="230" y="238" class="t t-xs" text-anchor="middle">«el comandante</text>
+<text x="230" y="268" class="t t-xs" text-anchor="middle">me dijo retirarse»</text>
+<rect x="460" y="40" width="420" height="250" rx="8" class="caja" />
+<text x="670" y="64" class="t t-s t-b" text-anchor="middle">Escenario B</text>
+<rect x="610" y="82" width="120" height="44" rx="6" class="c-apl" />
+<text x="670" y="101" class="t t-s t-b" text-anchor="middle">Comandante</text>
+<text x="670" y="116" class="t t-xs t-m" text-anchor="middle">traidor</text>
+<rect x="490" y="226" width="120" height="44" rx="6" class="c-red" />
+<text x="550" y="245" class="t t-s t-b" text-anchor="middle">Teniente 1</text>
+<text x="550" y="260" class="t t-xs t-m" text-anchor="middle">leal</text>
+<rect x="730" y="226" width="120" height="44" rx="6" class="c-red" />
+<text x="790" y="245" class="t t-s t-b" text-anchor="middle">Teniente 2</text>
+<text x="790" y="260" class="t t-xs t-m" text-anchor="middle">leal</text>
+<line x1="650" y1="128" x2="570" y2="224" class="ln s-red" marker-end="url(#r101-red)"/>
+<text x="588" y="158" class="t t-xs t-b" text-anchor="end">«atacar»</text>
+<line x1="690" y1="128" x2="770" y2="224" class="ln s-apl" marker-end="url(#r101-apl)"/>
+<text x="756" y="158" class="t t-xs t-b" text-anchor="start">«retirarse»</text>
+<line x1="728" y1="248" x2="612" y2="248" class="ln s-red ln-d" marker-end="url(#r101-red)"/>
+<text x="670" y="238" class="t t-xs" text-anchor="middle">«el comandante</text>
+<text x="670" y="268" class="t t-xs" text-anchor="middle">me dijo retirarse»</text>
+<rect x="20" y="310" width="860" height="120" rx="6" class="c-fis" />
+<text x="450" y="334" class="t t-b" text-anchor="middle">Lo que ve el teniente 1 es idéntico en A y en B</text>
+<text x="450" y="356" class="t t-xs" text-anchor="middle">Del comandante: «atacar». Del teniente 2: «el comandante me dijo retirarse».</text>
+<text x="450" y="374" class="t t-xs" text-anchor="middle">En A debe atacar (el comandante es leal y hay que obedecerle). En B debe retirarse (debe coincidir con el teniente 2 leal).</text>
+<text x="450" y="392" class="t t-xs" text-anchor="middle">Como no puede saber en cuál de los dos está, ninguna regla le sirve en ambos: no hay solución con tres generales.</text>
+</svg></div><figcaption><b>Tres generales y un traidor: el teniente 1 no puede distinguir los dos casos.</b> En el escenario A, el comandante es leal y manda atacar a los dos tenientes, pero el teniente 2 es traidor y dice que el comandante le ordenó retirarse. En el escenario B, el traidor es el comandante: manda atacar al teniente 1 y retirarse al teniente 2, y el teniente 2, leal, repite lo que oyó. En los dos escenarios el teniente 1 recibe exactamente lo mismo.</figcaption></figure><div class="enunciado enunciado-teorema" id="c10-tres"><p class="enunciado-t"><b>Teorema 10.2</b> <span class="nombre">(tres generales no bastan)</span></p><p>No existe un algoritmo con mensajes orales que resuelva el problema de los generales bizantinos con tres generales si uno de ellos puede ser traidor.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c10-tres">Teorema 10.2</a></summary><p>Por contradicción: supongamos que existe un algoritmo que cumple IC1 e IC2 con un comandante <span class="math">C</span> y dos tenientes <span class="math">T_1</span> y <span class="math">T_2</span>.</p><ol class="steps"><li><span><b>Escenario A:</b> <span class="math">C</span> es leal y manda «atacar» a los dos. <span class="math">T_2</span> es traidor y le dice a <span class="math">T_1</span> que <span class="math">C</span> le ordenó «retirarse». Por IC2, <span class="math">T_1</span> debe atacar.</span></li><li><span><b>Escenario B:</b> <span class="math">C</span> es traidor y manda «atacar» a <span class="math">T_1</span> y «retirarse» a <span class="math">T_2</span>. <span class="math">T_2</span> es leal y repite honestamente a <span class="math">T_1</span> que <span class="math">C</span> le ordenó «retirarse».</span></li><li><span>En los dos escenarios, <span class="math">T_1</span> recibe lo mismo: «atacar» de <span class="math">C</span> y «<span class="math">C</span> me dijo retirarse» de <span class="math">T_2</span>. No tiene forma de distinguirlos, así que decide lo mismo en ambos: atacar.</span></li><li><span><b>Escenario A′</b> (A con las órdenes cambiadas): <span class="math">C</span> es leal y manda «retirarse» a los dos; <span class="math">T_1</span> es traidor y le dice a <span class="math">T_2</span> que <span class="math">C</span> le ordenó «atacar». Por IC2, <span class="math">T_2</span> debe retirarse. En B, <span class="math">T_2</span> recibe «retirarse» de <span class="math">C</span> y «<span class="math">C</span> me dijo atacar» de <span class="math">T_1</span>: lo mismo que en A′, así que también se retira.</span></li><li><span>Entonces en B los dos tenientes leales deciden cosas distintas, y viola IC1. Contradicción. <span class="math">\blacksquare</span></span></li></ol><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>La idea es de <b>indistinguibilidad</b>, la misma del <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a> para la imposibilidad FLP (de Fischer, Lynch y Paterson: en una red asincrónica ningún algoritmo determinista asegura el acuerdo si un nodo puede fallar): si dos mundos producen lo mismo a quien decide, decide igual en los dos, y a veces eso es incorrecto. El caso general sale de este: con <span class="math">n \le 3f</span> generales, se agrupan en tres bloques de a lo sumo <span class="math">f</span>, y cada bloque simula a un general del caso de tres; un algoritmo para <span class="math">n \le 3f</span> daría uno para tres generales con un traidor, que no existe.</p></div><figure class="fig fig-comparacion" id="10-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Por qué hacen falta 3f+1 réplicas: dos quórums de n−f se cruzan en al menos f+1. Con f igual a 1 y n igual a 4 hay réplicas r0, r1, r2 y r3, y la r1 es defectuosa. El primer quórum es r0, r1 y r2 (tres réplicas, n menos f); el segundo es r1, r2 y r3. Se cruzan en r1 y r2: dos réplicas, f más 1. Como a lo sumo una es defectuosa, al menos una de las dos del cruce es honesta y recuerda lo que se decidió. A la derecha, con n igual a 3 y f igual a 1, los quórums de dos se cruzan en una sola réplica, que puede ser la defectuosa, y entonces nadie honesto lo recuerda." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="r102-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="r102-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="r102-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="r102-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="r102-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="r102-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">DOS QUÓRUMS SE CRUZAN EN AL MENOS UNA RÉPLICA HONESTA SOLO SI n ≥ 3f + 1</text>
+<text x="220" y="52" class="t t-s t-b" text-anchor="middle">n = 4, f = 1 (n = 3f + 1)</text>
+<circle cx="72" cy="150" r="30" class="c-red" />
+<text x="72" y="155" class="t t-s t-b" text-anchor="middle">r0</text>
+<circle cx="160" cy="150" r="30" class="c-apl" />
+<text x="160" y="155" class="t t-s t-b" text-anchor="middle">r1</text>
+<circle cx="248" cy="150" r="30" class="c-red" />
+<text x="248" y="155" class="t t-s t-b" text-anchor="middle">r2</text>
+<circle cx="336" cy="150" r="30" class="c-red" />
+<text x="336" y="155" class="t t-s t-b" text-anchor="middle">r3</text>
+<text x="140" y="220" class="t t-xs t-b k-apl" text-anchor="middle">defectuosa</text>
+<rect x="32" y="108" width="244" height="84" rx="18" class="c-tra" style="fill:none;stroke-width:2"/>
+<text x="154" y="100" class="t t-xs t-b k-tra" text-anchor="middle">quórum A: n − f = 3</text>
+<rect x="120" y="118" width="244" height="84" rx="18" class="c-fis" style="fill:none;stroke-width:2;stroke-dasharray:6 4"/>
+<text x="310" y="224" class="t t-xs t-b k-fis" text-anchor="middle">quórum B: n − f = 3</text>
+<text x="220" y="272" class="t t-xs" text-anchor="middle">el cruce de A y B es {r1, r2}: f + 1 = 2 réplicas</text>
+<text x="220" y="290" class="t t-xs" text-anchor="middle">como solo una falla, la otra es honesta</text>
+<text x="220" y="308" class="t t-xs" text-anchor="middle">y recuerda lo que A decidió</text>
+<line x1="450" y1="44" x2="450" y2="330" class="ln ln-d" />
+<text x="670" y="52" class="t t-s t-b" text-anchor="middle">n = 3, f = 1 (n = 3f)</text>
+<circle cx="540" cy="150" r="30" class="c-red" />
+<text x="540" y="155" class="t t-s t-b" text-anchor="middle">r0</text>
+<circle cx="628" cy="150" r="30" class="c-apl" />
+<text x="628" y="155" class="t t-s t-b" text-anchor="middle">r1</text>
+<circle cx="716" cy="150" r="30" class="c-red" />
+<text x="716" y="155" class="t t-s t-b" text-anchor="middle">r2</text>
+<text x="628" y="220" class="t t-xs t-b k-apl" text-anchor="middle">defectuosa</text>
+<rect x="500" y="108" width="160" height="84" rx="18" class="c-tra" style="fill:none;stroke-width:2"/>
+<text x="580" y="100" class="t t-xs t-b k-tra" text-anchor="middle">quórum A: n − f = 2</text>
+<rect x="588" y="118" width="160" height="84" rx="18" class="c-fis" style="fill:none;stroke-width:2;stroke-dasharray:6 4"/>
+<text x="730" y="224" class="t t-xs t-b k-fis" text-anchor="middle">quórum B: n − f = 2</text>
+<text x="670" y="272" class="t t-xs" text-anchor="middle">el cruce es solo {r1}: f = 1 réplica</text>
+<text x="670" y="290" class="t t-xs" text-anchor="middle">y esa es justo la defectuosa:</text>
+<text x="670" y="308" class="t t-xs" text-anchor="middle">nadie honesto recuerda la decisión</text>
+<rect x="20" y="340" width="860" height="44" rx="6" class="caja" />
+<text x="450" y="359" class="t t-xs" text-anchor="middle">Hay que poder esperar a n − f réplicas (f pueden no contestar). Dos quórums de ese tamaño se cruzan en 2(n − f) − n = n − 2f réplicas.</text>
+<text x="450" y="375" class="t t-xs t-b" text-anchor="middle">Para que haya al menos una honesta en el cruce, n − 2f ≥ f + 1, es decir, n ≥ 3f + 1.</text>
+</svg></div><figcaption><b>Por qué <span class="math">n \ge 3f + 1</span>, con quórums.</b> Como <span class="math">f</span> réplicas pueden no contestar, solo se puede esperar a <span class="math">n - f</span>. Dos quórums de ese tamaño se cruzan en <span class="math">n - 2f</span> réplicas, y para que entre ellas haya al menos una honesta se necesita <span class="math">n - 2f \ge f + 1</span>. Con <span class="math">n = 4</span> y <span class="math">f = 1</span> el cruce tiene dos réplicas, y una es honesta; con <span class="math">n = 3</span> el cruce es una sola, que puede ser justo la defectuosa.</figcaption></figure><div class="prose"><p>Es el mismo argumento de las mayorías del <a href="08-consenso-y-paxos.html">capítulo 8</a>, con una réplica más por cada <span class="math">f</span>. Con fallas de caída bastaba que dos mayorías se cruzaran en <b>una</b> réplica, porque esa réplica no mentía y recordaba lo decidido. Ahora esa réplica podría ser la defectuosa, así que el cruce necesita <span class="math">f + 1</span>. De ahí la tabla: tolerar <span class="math">f = 1</span> cuesta 4 réplicas (<span class="math">3 \cdot 1 + 1</span>) en vez de 3 (<span class="math">2 \cdot 1 + 1</span>) con Raft; tolerar <span class="math">f = 2</span> cuesta 7 en vez de 5.</p><p>El artículo da también un algoritmo para <span class="math">n \ge 3f + 1</span>, <b>OM(<span class="math">f</span>)</b> (<i>oral messages</i>), que usa <span class="math">f + 1</span> rondas. Para un traidor, OM(1) funciona así: en la ronda 1, el comandante manda su orden a cada teniente; en la ronda 2, cada teniente repite a los otros lo que oyó; al final, cada teniente decide por <b>mayoría</b> entre lo que le mandó el comandante y lo que le repitieron los demás (si hay empate, se retira). Con cuatro generales son 9 mensajes: 3 del comandante y 6 de repetición. Con <span class="math">f</span> traidores crece más o menos como <span class="math">n^{f+1}</span>.</p></div><div class="lab" id="10-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Tres generales y un traidor: elige qué mensajes manda el traidor y mira en qué casos los leales no logran cumplir las dos condiciones</h3></div><p class="hint">Empieza con 3 generales, el teniente 1 como traidor y un comandante leal que manda atacar: el traidor le dice al teniente 2 que oyó «retirarse», el teniente 2 queda con un empate, se retira y desobedece a un comandante leal. Cambia lo que el traidor repite, o cambia quién es el traidor, y mira qué decide cada teniente. Pulsa «Probar todas las combinaciones»: con 3 generales fallan 2 de 12 casos, y siempre por lo mismo: el traidor logra que un teniente leal desobedezca a un comandante leal. «Cargar un caso que falla» lo pone en pantalla. Pasa a 4 generales y repite: no hay caso que falle, por mucho que el traidor se esfuerce.</p><style>
+[id="10-lab-1"] .c10l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="10-lab-1"] .c10l1-grid{display:flex;flex-wrap:wrap;gap:8px 16px}
+[id="10-lab-1"] .c10l1-grid label{font:500 .84rem var(--f-display);display:grid;gap:2px}
+[id="10-lab-1"] .c10l1-caja{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);margin:10px 0}
+[id="10-lab-1"] svg.c10l1-svg{display:block;width:100%;min-width:620px;height:auto;font-family:var(--f-display)}
+[id="10-lab-1"] .c10l1-nd{fill:var(--card);stroke:var(--ink);stroke-width:1.5}
+[id="10-lab-1"] .c10l1-g.tr .c10l1-nd{fill:var(--warm-soft);stroke:var(--warm);stroke-width:3}
+[id="10-lab-1"] .c10l1-nn{fill:var(--ink);font:700 13px var(--f-display)}
+[id="10-lab-1"] .c10l1-ni{fill:var(--muted);font:500 10.5px var(--f-display)}
+[id="10-lab-1"] .c10l1-g.tr .c10l1-ni{fill:var(--warm);font-weight:700}
+[id="10-lab-1"] .c10l1-fl{stroke-width:2;fill:none}
+[id="10-lab-1"] .c10l1-fl.ok{stroke:var(--accent)}
+[id="10-lab-1"] .c10l1-fl.mal{stroke:var(--warm);stroke-dasharray:5 3}
+[id="10-lab-1"] .c10l1-fl.r2{stroke-width:1.5}
+[id="10-lab-1"] .c10l1-pt.ok{fill:var(--accent)}
+[id="10-lab-1"] .c10l1-pt.mal{fill:var(--warm)}
+[id="10-lab-1"] .c10l1-bd{fill:var(--card);stroke:var(--accent);stroke-width:1.5}
+[id="10-lab-1"] .c10l1-bd.mal{stroke:var(--warm);fill:var(--warm-soft)}
+[id="10-lab-1"] .c10l1-bdt{fill:var(--ink);font:700 11px var(--f-mono)}
+[id="10-lab-1"] .c10l1-pie{fill:var(--muted);font:500 11px var(--f-display)}
+[id="10-lab-1"] .c10l1-tab{width:100%;font:500 .82rem var(--f-display);border-collapse:collapse}
+[id="10-lab-1"] .c10l1-tab th,[id="10-lab-1"] .c10l1-tab td{padding:3px 8px;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:break-word;vertical-align:top}
+[id="10-lab-1"] .c10l1-tab td.dec{font-weight:700;color:var(--accent)}
+[id="10-lab-1"] .c10l1-tabc{overflow-x:auto}
+</style>
+<div class="opciones">
+  <label>Cantidad de generales
+    <select id="c10l1-n"><option value="3" selected>3 (un comandante y dos tenientes)</option><option value="4">4 (un comandante y tres tenientes)</option></select>
+  </label>
+  <label>Quién es el traidor
+    <select id="c10l1-t"></select>
+  </label>
+  <label>Orden del comandante (si es leal)
+    <select id="c10l1-o"><option value="A" selected>Atacar</option><option value="R">Retirarse</option></select>
+  </label>
+</div>
+<div id="c10l1-msgs"></div>
+<div class="btns" role="group" aria-label="Acciones">
+  <button type="button" class="primary" id="c10l1-todos">Probar todas las combinaciones</button>
+  <button type="button" id="c10l1-falla" hidden>Cargar un caso que falla</button>
+  <button type="button" id="c10l1-reset">Reiniciar</button>
+</div>
+<div class="c10l1-caja"><svg id="c10l1-svg" class="c10l1-svg" viewBox="0 0 720 300" role="img" aria-label="Los generales y los mensajes de las dos rondas: el comandante manda su orden y cada teniente la repite a los otros"></svg></div>
+<div class="c10l1-tabc"><table class="c10l1-tab" id="c10l1-tab" aria-label="Qué oyó y qué decide cada teniente"></table></div>
+<div class="readout texto" id="c10l1-out" aria-live="polite"><span>Cargando…</span></div>
+<p class="hint">La regla: cada teniente toma por mayoría entre lo que oyó del comandante y lo que le repiten los otros tenientes; si hay empate, se retira. Los leales siempre mandan lo que realmente oyeron. Solo el traidor elige.</p></div><div class="prose"><p>Con tres generales el algoritmo falla en 2 de 12 casos, pero no es culpa de OM(1): la demostración dice que <b>ninguno</b> puede. Con cuatro aguanta los 32 casos, que es lo que garantiza el artículo.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Prueba por fuerza bruta que con cuatro generales un traidor no puede engañar a los leales</h3></div><p>Vas a programar el algoritmo OM(1) y probarlo contra todos los traidores y todos los mensajes posibles. Guarda este programa como <code>generales.py</code>, en una carpeta cualquiera. Solo usa la biblioteca estándar de Python 3.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">from itertools import product</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def mayoria(valores):</span>
+<span class="ln">    return 'A' if valores.count('A') &gt; valores.count('R') else 'R'   # el empate se resuelve retirándose</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def jugar(n, traidor, orden, mentiras):</span>
+<span class="ln">    """Algoritmo de los mensajes orales con una ronda de repetición (OM(1)).</span>
+<span class="ln">    General 0 = comandante; 1..n-1 = tenientes. `mentiras` dice lo que manda el traidor, mensaje por mensaje."""</span>
+<span class="ln">    oyo = {}</span>
+<span class="ln">    for j in range(1, n):</span>
+<span class="ln">        oyo[j] = mentiras[(0, j)] if traidor == 0 else orden</span>
+<span class="ln">    decide = {}</span>
+<span class="ln">    for k in range(1, n):</span>
+<span class="ln">        valores = [oyo[k]]</span>
+<span class="ln">        for j in range(1, n):</span>
+<span class="ln">            if j != k:</span>
+<span class="ln">                valores.append(mentiras[(j, k)] if traidor == j else oyo[j])</span>
+<span class="ln">        decide[k] = mayoria(valores)</span>
+<span class="ln">    leales = [k for k in range(1, n) if k != traidor]</span>
+<span class="ln">    acuerdo = len({decide[k] for k in leales}) == 1</span>
+<span class="ln">    obedecen = traidor == 0 or all(decide[k] == orden for k in leales)</span>
+<span class="ln">    return acuerdo, obedecen</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def probar(n):</span>
+<span class="ln">    total = fallos = 0</span>
+<span class="ln">    ejemplo = None</span>
+<span class="ln">    for traidor in range(n):</span>
+<span class="ln">        if traidor == 0:</span>
+<span class="ln">            mensajes = [(0, j) for j in range(1, n)]</span>
+<span class="ln">            ordenes = ['A']</span>
+<span class="ln">        else:</span>
+<span class="ln">            mensajes = [(traidor, j) for j in range(1, n) if j != traidor]</span>
+<span class="ln">            ordenes = ['A', 'R']</span>
+<span class="ln">        for orden in ordenes:</span>
+<span class="ln">            for valores in product('AR', repeat=len(mensajes)):</span>
+<span class="ln">                total += 1</span>
+<span class="ln">                acuerdo, obedecen = jugar(n, traidor, orden, dict(zip(mensajes, valores)))</span>
+<span class="ln">                if not (acuerdo and obedecen):</span>
+<span class="ln">                    fallos += 1</span>
+<span class="ln">                    ejemplo = ejemplo or (traidor, orden, dict(zip(mensajes, valores)))</span>
+<span class="ln">    return total, fallos, ejemplo</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">for n in (3, 4, 5, 7):</span>
+<span class="ln">    total, fallos, ejemplo = probar(n)</span>
+<span class="ln">    print(f'{n} generales, 1 traidor: {total} casos, {fallos} fallan', ejemplo or '')</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 49 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac">macOS</button><button type="button" role="tab" data-so="linux">Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>python generales.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac"><div class="cmd-l"><code>python3 generales.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="linux"><div class="cmd-l"><code>python3 generales.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> que con 3 generales fallan 2 de 12 casos (el traidor es un teniente que dice lo contrario de lo que oyó, y el comandante manda «atacar»: el teniente leal queda con un empate, se retira y desobedece), y que con 4, 5 y 7 generales no falla ninguno. Es una <b>prueba exhaustiva</b>: no una demostración general, sino probar todos los casos posibles de un tamaño. Ojo con dos límites. El programa solo contempla un traidor, así que con 7 generales no prueba que se toleren dos (para eso hace falta OM(2), con una ronda más). Además, con 3 generales el comandante traidor no logra dividir a los dos tenientes, pero solo gracias a la regla de desempate (ambos se retiran); la demostración del teorema vale para cualquier regla.</p></div></section>
+<section><h2>Firmas que ayudan: el problema con mensajes firmados (las firmas digitales están en Criptografía)</h2><div class="prose"><p>El traidor de la demostración tiene un arma: puede inventar lo que dijo otro. «El comandante me dijo retirarse» no se puede comprobar. Si los mensajes llevan una <b>firma digital</b> que solo el firmante puede producir, esa arma desaparece. La firma digital (la base está en <a href="https://aaramirez.github.io/criptografia/temario.html" target="_blank" rel="noopener">Criptografía</a>) es un valor calculado sobre el mensaje con la clave privada del emisor, que cualquiera puede verificar con la clave pública pero nadie sin la privada puede fabricar.</p><p>El artículo muestra que con <b>mensajes firmados</b> (algoritmo SM, <i>signed messages</i>) el problema se resuelve con cualquier número de traidores, mientras haya al menos <span class="math">f + 2</span> generales y la red sea síncrona. Cada teniente que recibe una orden firmada la reenvía agregando su propia firma; al terminar las <span class="math">f + 1</span> rondas, cada uno toma el conjunto de órdenes distintas que recibió firmadas por el comandante y aplica una regla fija (si hay una sola, la obedece; si hay dos o más, el comandante es un traidor y se aplica una orden por omisión, por ejemplo retirarse).</p></div><figure class="fig fig-flujo" id="10-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="El problema de los generales con mensajes firmados y tres generales. El comandante es traidor y firma dos órdenes contradictorias: atacar para el teniente 1 y retirarse para el teniente 2. En la segunda ronda cada teniente reenvía al otro la orden firmada que recibió. Como la firma del comandante no se puede falsificar, los dos tenientes ven las dos órdenes contradictorias, las dos con su firma, y concluyen que el comandante es traidor. Ambos aplican la misma regla acordada de antemano, retirarse, y se ponen de acuerdo. El teniente leal ya no puede ser engañado con un «el comandante me dijo» inventado." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="r103-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="r103-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="r103-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="r103-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="r103-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="r103-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CON MENSAJES FIRMADOS, EL TRAIDOR YA NO PUEDE MENTIR SOBRE LO QUE DIJO OTRO</text>
+<rect x="14" y="75" width="62" height="30" rx="6" class="c-apl" />
+<text x="45" y="95" class="t t-b" text-anchor="middle">Cmdte.</text>
+<line x1="90" y1="90" x2="880" y2="90" class="vida" />
+<rect x="14" y="175" width="62" height="30" rx="6" class="c-red" />
+<text x="45" y="195" class="t t-b" text-anchor="middle">Tte. 1</text>
+<line x1="90" y1="190" x2="880" y2="190" class="vida" />
+<rect x="14" y="275" width="62" height="30" rx="6" class="c-red" />
+<text x="45" y="295" class="t t-b" text-anchor="middle">Tte. 2</text>
+<line x1="90" y1="290" x2="880" y2="290" class="vida" />
+<text x="200" y="56" class="t t-xs t-b t-m" text-anchor="middle">Ronda 1</text>
+<text x="520" y="56" class="t t-xs t-b t-m" text-anchor="middle">Ronda 2</text>
+<line x1="150" y1="90" x2="250" y2="186" class="ln s-apl" marker-end="url(#r103-apl)"/>
+<text x="212" y="150" class="t t-xs" text-anchor="start">«atacar» + firma de C</text>
+<line x1="150" y1="94" x2="250" y2="286" class="ln s-apl" marker-end="url(#r103-apl)"/>
+<text x="262" y="312" class="t t-xs" text-anchor="start">«retirarse» + firma de C</text>
+<circle cx="150" cy="66" r="10" class="c-apl" />
+<text x="150" y="70" class="t t-s t-b" text-anchor="middle">1</text>
+<line x1="330" y1="194" x2="470" y2="286" class="ln s-red" marker-end="url(#r103-red)"/>
+<line x1="330" y1="286" x2="470" y2="194" class="ln s-red" marker-end="url(#r103-red)"/>
+<text x="480" y="218" class="t t-xs" text-anchor="start">Tte. 1 reenvía «atacar» + firma de C</text>
+<text x="480" y="268" class="t t-xs" text-anchor="start">Tte. 2 reenvía «retirarse» + firma de C</text>
+<circle cx="330" cy="214" r="10" class="c-red" />
+<text x="330" y="218" class="t t-s t-b" text-anchor="middle">2</text>
+<rect x="640" y="56" width="240" height="74" rx="6" class="c-fis" />
+<text x="760" y="76" class="t t-xs t-b" text-anchor="middle">Cada teniente tiene ahora</text>
+<text x="760" y="94" class="t t-xs" text-anchor="middle">«atacar» y «retirarse», las dos</text>
+<text x="760" y="108" class="t t-xs" text-anchor="middle">firmadas por C: C es traidor</text>
+<circle cx="656" cy="72" r="10" class="c-fis" />
+<text x="656" y="76" class="t t-s t-b" text-anchor="middle">3</text>
+<rect x="20" y="340" width="860" height="110" rx="6" class="caja" />
+<text x="450" y="364" class="t t-xs t-b" text-anchor="middle">Regla acordada de antemano: si recibes dos órdenes distintas firmadas por el comandante, te retiras.</text>
+<text x="450" y="388" class="t t-xs" text-anchor="middle">Los dos tenientes leales aplican la misma regla y se retiran: hay acuerdo. Con mensajes orales, el mismo traidor los dividía.</text>
+<text x="450" y="406" class="t t-xs" text-anchor="middle">Las firmas no obligan al traidor a ser honesto: solo le impiden inventar lo que otros dijeron.</text>
+<text x="450" y="424" class="t t-xs" text-anchor="middle">Con firmas basta con n ≥ f + 2 generales en un sistema síncrono (f + 1 rondas); sin firmas hacen falta n ≥ 3f + 1.</text>
+</svg></div><figcaption><b>Con firmas, el traidor ya no puede mentir sobre lo que dijo otro.</b> El comandante traidor firma «atacar» para el teniente 1 y «retirarse» para el teniente 2. En la segunda ronda, cada teniente reenvía al otro la orden firmada que recibió. Los dos ven entonces dos órdenes distintas, las dos firmadas por el comandante, y concluyen que es traidor. Aplican la misma regla y se ponen de acuerdo.</figcaption></figure><div class="prose"><p>Dos advertencias evitan una conclusión equivocada. Primera: las firmas no hacen honesto al nodo; solo le impiden falsificar a otros. El comandante sigue pudiendo mandar órdenes contradictorias, y lo que cambia es que ahora queda <b>demostrable</b>. Segunda: la mejora vale en un modelo síncrono, donde se sabe cuánto esperar cada ronda. En un sistema asincrónico puro, FLP impide el acuerdo determinista aunque haya firmas; en uno parcialmente síncrono, como el real, la cota de <span class="math">3f + 1</span> vuelve. Además cada firma cuesta: firmar y verificar con criptografía de clave pública es órdenes de magnitud más lento que calcular un <b>MAC</b> (<i>message authentication code</i>), un código de autenticación con una clave compartida.</p></div></section>
+<section><h2>PBFT (Castro y Liskov, 1999): pre-preparar, preparar, confirmar</h2><div class="prose"><p>Hasta 1999 la tolerancia bizantina se consideraba una curiosidad teórica, demasiado lenta para usarse. Miguel Castro y Barbara Liskov presentaron ese año <b>PBFT</b> (<i>Practical Byzantine Fault Tolerance</i>) en la conferencia OSDI (<i>Operating Systems Design and Implementation</i>, diseño e implementación de sistemas operativos), una replicación bizantina de máquina de estados lo bastante rápida para un servicio real: en su evaluación, un servidor de archivos en red (NFS, <i>Network File System</i>) replicado con PBFT resultó solo un 3 % más lento que el no replicado. Funciona con <span class="math">n = 3f + 1</span> réplicas, es seguro aunque la red sea asíncrona y progresa cuando se vuelve síncrona, la misma salida que usa Raft.</p><p>Es el mismo esquema de líder y log que luego Raft simplificó, con una desconfianza extra. Hay una <b>vista</b> (<i>view</i>), una época con un <b>primario</b> fijo, y los demás son respaldos; cada petición recibe un número de secuencia. El primario ordena, pero como puede ser el defectuoso, los respaldos no le creen: se vigilan entre ellos con dos rondas de difusión adicionales.</p></div><figure class="fig fig-flujo" id="10-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 560" style="min-width:760px" role="img" aria-label="El caso normal de PBFT con cuatro réplicas y una defectuosa. El cliente manda la petición al primario r0. Primera fase, PRE-PREPARE: r0 le asigna un número de secuencia y manda la petición a r1, r2 y r3. Segunda fase, PREPARE: r1 y r2 difunden a todas la confirmación de que aceptaron el orden; r3 es defectuosa y se calla. Una réplica queda preparada cuando tiene el PRE-PREPARE y 2f, o sea 2, PREPARE que coinciden. Tercera fase, COMMIT: r0, r1 y r2 se difunden que están preparadas; con 2f+1, o sea 3, COMMIT que coinciden, cada una confirma y ejecuta. Cuarta fase, REPLY: r0, r1 y r2 contestan al cliente, que acepta cuando recibe f+1, o sea 2, respuestas iguales." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="r104-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="r104-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="r104-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="r104-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="r104-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="r104-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">PBFT: UNA PETICIÓN PASA POR TRES FASES Y EL CLIENTE ESPERA f + 1 RESPUESTAS IGUALES</text>
+<rect x="14" y="75" width="62" height="30" rx="6" class="caja" />
+<text x="45" y="95" class="t t-b" text-anchor="middle">Cliente</text>
+<line x1="90" y1="90" x2="880" y2="90" class="vida" />
+<rect x="14" y="145" width="62" height="30" rx="6" class="c-red" />
+<text x="45" y="165" class="t t-b" text-anchor="middle">r0 (P)</text>
+<line x1="90" y1="160" x2="880" y2="160" class="vida" />
+<rect x="14" y="215" width="62" height="30" rx="6" class="c-red" />
+<text x="45" y="235" class="t t-b" text-anchor="middle">r1</text>
+<line x1="90" y1="230" x2="880" y2="230" class="vida" />
+<rect x="14" y="285" width="62" height="30" rx="6" class="c-red" />
+<text x="45" y="305" class="t t-b" text-anchor="middle">r2</text>
+<line x1="90" y1="300" x2="880" y2="300" class="vida" />
+<rect x="14" y="355" width="62" height="30" rx="6" class="c-apl" />
+<text x="45" y="375" class="t t-b" text-anchor="middle">r3</text>
+<line x1="90" y1="370" x2="880" y2="370" class="vida" />
+<text x="850" y="360" class="t t-xs t-b k-apl" text-anchor="end">defectuosa</text>
+<text x="125" y="56" class="t t-xs t-b t-m" text-anchor="middle">petición</text>
+<text x="245" y="56" class="t t-xs t-b t-m" text-anchor="middle">PRE-PREPARE</text>
+<text x="410" y="56" class="t t-xs t-b t-m" text-anchor="middle">PREPARE</text>
+<text x="585" y="56" class="t t-xs t-b t-m" text-anchor="middle">COMMIT</text>
+<text x="755" y="56" class="t t-xs t-b t-m" text-anchor="middle">REPLY</text>
+<line x1="241" y1="70" x2="241" y2="395" class="ln ln-d" style="opacity:.4"/>
+<line x1="426" y1="70" x2="426" y2="395" class="ln ln-d" style="opacity:.4"/>
+<line x1="586" y1="70" x2="586" y2="395" class="ln ln-d" style="opacity:.4"/>
+<line x1="120" y1="90" x2="145" y2="156" class="ln s-apl" marker-end="url(#r104-apl)"/>
+<circle cx="120" cy="68" r="10" class="c-apl" />
+<text x="120" y="72" class="t t-s t-b" text-anchor="middle">1</text>
+<line x1="235" y1="160" x2="275" y2="227" class="ln s-red" marker-end="url(#r104-red)"/>
+<line x1="235" y1="160" x2="275" y2="297" class="ln s-red" marker-end="url(#r104-red)"/>
+<line x1="235" y1="160" x2="275" y2="367" class="ln s-red" marker-end="url(#r104-red)"/>
+<circle cx="245" cy="138" r="10" class="c-red" />
+<text x="245" y="142" class="t t-s t-b" text-anchor="middle">2</text>
+<line x1="415" y1="230" x2="450" y2="157" class="ln s-tra" marker-end="url(#r104-tra)"/>
+<line x1="415" y1="230" x2="450" y2="303" class="ln s-tra" marker-end="url(#r104-tra)"/>
+<line x1="415" y1="230" x2="450" y2="373" class="ln s-tra" marker-end="url(#r104-tra)"/>
+<line x1="415" y1="300" x2="450" y2="157" class="ln s-tra" marker-end="url(#r104-tra)"/>
+<line x1="415" y1="300" x2="450" y2="227" class="ln s-tra" marker-end="url(#r104-tra)"/>
+<line x1="415" y1="300" x2="450" y2="373" class="ln s-tra" marker-end="url(#r104-tra)"/>
+<circle cx="420" cy="202" r="10" class="c-tra" />
+<text x="420" y="206" class="t t-s t-b" text-anchor="middle">3</text>
+<line x1="580" y1="160" x2="612" y2="233" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<line x1="580" y1="160" x2="612" y2="303" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<line x1="580" y1="160" x2="612" y2="373" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<line x1="580" y1="230" x2="612" y2="157" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<line x1="580" y1="230" x2="612" y2="303" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<line x1="580" y1="230" x2="612" y2="373" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<line x1="580" y1="300" x2="612" y2="157" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<line x1="580" y1="300" x2="612" y2="227" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<line x1="580" y1="300" x2="612" y2="373" class="ln s-fis" marker-end="url(#r104-fis)"/>
+<circle cx="585" cy="138" r="10" class="c-fis" />
+<text x="585" y="142" class="t t-s t-b" text-anchor="middle">4</text>
+<line x1="745" y1="160" x2="800" y2="93" class="ln s-enl" marker-end="url(#r104-enl)"/>
+<line x1="745" y1="230" x2="800" y2="93" class="ln s-enl" marker-end="url(#r104-enl)"/>
+<line x1="745" y1="300" x2="800" y2="93" class="ln s-enl" marker-end="url(#r104-enl)"/>
+<circle cx="760" cy="68" r="10" class="c-enl" />
+<text x="760" y="72" class="t t-s t-b" text-anchor="middle">5</text>
+<rect x="20" y="410" width="270" height="136" rx="6" class="c-tra" />
+<text x="155" y="430" class="t t-s t-b" text-anchor="middle">Preparada (2f = 2)</text>
+<text x="155" y="450" class="t t-xs" text-anchor="middle">tiene el PRE-PREPARE y 2 PREPARE</text>
+<text x="155" y="464" class="t t-xs" text-anchor="middle">de respaldos distintos que coinciden:</text>
+<text x="155" y="478" class="t t-xs" text-anchor="middle">la orden de esta petición es única</text>
+<text x="155" y="492" class="t t-xs" text-anchor="middle">dentro de esta vista</text>
+<rect x="305" y="410" width="270" height="136" rx="6" class="c-fis" />
+<text x="440" y="430" class="t t-s t-b" text-anchor="middle">Confirmada (2f + 1 = 3)</text>
+<text x="440" y="450" class="t t-xs" text-anchor="middle">tiene 3 COMMIT que coinciden:</text>
+<text x="440" y="464" class="t t-xs" text-anchor="middle">al menos 2 son de réplicas honestas</text>
+<text x="440" y="478" class="t t-xs" text-anchor="middle">que quedaron preparadas, así que</text>
+<text x="440" y="492" class="t t-xs" text-anchor="middle">ya se puede ejecutar y contestar</text>
+<rect x="590" y="410" width="290" height="136" rx="6" class="c-enl" />
+<text x="735" y="430" class="t t-s t-b" text-anchor="middle">Respuesta (f + 1 = 2)</text>
+<text x="735" y="450" class="t t-xs" text-anchor="middle">el cliente acepta con 2 respuestas</text>
+<text x="735" y="464" class="t t-xs" text-anchor="middle">iguales: entre dos hay al menos</text>
+<text x="735" y="478" class="t t-xs" text-anchor="middle">una honesta. Cuesta O(n²) mensajes</text>
+<text x="735" y="492" class="t t-xs" text-anchor="middle">por petición: PREPARE y COMMIT</text>
+</svg></div><figcaption><b>PBFT con cuatro réplicas, una defectuosa.</b> El cliente manda su petición al primario r0 (1). Fase PRE-PREPARE (2): r0 asigna un número de secuencia y manda la petición a todos. Fase PREPARE (3): cada respaldo difunde que aceptó ese orden. Fase COMMIT (4): las que quedan preparadas difunden que lo están. Cada réplica ejecuta y contesta al cliente (5), que acepta con <span class="math">f + 1</span> respuestas iguales. Abajo, el umbral de cada fase.</figcaption></figure><div class="prose"><p>Los números salen de la regla del cruce. En <b>PRE-PREPARE</b> el primario manda <span class="math">\langle \text{PRE-PREPARE}, v, n, d \rangle</span> con la vista <span class="math">v</span>, el número de secuencia <span class="math">n</span> y el resumen (<i>digest</i>) <span class="math">d</span> de la petición. En <b>PREPARE</b>, cada respaldo que lo aceptó difunde <span class="math">\langle \text{PREPARE}, v, n, d \rangle</span>. Una réplica está <b>preparada</b> cuando tiene el PRE-PREPARE y <span class="math">2f</span> PREPARE de respaldos distintos que coinciden: el PRE-PREPARE más <span class="math">2f</span> hacen <span class="math">2f + 1</span> réplicas que aceptaron el mismo orden. Como dos conjuntos de <span class="math">2f + 1</span> se cruzan en <span class="math">f + 1</span>, hay una honesta común, y una honesta no acepta dos órdenes distintas para el mismo <span class="math">(v, n)</span>: así <b>no hay dos peticiones distintas preparadas con el mismo número</b>. Eso asegura el orden dentro de la vista.</p><p>Pero no alcanza para sobrevivir a un cambio de vista: una réplica preparada podría perderse si no sabe cuántas más lo están. Por eso la fase <b>COMMIT</b>: las réplicas preparadas difunden <span class="math">\langle \text{COMMIT}, v, n, d \rangle</span> y una réplica <b>confirma</b> y ejecuta cuando tiene <span class="math">2f + 1</span> COMMIT que coinciden, de los cuales al menos <span class="math">f + 1</span> vienen de honestas que ya estaban preparadas, y esas recordarán la decisión en la vista siguiente. Cada réplica contesta al cliente, que acepta con <span class="math">f + 1</span> respuestas iguales: entre <span class="math">f + 1</span> hay al menos una honesta.</p><p>Si el primario es defectuoso, por ejemplo manda órdenes contradictorias o se calla, los respaldos lo detectan porque la petición no se confirma a tiempo: vence un temporizador y piden un <b>cambio de vista</b> (<i>view change</i>), de modo que el primario de la vista <span class="math">v + 1</span> es el siguiente en la lista. El nuevo primario reúne de <span class="math">2f + 1</span> réplicas lo que cada una tenía preparado, para no perder nada confirmado. PBFT guarda además <b>puntos de control</b> (<i>checkpoints</i>) para recortar el log, y usa MAC, con claves compartidas, en vez de firmas en el caso normal: es una de las razones por las que es rápido. El costo es de <span class="math">O(n^2)</span> mensajes por petición, porque PREPARE y COMMIT son difusiones de todos a todos, por lo que PBFT sirve para grupos de unas decenas de réplicas, no de miles.</p></div><div class="lab" id="10-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>PBFT con cuatro réplicas: haz que una mienta en cada fase y mira cómo las otras tres llegan igual a la misma decisión</h3></div><p class="hint">Empieza con r3 mintiendo en la fase PREPARE: manda un resumen falso, marcado X, y aun así las tres honestas quedan preparadas y confirman. Cambia a r0, el primario, y a la fase PRE-PREPARE: manda D a dos réplicas y X a la tercera, y esa tercera no logra confirmar. Pulsa «Probar todas las fases de esta réplica» para recorrer las seis combinaciones. Elige «Se calla» y mira que el primario callado fuerza un cambio de vista. Por último, elige «Dos coordinadas»: con dos defectuosas de cuatro el protocolo ya no es seguro, y dos réplicas honestas ejecutan cosas distintas.</p><style>
+[id="10-lab-2"] .c10l2-caja{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);margin:10px 0}
+[id="10-lab-2"] svg.c10l2-svg{display:block;width:100%;min-width:700px;height:auto;font-family:var(--f-display)}
+[id="10-lab-2"] .c10l2-vida{stroke:var(--line);stroke-width:1.5}
+[id="10-lab-2"] .c10l2-rt{fill:var(--card);stroke:var(--ink);stroke-width:1.3}
+[id="10-lab-2"] .c10l2-rt.mal{fill:var(--warm-soft);stroke:var(--warm);stroke-width:2.5}
+[id="10-lab-2"] .c10l2-rn{fill:var(--ink);font:700 12px var(--f-display)}
+[id="10-lab-2"] .c10l2-fh{fill:var(--muted);font:700 11px var(--f-display);letter-spacing:.04em}
+[id="10-lab-2"] .c10l2-fl{stroke-width:1.3;fill:none}
+[id="10-lab-2"] .c10l2-fl.ok{stroke:var(--accent);opacity:.75}
+[id="10-lab-2"] .c10l2-fl.mal{stroke:var(--warm);stroke-dasharray:5 3;stroke-width:2}
+[id="10-lab-2"] .c10l2-pt.ok{fill:var(--accent)}
+[id="10-lab-2"] .c10l2-pt.mal{fill:var(--warm)}
+[id="10-lab-2"] .c10l2-bd{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1.5}
+[id="10-lab-2"] .c10l2-bdt{fill:var(--ink);font:700 11px var(--f-mono)}
+[id="10-lab-2"] .c10l2-pie{fill:var(--muted);font:500 11px var(--f-display)}
+[id="10-lab-2"] .c10l2-tabc{overflow-x:auto}
+[id="10-lab-2"] .c10l2-tab{width:100%;font:500 .8rem var(--f-display);border-collapse:collapse}
+[id="10-lab-2"] .c10l2-tab th,[id="10-lab-2"] .c10l2-tab td{padding:3px 8px;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:break-word;vertical-align:top}
+[id="10-lab-2"] .c10l2-tab tr.mal td{color:var(--warm)}
+[id="10-lab-2"] .c10l2-tab td.dec{font-weight:700;color:var(--accent)}
+</style>
+<div class="opciones">
+  <label>Réplica defectuosa
+    <select id="c10l2-q">
+      <option value="no">Ninguna: todas honestas</option>
+      <option value="0">r0 (el primario)</option>
+      <option value="1">r1 (un respaldo)</option>
+      <option value="2">r2 (un respaldo)</option>
+      <option value="3" selected>r3 (un respaldo)</option>
+      <option value="par">Dos coordinadas: r0 y r3 (más de f = 1)</option>
+    </select>
+  </label>
+  <label>En qué fase falla
+    <select id="c10l2-f">
+      <option value="pre">PRE-PREPARE (el primario)</option>
+      <option value="prep" selected>PREPARE (los respaldos)</option>
+      <option value="com">COMMIT</option>
+      <option value="resp">REPLY</option>
+    </select>
+  </label>
+  <label>Qué hace
+    <select id="c10l2-m"><option value="miente" selected>Miente: manda un resumen falso</option><option value="calla">Se calla</option></select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Acciones">
+  <button type="button" class="primary" id="c10l2-rec">Probar todas las fases de esta réplica</button>
+</div>
+<div class="c10l2-caja"><svg id="c10l2-svg" class="c10l2-svg" viewBox="0 0 800 300" role="img" aria-label="Diagrama de mensajes de PBFT con cuatro réplicas: la petición del cliente, PRE-PREPARE, PREPARE, COMMIT y REPLY, con los mensajes falsos marcados"></svg></div>
+<div class="c10l2-tabc"><table class="c10l2-tab" id="c10l2-tab" aria-label="Estado de cada réplica tras las tres fases"></table></div>
+<div class="readout texto" id="c10l2-out" aria-live="polite"><span>Cargando…</span></div>
+<p class="hint">El cliente es Café Ejemplo pidiendo <b>D</b>: «guardar stock:3:14 ← 0». Una réplica está preparada cuando tiene el PRE-PREPARE y 2 PREPARE que coinciden (2f); confirma con 3 COMMIT que coinciden (2f + 1); el cliente acepta con 2 respuestas iguales (f + 1). Una réplica defectuosa puede mentir o callar, pero no puede falsificar los mensajes de las demás.</p></div></section>
+<section><h2>El consenso de Nakamoto: prueba de trabajo y finalidad probabilística</h2><div class="prose"><p>PBFT necesita saber quiénes son las réplicas: <span class="math">n</span> es fijo y todas se conocen. ¿Qué pasa si cualquiera puede unirse, sin permiso, y hay quien crea mil identidades falsas para votar mil veces (un <b>ataque Sybil</b>)? En 2008, Satoshi Nakamoto publicó «Bitcoin: un sistema de efectivo electrónico entre pares» (<i>Bitcoin: A Peer-to-Peer Electronic Cash System</i>), con otra respuesta: no contar identidades sino <b>trabajo</b>.</p><p>Una <b>cadena de bloques</b> (<i>blockchain</i>) es un log replicado de transacciones agrupadas en bloques, en que cada bloque incluye el <i>hash</i> (resumen criptográfico, otra pieza de <a href="https://aaramirez.github.io/criptografia/temario.html" target="_blank" rel="noopener">Criptografía</a>) del anterior, de modo que cambiar un bloque antiguo cambia todos los hashes posteriores. Proponer un bloque nuevo exige una <b>prueba de trabajo</b> (<i>proof of work</i>): encontrar un número, el <i>nonce</i>, tal que el hash del bloque con ese número, calculado con SHA-256 (una de las funciones hash más usadas), sea menor que un umbral. No hay atajo: hay que probar números al azar, y cada bit de dificultad duplica el trabajo medio. Quien lo encuentra, el <b>minero</b> (<i>miner</i>), difunde su bloque y los demás lo adoptan si es válido. La regla de decisión es una sola: <b>la cadena válida más larga es la que cuenta</b>.</p></div><figure class="fig fig-esquema" id="10-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:760px" role="img" aria-label="Cadena de bloques con bifurcación. Cada bloque contiene el resumen hash del bloque anterior, las transacciones y un nonce hallado por prueba de trabajo. La cadena principal tiene un bloque génesis y los bloques 1 a 5. Después del bloque 2 hubo una bifurcación: dos mineros encontraron un bloque casi a la vez, el 3 y el 3 prima. La rama que se extiende primero, 3, 4 y 5, es la más larga y es la que vale; el bloque 3 prima y su sucesor 4 prima quedan huérfanos y sus transacciones vuelven a esperar. Una transacción en el bloque 3 tiene una confirmación; cada bloque posterior suma una más." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="r105-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="r105-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="r105-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="r105-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="r105-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="r105-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">EL CONSENSO DE NAKAMOTO: LA CADENA MÁS LARGA GANA</text>
+<rect x="20" y="90" width="125" height="80" rx="6" class="caja" />
+<text x="82" y="112" class="t t-s t-b" text-anchor="middle">génesis</text>
+<text x="82" y="132" class="t t-xs t-m" text-anchor="middle">hash anterior</text>
+<text x="82" y="146" class="t t-xs t-m" text-anchor="middle">transacciones · nonce</text>
+<rect x="165" y="90" width="125" height="80" rx="6" class="caja" />
+<text x="227" y="112" class="t t-s t-b" text-anchor="middle">bloque 1</text>
+<text x="227" y="132" class="t t-xs t-m" text-anchor="middle">hash anterior</text>
+<text x="227" y="146" class="t t-xs t-m" text-anchor="middle">transacciones · nonce</text>
+<line x1="165" y1="130" x2="145" y2="130" class="ln" marker-end="url(#r105-m)"/>
+<rect x="310" y="90" width="125" height="80" rx="6" class="caja" />
+<text x="372" y="112" class="t t-s t-b" text-anchor="middle">bloque 2</text>
+<text x="372" y="132" class="t t-xs t-m" text-anchor="middle">hash anterior</text>
+<text x="372" y="146" class="t t-xs t-m" text-anchor="middle">transacciones · nonce</text>
+<line x1="310" y1="130" x2="290" y2="130" class="ln" marker-end="url(#r105-m)"/>
+<rect x="455" y="90" width="125" height="80" rx="6" class="c-red" />
+<text x="517" y="112" class="t t-s t-b" text-anchor="middle">bloque 3</text>
+<text x="517" y="132" class="t t-xs t-m" text-anchor="middle">hash anterior</text>
+<text x="517" y="146" class="t t-xs t-m" text-anchor="middle">transacciones · nonce</text>
+<line x1="455" y1="130" x2="435" y2="130" class="ln" marker-end="url(#r105-m)"/>
+<rect x="600" y="90" width="125" height="80" rx="6" class="c-red" />
+<text x="662" y="112" class="t t-s t-b" text-anchor="middle">bloque 4</text>
+<text x="662" y="132" class="t t-xs t-m" text-anchor="middle">hash anterior</text>
+<text x="662" y="146" class="t t-xs t-m" text-anchor="middle">transacciones · nonce</text>
+<line x1="600" y1="130" x2="580" y2="130" class="ln" marker-end="url(#r105-m)"/>
+<rect x="745" y="90" width="125" height="80" rx="6" class="c-red" />
+<text x="807" y="112" class="t t-s t-b" text-anchor="middle">bloque 5</text>
+<text x="807" y="132" class="t t-xs t-m" text-anchor="middle">hash anterior</text>
+<text x="807" y="146" class="t t-xs t-m" text-anchor="middle">transacciones · nonce</text>
+<line x1="745" y1="130" x2="725" y2="130" class="ln" marker-end="url(#r105-m)"/>
+<text x="517" y="70" class="t t-xs t-b k-red" text-anchor="middle">tx: stock:3:14 ← 0</text>
+<text x="517" y="188" class="t t-xs t-b k-red" text-anchor="middle">1 confirmación</text>
+<text x="662" y="188" class="t t-xs t-b k-red" text-anchor="middle">2 confirmaciones</text>
+<text x="807" y="188" class="t t-xs t-b k-red" text-anchor="middle">3 confirmaciones</text>
+<rect x="455" y="260" width="125" height="80" rx="6" class="caja" style="stroke-dasharray:5 4"/>
+<text x="517" y="282" class="t t-s t-b t-m" text-anchor="middle">bloque 3′</text>
+<text x="517" y="302" class="t t-xs t-m" text-anchor="middle">hash anterior</text>
+<text x="517" y="316" class="t t-xs t-m" text-anchor="middle">transacciones · nonce</text>
+<rect x="600" y="260" width="125" height="80" rx="6" class="caja" style="stroke-dasharray:5 4"/>
+<text x="662" y="282" class="t t-s t-b t-m" text-anchor="middle">bloque 4′</text>
+<text x="662" y="302" class="t t-xs t-m" text-anchor="middle">hash anterior</text>
+<text x="662" y="316" class="t t-xs t-m" text-anchor="middle">transacciones · nonce</text>
+<path d="M455 300 C 400 300, 380 230, 400 172" class="ln ln-d" fill="none" marker-end="url(#r105-m)"/>
+<line x1="600" y1="300" x2="580" y2="300" class="ln ln-d" marker-end="url(#r105-m)"/>
+<text x="750" y="285" class="t t-xs t-b t-m" text-anchor="start">ramas huérfanas:</text>
+<text x="750" y="303" class="t t-xs t-m" text-anchor="start">se descartan; sus</text>
+<text x="750" y="317" class="t t-xs t-m" text-anchor="start">transacciones vuelven</text>
+<text x="750" y="331" class="t t-xs t-m" text-anchor="start">a esperar bloque</text>
+<text x="20" y="232" class="t t-xs t-m" text-anchor="start">Bifurcación: dos mineros hallan</text>
+<text x="20" y="247" class="t t-xs t-m" text-anchor="start">un bloque casi al mismo tiempo</text>
+<rect x="20" y="370" width="860" height="56" rx="6" class="caja" />
+<text x="450" y="391" class="t t-xs" text-anchor="middle">Cada bloque cuesta una prueba de trabajo: hay que probar muchos nonces hasta que el hash del bloque quede por debajo de un umbral.</text>
+<text x="450" y="410" class="t t-xs t-b" text-anchor="middle">Cambiar un bloque obliga a rehacer su prueba y las de todos los siguientes, y a hacerlo más rápido que el resto de la red.</text>
+</svg></div><figcaption><b>La cadena más larga gana.</b> Cada bloque apunta al anterior. Si dos mineros hallan un bloque casi a la vez, hay una bifurcación temporal, y cada nodo sigue la rama que recibió primero. Apenas alguien extiende una, esa es la más larga y todos migran a ella; la otra queda huérfana. Una transacción en el bloque 3 tiene una confirmación; cada bloque posterior suma otra.</figcaption></figure><div class="prose"><p>Observa qué cambió respecto de PBFT. No hay votación ni quórum de identidades conocidas: el poder de decidir es proporcional al <b>poder de cómputo</b>, que no se puede falsificar. A cambio, el acuerdo es <b>probabilístico</b>: nunca se sabe con certeza que un bloque quedó para siempre. Una transacción con una confirmación se puede revertir si una rama más larga aparece; con seis confirmaciones, el atacante necesitaría rehacer seis bloques, mientras la red honesta sigue sumando. Eso es la <b>finalidad probabilística</b> (<i>probabilistic finality</i>): la probabilidad de reversión baja exponencialmente con cada confirmación, pero nunca llega a cero.</p><p>Nakamoto la calcula con una caminata aleatoria: si un atacante controla la fracción <span class="math">q</span> de la potencia y los honestos <span class="math">p = 1 - q</span>, y la transacción tiene <span class="math">z</span> bloques posteriores al suyo, la probabilidad de que el atacante alcance a la cadena honesta es</p><div class="math-display">P(z) = 1 - \sum_{k=0}^{z} \frac{\lambda^k e^{-\lambda}}{k!}\left(1 - \left(\frac{q}{p}\right)^{z-k}\right), \qquad \lambda = z\,\frac{q}{p}</div><p>El sumando de Poisson es cuántos bloques habría logrado el atacante mientras los honestos agregaban <span class="math">z</span>; si <span class="math">q &lt; p</span>, cuando le falta <span class="math">z - k</span> la probabilidad de alcanzarlos es <span class="math">(q/p)^{z-k}</span>. Aquí <span class="math">z</span> cuenta solo los bloques posteriores al de la transacción, de modo que <span class="math">z = 0</span> da <span class="math">P = 1</span>; en la figura 5 el bloque de la transacción ya vale una confirmación.</p></div><figure class="fig fig-esquema" id="10-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 480" style="min-width:760px" role="img" aria-label="Probabilidad de que un atacante rehaga la cadena según el número de confirmaciones z, en escala logarítmica, para un atacante con el 10 % y otro con el 30 % de la potencia de cálculo. Con el 10 %, la probabilidad baja de 1 con cero confirmaciones a 0,2046 con una, 0,0009137 con cinco y 0,0000012 con diez: cae más de diez veces por cada dos confirmaciones. Con el 30 %, baja mucho más despacio: 0,6277 con una, 0,1774 con cinco y 0,0417 con diez. Mientras los honestos tengan la mayoría, esperar más confirmaciones reduce el riesgo exponencialmente, pero nunca a cero: la finalidad es probabilística." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="r106-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="r106-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="r106-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="r106-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="r106-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="r106-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">FINALIDAD PROBABILÍSTICA: CADA CONFIRMACIÓN EXTRA REDUCE EL RIESGO, NUNCA A CERO</text>
+<line x1="110" y1="60" x2="840" y2="60" class="ln" style="opacity:.25"/>
+<text x="102" y="64" class="t t-xs t-m" text-anchor="end">1</text>
+<line x1="110" y1="113.333" x2="840" y2="113.333" class="ln" style="opacity:.25"/>
+<text x="102" y="117.333" class="t t-xs t-m" text-anchor="end">10⁻¹</text>
+<line x1="110" y1="166.667" x2="840" y2="166.667" class="ln" style="opacity:.25"/>
+<text x="102" y="170.667" class="t t-xs t-m" text-anchor="end">10⁻²</text>
+<line x1="110" y1="220" x2="840" y2="220" class="ln" style="opacity:.25"/>
+<text x="102" y="224" class="t t-xs t-m" text-anchor="end">10⁻³</text>
+<line x1="110" y1="273.333" x2="840" y2="273.333" class="ln" style="opacity:.25"/>
+<text x="102" y="277.333" class="t t-xs t-m" text-anchor="end">10⁻⁴</text>
+<line x1="110" y1="326.667" x2="840" y2="326.667" class="ln" style="opacity:.25"/>
+<text x="102" y="330.667" class="t t-xs t-m" text-anchor="end">10⁻⁵</text>
+<line x1="110" y1="380" x2="840" y2="380" class="ln" style="opacity:.25"/>
+<text x="102" y="384" class="t t-xs t-m" text-anchor="end">10⁻⁶</text>
+<text x="110" y="400" class="t t-xs t-m" text-anchor="middle">0</text>
+<text x="183" y="400" class="t t-xs t-m" text-anchor="middle">1</text>
+<text x="256" y="400" class="t t-xs t-m" text-anchor="middle">2</text>
+<text x="329" y="400" class="t t-xs t-m" text-anchor="middle">3</text>
+<text x="402" y="400" class="t t-xs t-m" text-anchor="middle">4</text>
+<text x="475" y="400" class="t t-xs t-m" text-anchor="middle">5</text>
+<text x="548" y="400" class="t t-xs t-m" text-anchor="middle">6</text>
+<text x="621" y="400" class="t t-xs t-m" text-anchor="middle">7</text>
+<text x="694" y="400" class="t t-xs t-m" text-anchor="middle">8</text>
+<text x="767" y="400" class="t t-xs t-m" text-anchor="middle">9</text>
+<text x="840" y="400" class="t t-xs t-m" text-anchor="middle">10</text>
+<text x="475" y="422" class="t t-xs t-m" text-anchor="middle">confirmaciones z (bloques puestos encima de la transacción)</text>
+<text x="110" y="50" class="t t-xs t-m" text-anchor="start">probabilidad de que el atacante alcance a la cadena honesta</text>
+<polyline points="110.0,60.0 183.0,96.8 256.0,128.9 329.0,160.3 402.0,191.3 475.0,222.1 548.0,252.8 621.0,283.4 694.0,314.0 767.0,344.5 840.0,375.0" fill="none" class="ln s-red" style="stroke-width:2.4"/>
+<circle cx="110" cy="60" r="3.5" class="c-red" />
+<circle cx="183" cy="96.7531" r="3.5" class="c-red" />
+<circle cx="256" cy="128.94" r="3.5" class="c-red" />
+<circle cx="329" cy="160.285" r="3.5" class="c-red" />
+<circle cx="402" cy="191.281" r="3.5" class="c-red" />
+<circle cx="475" cy="222.091" r="3.5" class="c-red" />
+<circle cx="548" cy="252.786" r="3.5" class="c-red" />
+<circle cx="621" cy="283.406" r="3.5" class="c-red" />
+<circle cx="694" cy="313.971" r="3.5" class="c-red" />
+<circle cx="767" cy="344.497" r="3.5" class="c-red" />
+<circle cx="840" cy="374.991" r="3.5" class="c-red" />
+<polyline points="110.0,60.0 183.0,70.8 256.0,78.7 329.0,86.1 402.0,93.1 475.0,100.1 548.0,106.9 621.0,113.6 694.0,120.3 767.0,127.0 840.0,133.6" fill="none" class="ln s-apl" style="stroke-width:2.4"/>
+<circle cx="110" cy="60" r="3.5" class="c-apl" />
+<circle cx="183" cy="70.7847" r="3.5" class="c-apl" />
+<circle cx="256" cy="78.7168" r="3.5" class="c-apl" />
+<circle cx="329" cy="86.0625" r="3.5" class="c-apl" />
+<circle cx="402" cy="93.1398" r="3.5" class="c-apl" />
+<circle cx="475" cy="100.062" r="3.5" class="c-apl" />
+<circle cx="548" cy="106.883" r="3.5" class="c-apl" />
+<circle cx="621" cy="113.633" r="3.5" class="c-apl" />
+<circle cx="694" cy="120.331" r="3.5" class="c-apl" />
+<circle cx="767" cy="126.989" r="3.5" class="c-apl" />
+<circle cx="840" cy="133.615" r="3.5" class="c-apl" />
+<text x="489" y="214.091" class="t t-xs t-b k-red" text-anchor="start">z = 5: 0,0009137</text>
+<text x="205" y="98.7531" class="t t-xs t-b k-red" text-anchor="start">z = 1: 0,2046</text>
+<text x="483" y="90.062" class="t t-xs t-b k-apl" text-anchor="start">z = 5: 0,1774</text>
+<text x="834" y="121.615" class="t t-xs t-b k-apl" text-anchor="end">z = 10: 0,0417</text>
+<text x="767" y="362.991" class="t t-xs t-b k-red" text-anchor="end">z = 10: 0,0000012</text>
+<rect x="130" y="290" width="200" height="50" rx="6" class="caja" />
+<circle cx="150" cy="308" r="5" class="c-red" />
+<text x="165" y="312" class="t t-xs" text-anchor="start">atacante con el 10 %</text>
+<circle cx="150" cy="328" r="5" class="c-apl" />
+<text x="165" y="332" class="t t-xs" text-anchor="start">atacante con el 30 %</text>
+<text x="450" y="462" class="t t-xs t-m" text-anchor="middle">Cálculo de la sección 11 del artículo de Nakamoto (2008); la práctica de este capítulo lo reproduce.</text>
+</svg></div><figcaption><b>Cada confirmación reduce el riesgo, nunca a cero.</b> Probabilidad de que un atacante rehaga la cadena según los bloques <span class="math">z</span> posteriores al de la transacción, en escala logarítmica. Con el 10 % de la potencia, pasa de 0,2046 con una confirmación a 0,0009137 con cinco y 0,0000012 con diez. Con el 30 %, baja mucho más despacio: 0,6277, 0,1774 y 0,0417. Si el atacante llega a la mayoría, ya no hay límite: la cadena es suya.</figcaption></figure><div class="prose"><p>Por eso se habla de «esperar seis confirmaciones», que según se cuente el bloque de la transacción corresponde a <span class="math">z = 5</span> o <span class="math">z = 6</span>: con un atacante del 10 %, la probabilidad de reversión baja de 0,0009137 con <span class="math">z = 5</span> a 0,0002428 con <span class="math">z = 6</span>. Cuántas hagan falta depende del valor en juego y de qué tan fuerte puede ser el atacante.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mina un bloque de juguete y calcula la probabilidad de que un atacante rehaga la cadena</h3></div><p>Guarda este programa como <code>pow.py</code>. Primero «mina»: busca un <i>nonce</i> hasta que el hash SHA-256 empiece con una cantidad dada de bits en cero, y mide cuánto tarda, promediando 100 cabeceras distintas por dificultad. Después calcula la fórmula de Nakamoto para atacantes del 10 % y del 30 %. Solo usa la biblioteca estándar.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import hashlib</span>
+<span class="ln">import math</span>
+<span class="ln">import time</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def minar(datos, bits):</span>
+<span class="ln">    """Busca un nonce tal que SHA-256(datos + nonce) empiece con `bits` bits en cero."""</span>
+<span class="ln">    tope = 1 &lt;&lt; (256 - bits)</span>
+<span class="ln">    nonce = 0</span>
+<span class="ln">    while True:</span>
+<span class="ln">        h = hashlib.sha256(f'{datos}{nonce}'.encode()).digest()</span>
+<span class="ln">        if int.from_bytes(h, 'big') &lt; tope:</span>
+<span class="ln">            return nonce, h.hex()</span>
+<span class="ln">        nonce += 1</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def alcanza(q, z):</span>
+<span class="ln">    """Probabilidad de que un atacante con la fracción q de la potencia alcance la cadena honesta</span>
+<span class="ln">    desde z bloques de ventaja (cálculo de la sección 11 del artículo de Nakamoto, 2008)."""</span>
+<span class="ln">    p = 1 - q</span>
+<span class="ln">    lam = z * q / p</span>
+<span class="ln">    suma = 1.0</span>
+<span class="ln">    for k in range(z + 1):</span>
+<span class="ln">        poisson = math.exp(-lam) * lam ** k / math.factorial(k)</span>
+<span class="ln">        suma -= poisson * (1 - (q / p) ** (z - k))</span>
+<span class="ln">    return suma</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">CABECERAS = 100   # cada dificultad se prueba con 100 cabeceras distintas y se promedia</span>
+<span class="ln"></span>
+<span class="ln">print(f'--- Prueba de trabajo: promedio de {CABECERAS} cabeceras por dificultad')</span>
+<span class="ln">anterior = None</span>
+<span class="ln">for bits in (8, 12, 16):</span>
+<span class="ln">    t = time.time()</span>
+<span class="ln">    intentos = 0</span>
+<span class="ln">    for i in range(CABECERAS):</span>
+<span class="ln">        nonce, h = minar(f'bloque {i}: stock:3:14 &lt;- 0 | ', bits)</span>
+<span class="ln">        intentos += nonce + 1</span>
+<span class="ln">    medio = intentos / CABECERAS</span>
+<span class="ln">    razon = f'  (x{medio / anterior:.0f} que antes)' if anterior else ''</span>
+<span class="ln">    print(f'{bits:2d} bits: {medio:&gt;9,.0f} intentos de media (esperado {2 ** bits:&gt;7,}){razon}  {time.time() - t:5.2f} s  último hash {h[:12]}...')</span>
+<span class="ln">    anterior = medio</span>
+<span class="ln"></span>
+<span class="ln">print()</span>
+<span class="ln">print('--- Probabilidad de que un atacante rehaga la cadena, según los bloques z posteriores al de la transacción')</span>
+<span class="ln">print(' z   q = 0,1      q = 0,3')</span>
+<span class="ln">for z in (0, 1, 2, 3, 4, 5, 6, 8, 10):</span>
+<span class="ln">    print(f'{z:2d}   {alcanza(0.1, z):.7f}   {alcanza(0.3, z):.7f}')</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 48 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac">macOS</button><button type="button" role="tab" data-so="linux">Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>python pow.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac"><div class="cmd-l"><code>python3 pow.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="linux"><div class="cmd-l"><code>python3 pow.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p>El programa tarda unos diez segundos: el último caso, de 16 bits, prueba del orden de cinco millones de nonces (100 cabeceras de unos 55.000 intentos).</p><p><b>Qué observar:</b> que cada 4 bits de dificultad hacen unas 16 veces más intentos y más tiempo: aquí salen 246, 3.545 y 55.156 intentos de media (el valor esperado es <span class="math">2^{\text{bits}}</span>: 256, 4.096 y 65.536), es decir, ×14 y ×16, y 0,05, 0,6 y 9 s en un equipo de escritorio. Con una sola cabecera los intentos varían mucho, por eso se promedia; como las cabeceras son fijas, el resultado es el mismo en cada corrida. El hash que sale tiene justo esos ceros al principio (16 bits son cuatro ceros hexadecimales). Verificarlo, en cambio, cuesta un solo hash: es lo que hace práctica la prueba. En la segunda tabla, con <span class="math">q = 0{,}1</span> y <span class="math">z = 5</span> sale 0,0009137, el valor que publicó Nakamoto, y con <span class="math">q = 0{,}3</span> el riesgo baja tan despacio que con 10 confirmaciones sigue en 0,0417.</p></div></section>
+<section><h2>Cuándo hace falta tolerancia bizantina y cuándo basta con Raft</h2><div class="prose"><p>La tolerancia bizantina no es una versión mejor del consenso: es una versión <b>más cara</b> para otro modelo de amenaza.</p><div class="tbl"><table><thead><tr><th></th><th>Raft (fallas de caída)</th><th>PBFT (bizantino, miembros conocidos)</th><th>Nakamoto (bizantino, abierto)</th></tr></thead><tbody><tr><td>Réplicas para tolerar <span class="math">f</span></td><td><span class="math">2f + 1</span></td><td><span class="math">3f + 1</span></td><td>cualquiera; hace falta mayoría del poder de cómputo honesta</td></tr><tr><td>Mensajes por decisión</td><td><span class="math">O(n)</span></td><td><span class="math">O(n^2)</span></td><td>difusión de un bloque</td></tr><tr><td>Latencia hasta decidir</td><td>una ida y vuelta</td><td>tres fases</td><td>minutos y varias confirmaciones</td></tr><tr><td>Finalidad</td><td>inmediata</td><td>inmediata</td><td>probabilística</td></tr><tr><td>Quién participa</td><td>grupo cerrado y de confianza</td><td>grupo cerrado, no hace falta confiar</td><td>cualquiera</td></tr></tbody></table></div><p>Raft basta cuando <b>todas las réplicas son tuyas</b>: tus máquinas en tu centro de datos, con tu código y tus controles de acceso. Las fallas de ese mundo son caídas, discos que se mueren y redes que se parten, y para eso se diseñó. Los errores sutiles, como un bit volteado o un disco que devuelve datos corruptos, se atacan por otro lado, con sumas de verificación en el disco y en los mensajes. El almacén de la app de Café Ejemplo, con su grupo Raft de cinco nodos, vive en ese mundo.</p><p>La tolerancia bizantina empieza a justificarse cuando <b>no hay confianza común</b>: varias organizaciones que se desconfían entre sí comparten un registro, por ejemplo los puntos de fidelidad (<code>puntos:2</code>, <code>puntos:15</code>) de una alianza de comercios que no quiere depender del servidor de uno solo. También en sistemas críticos donde un fallo no detectado es inaceptable (aviones y naves espaciales, que motivaron el artículo de 1982) y en redes abiertas, donde cualquiera puede unirse. Hay un caso intermedio, el de un solo operador que teme intrusos: si un atacante toma control de una réplica, con Raft puede escribir lo que quiera; con PBFT necesitaría tomar más de un tercio.</p></div><div class="ml"><b>En la práctica</b><p>Los sistemas bizantinos de producción son sobre todo de dos familias. Las redes públicas de cadena de bloques usan variantes de Nakamoto o, algunas, de PBFT con votos ponderados. Entre las de miembros conocidos, motores como Tendermint, hoy CometBFT, están inspirados en PBFT. Pero los almacenes de coordinación y las bases de datos de los grandes servicios, como etcd, Consul o ZooKeeper, usan protocolos de fallas de caída, y es una decisión de diseño: asumen que los servidores son de la organización y para el resto usan permisos y cifrado. Si dudas, la pregunta es <b>quién puede mentir</b>: si solo un error puede hacer mentir a un nodo, Raft; si un adversario puede, y no puedes confiar en el dueño del nodo, tolerancia bizantina. El <a href="13-sistemas-reales.html">capítulo 13</a> los pone junto a otros sistemas reales.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Un nodo con una falla bizantina miente, y miente distinto a cada vecino; para que los honestos se pongan de acuerdo hacen falta <b>más de <span class="math">3f</span> nodos</b> para tolerar <span class="math">f</span> traidores, porque dos quórums de <span class="math">n - f</span> deben cruzarse en al menos <span class="math">f + 1</span> réplicas y así tener una honesta en común. Las firmas digitales impiden falsificar lo que dijo otro y simplifican el problema en un sistema síncrono. PBFT lo resuelve en un sistema real con <span class="math">3f + 1</span> réplicas y tres fases (pre-preparar, preparar y confirmar), a costa de <span class="math">O(n^2)</span> mensajes. Nakamoto lo evita en redes abiertas cambiando identidades por trabajo y votos por la cadena más larga, con un acuerdo solo probabilístico que mejora con cada confirmación. Si todas las réplicas son tuyas, Raft cuesta menos y alcanza.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué dos condiciones debe cumplir una solución al problema de los generales bizantinos?</summary><p>IC1: todos los tenientes leales obedecen la misma orden. IC2: si el comandante es leal, los tenientes leales obedecen su orden.</p></details><details><summary>¿Por qué no hay solución con tres generales y un traidor, con mensajes orales?</summary><p>Porque un teniente leal no puede distinguir «el comandante es leal y el otro teniente miente» de «el comandante es traidor y el otro teniente es leal»; recibe lo mismo en ambos casos, pero debería decidir distinto, y los dos tenientes terminarían en desacuerdo.</p></details><details><summary>Con <span class="math">f = 2</span> nodos que pueden mentir, ¿cuántas réplicas hacen falta en PBFT? ¿Y con Raft si solo pueden caerse?</summary><p>Con PBFT, <span class="math">3f + 1 = 7</span>. Con Raft y fallas de caída, <span class="math">2f + 1 = 5</span>.</p></details><details><summary>¿Qué aportan las firmas digitales al problema de los generales?</summary><p>Impiden que un traidor invente lo que dijo otro: los tenientes pueden reenviar la orden firmada y quien firmó dos órdenes distintas queda desenmascarado. No hacen leal al traidor, y la mejora vale en un modelo síncrono.</p></details><details><summary>¿Para qué sirve la fase COMMIT de PBFT si ya hay una fase PREPARE?</summary><p>PREPARE asegura el orden de las peticiones dentro de una vista; COMMIT asegura que una mayoría de honestas sabe que la petición está preparada, para que la decisión sobreviva a un cambio de vista.</p></details><details><summary>¿Por qué se espera «seis confirmaciones» en Bitcoin?</summary><p>Porque la finalidad es probabilística: cada bloque encima de la transacción reduce exponencialmente la probabilidad de que un atacante, que debe rehacerlos todos, la revierta; con seis, el riesgo ya es muy pequeño para un atacante minoritario, aunque nunca es cero.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Cómo logran protocolos bizantinos asincrónicos, como HoneyBadgerBFT, ponerse de acuerdo a pesar de FLP, y qué ceden a cambio?<small>Pista: busca «HoneyBadgerBFT randomized asynchronous Byzantine agreement».</small></li><li>PBFT usa <span class="math">O(n^2)</span> mensajes; ¿cómo reducen ese costo HotStuff y sus derivados?<small>Pista: busca «HotStuff linear view change leader».</small></li><li>¿Qué es un ataque del 51 % y cuánto costaría contra una red real?<small>Pista: busca «51% attack cost estimate proof of work».</small></li><li>¿Qué es la prueba de participación (<i>proof of stake</i>) y qué problema de la prueba de trabajo intenta resolver?<small>Pista: busca «proof of stake finality Casper».</small></li><li>¿Cómo se usa un árbol de Merkle para auditar réplicas y hallar qué datos difieren sin compararlo todo?<small>Pista: busca «Merkle tree anti-entropy replica comparison».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://lamport.azurewebsites.net/pubs/byz.pdf" target="_blank" rel="noopener">The Byzantine Generals Problem (Lamport, Shostak y Pease, 1982) <small>el artículo original, en inglés</small></a><a class="vid" href="https://www.usenix.org/conference/osdi-99/practical-byzantine-fault-tolerance" target="_blank" rel="noopener">Practical Byzantine Fault Tolerance (Castro y Liskov, 1999) <small>PBFT, con el protocolo completo, en inglés</small></a><a class="vid" href="https://bitcoin.org/bitcoin.pdf" target="_blank" rel="noopener">Bitcoin: A Peer-to-Peer Electronic Cash System (Nakamoto, 2008) <small>el artículo original, con el cálculo de la sección 11, en inglés</small></a><a class="vid" href="https://aaramirez.github.io/criptografia/temario.html" target="_blank" rel="noopener">Criptografía: temario del curso <small>firmas digitales y funciones hash</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+/* OM(1): n generales, 0 = comandante, 1..n-1 = tenientes. orden: 'A' o 'R'. traidor: -1 ninguno o 0..n-1.
+   msgs: objeto "i>j" -> 'A'|'R' con lo que el traidor envía. */
+const RET='R';
+function mayoria(v){let a=0,r=0;v.forEach(x=>{if(x==='A')a++;else r++;});return a>r?'A':'R';}
+function simular(n,traidor,orden,msgs){
+  const r1=[];                       // r1[j] = lo que el teniente j recibe del comandante
+  for(let j=1;j<n;j++)r1[j]=(traidor===0)?(msgs['0>'+j]||'A'):orden;
+  const r2={};                       // r2[j>k] = lo que j le dice a k que oyó
+  for(let j=1;j<n;j++)for(let k=1;k<n;k++){if(j===k)continue;r2[j+'>'+k]=(traidor===j)?(msgs[j+'>'+k]||'A'):r1[j];}
+  const dec=[];
+  for(let k=1;k<n;k++){
+    const vals=[r1[k]];
+    for(let j=1;j<n;j++)if(j!==k)vals.push(r2[j+'>'+k]);
+    dec[k]={vals:vals,dec:mayoria(vals)};
+  }
+  const leales=[];for(let k=1;k<n;k++)if(k!==traidor)leales.push(k);
+  const ic1=leales.every(k=>dec[k].dec===dec[leales[0]].dec);
+  const ic2=traidor===0?true:leales.every(k=>dec[k].dec===orden);
+  return {r1:r1,r2:r2,dec:dec,leales:leales,ic1:ic1,ic2:ic2};
+}
+function claves(n,traidor){
+  const k=[];
+  if(traidor===0){for(let j=1;j<n;j++)k.push('0>'+j);}
+  else if(traidor>0){for(let j=1;j<n;j++)if(j!==traidor)k.push(traidor+'>'+j);}
+  return k;
+}
+function todos(n){
+  let total=0,mal1=0,mal2=0,malos=0,ejemplo=null;
+  const pos=[];for(let t=0;t<n;t++)pos.push(t);
+  pos.forEach(t=>{
+    const ks=claves(n,t);
+    const ordenes=(t===0)?['A']:['A','R'];
+    ordenes.forEach(o=>{
+      for(let m=0;m<(1<<ks.length);m++){
+        const msgs={};ks.forEach((k,i)=>{msgs[k]=(m>>i&1)?'R':'A';});
+        const s=simular(n,t,o,msgs);total++;
+        if(!s.ic1)mal1++;if(!s.ic2)mal2++;
+        if(!s.ic1||!s.ic2){malos++;if(!ejemplo)ejemplo={traidor:t,orden:o,msgs:msgs};}
+      }
+    });
+  });
+  return {total:total,malos:malos,mal1:mal1,mal2:mal2,ejemplo:ejemplo};
+}
+window.__simular=simular;window.__todos=todos;window.__claves=claves;
+
+const ID='10-lab-1',P='c10l1';
+const raiz=document.querySelector('[id="'+ID+'"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const NOM=['Comandante','Teniente 1','Teniente 2','Teniente 3'];
+const CORTO=['C','T1','T2','T3'];
+const TXT={A:'Atacar',R:'Retirarse'};
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+function sv(tag,at,t){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);if(t!=null)e.textContent=t;return e;}
+const E={n:3,traidor:1,orden:'A',msgs:{'1>2':'R'}};
+function leer(){
+  E.n=+$('#'+P+'-n').value;E.traidor=+$('#'+P+'-t').value;E.orden=$('#'+P+'-o').value;
+}
+function llenaTraidor(){
+  const sel=$('#'+P+'-t');sel.textContent='';
+  const ops=[['-1','Ninguno: todos son leales'],['0','El comandante'],['1','El teniente 1'],['2','El teniente 2']];
+  if(E.n===4)ops.push(['3','El teniente 3']);
+  ops.forEach(o=>{const e=h('option',null,o[1]);e.value=o[0];sel.appendChild(e);});
+  if(E.traidor>=E.n)E.traidor=1;
+  sel.value=String(E.traidor);
+}
+function llenaMensajes(){
+  const c=$('#'+P+'-msgs');c.textContent='';
+  const ks=window.__claves(E.n,E.traidor);
+  if(!ks.length){c.appendChild(h('p','hint','Sin traidor no hay mensajes que elegir: todos dicen la verdad.'));return;}
+  const t=h('span',P+'-rot',E.traidor===0?'El comandante traidor elige qué orden manda a cada teniente':'El '+NOM[E.traidor].toLowerCase()+' traidor elige qué dice haber oído al repetir la orden');
+  c.appendChild(t);
+  const g=h('div',P+'-grid');
+  ks.forEach(k=>{
+    const p=k.split('>');
+    const l=h('label',null,NOM[+p[0]]+' → '+NOM[+p[1]]);
+    const s=h('select');s.dataset.k=k;
+    ['A','R'].forEach(v=>{const o=h('option',null,TXT[v]);o.value=v;s.appendChild(o);});
+    if(!E.msgs[k])E.msgs[k]='A';
+    s.value=E.msgs[k];
+    s.addEventListener('change',()=>{E.msgs[k]=s.value;dibuja();});
+    l.appendChild(s);g.appendChild(l);
+  });
+  c.appendChild(g);
+}
+function pos(n){
+  const W=720;const p=[{x:W/2,y:40}];
+  const m=n-1;
+  for(let j=1;j<n;j++)p[j]={x:W*(j)/(m+1),y:170};
+  return p;
+}
+function etiqueta(g,x,y,v,mal){
+  g.appendChild(sv('circle',{cx:x,cy:y,r:11,class:P+'-bd '+(mal?'mal':'')}));
+  g.appendChild(sv('text',{x:x,y:y+4,'text-anchor':'middle',class:P+'-bdt'},v));
+}
+function dibuja(){
+  const n=E.n,t=E.traidor,s=window.__simular(n,t,E.orden,E.msgs);
+  const svg=$('#'+P+'-svg');svg.textContent='';
+  const df=sv('defs',{});
+  [['ok','accent'],['mal','warm']].forEach(a=>{
+    const mk=sv('marker',{id:P+'-mk-'+a[0],viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'});
+    mk.appendChild(sv('path',{d:'M0 0L10 5L0 10z',class:P+'-pt '+a[0]}));df.appendChild(mk);
+  });
+  svg.appendChild(df);
+  const p=pos(n);
+  const g=sv('g',{});svg.appendChild(g);
+  for(let j=1;j<n;j++){
+    const mal=t===0;
+    const x1=p[0].x,y1=p[0].y+22,x2=p[j].x,y2=p[j].y-22;
+    g.appendChild(sv('line',{x1:x1,y1:y1,x2:x2,y2:y2,class:P+'-fl '+(mal?'mal':'ok'),'marker-end':'url(#'+P+'-mk-'+(mal?'mal':'ok')+')'}));
+    etiqueta(g,x1+(x2-x1)*0.6,y1+(y2-y1)*0.6,s.r1[j],mal);
+  }
+  for(let j=1;j<n;j++)for(let k=1;k<n;k++){
+    if(j===k)continue;
+    const mal=t===j,adel=k>j,d=Math.abs(k-j);
+    const apex=(adel?26:50)+22*(d-1);
+    const sx=adel?10:-10;
+    const x1=p[j].x+sx,x2=p[k].x+sx,y0=p[j].y+22;
+    const cy=y0+2*apex;
+    g.appendChild(sv('path',{d:'M'+x1+' '+y0+' Q'+((x1+x2)/2)+' '+cy+' '+x2+' '+(y0+2),class:P+'-fl r2 '+(mal?'mal':'ok'),'marker-end':'url(#'+P+'-mk-'+(mal?'mal':'ok')+')'}));
+    etiqueta(g,(x1+x2)/2,y0+apex,s.r2[j+'>'+k],mal);
+  }
+  for(let i=0;i<n;i++){
+    const nodo=sv('g',{class:P+'-g'+(i===t?' tr':'')});
+    nodo.appendChild(sv('rect',{x:p[i].x-44,y:p[i].y-22,width:88,height:44,rx:9,class:P+'-nd'}));
+    nodo.appendChild(sv('text',{x:p[i].x,y:p[i].y-3,'text-anchor':'middle',class:P+'-nn'},NOM[i]));
+    nodo.appendChild(sv('text',{x:p[i].x,y:p[i].y+12,'text-anchor':'middle',class:P+'-ni'},i===t?'TRAIDOR':(i===0?'manda la orden':'decide: '+(s.dec[i]?TXT[s.dec[i].dec]:''))));
+    svg.appendChild(nodo);
+  }
+  svg.appendChild(sv('text',{x:360,y:292,'text-anchor':'middle',class:P+'-pie'},'Ronda 1 (arriba): el comandante manda su orden. Ronda 2 (arcos): cada teniente repite a los demás lo que oyó. A = atacar, R = retirarse.'));
+  // tabla
+  const tb=$('#'+P+'-tab');tb.textContent='';
+  const hd=h('tr');['Teniente','Oyó del comandante','Le dicen los otros tenientes','Decide por mayoría'].forEach(x=>hd.appendChild(h('th',null,x)));
+  tb.appendChild(hd);
+  for(let k=1;k<n;k++){
+    const tr=h('tr');
+    tr.appendChild(h('td',null,NOM[k]+(k===t?' (traidor)':'')));
+    tr.appendChild(h('td',null,TXT[s.r1[k]]));
+    const otros=[];for(let j=1;j<n;j++)if(j!==k)otros.push(CORTO[j]+': '+TXT[s.r2[j+'>'+k]]);
+    tr.appendChild(h('td',null,otros.join(' · ')));
+    tr.appendChild(h('td',k===t?'':'dec',k===t?'(no importa)':TXT[s.dec[k].dec]));
+    tb.appendChild(tr);
+  }
+  const o=$('#'+P+'-out');o.textContent='';const sp=h('span');
+  let m='';
+  if(t===-1)m+='<b>Todos leales.</b> ';
+  else m+='<b>'+(t===0?'El comandante':'El '+NOM[t].toLowerCase())+' es el traidor.</b> ';
+  m+='Los tenientes leales deciden: '+s.leales.map(k=>NOM[k]+' → '+TXT[s.dec[k].dec]).join('; ')+'. ';
+  m+=s.ic1?'<b class="good">Se ponen de acuerdo</b> entre ellos. ':'<b class="warn">No se ponen de acuerdo</b> entre ellos. ';
+  if(t!==0)m+=s.ic2?'<b class="good">Cumplen la orden del comandante leal</b> ('+TXT[E.orden]+').':'<b class="warn">No cumplen la orden del comandante leal</b> ('+TXT[E.orden]+'): el traidor los engañó.';
+  else m+='El comandante es traidor: basta con que los leales coincidan.';
+  sp.innerHTML=m;o.appendChild(sp);
+}
+function probarTodos(){
+  const r=window.__todos(E.n);
+  const o=$('#'+P+'-out');o.textContent='';const sp=h('span');
+  let m='<b>Con '+E.n+' generales</b> probé el algoritmo en <b>'+r.total+'</b> casos (todos los traidores posibles, todas las órdenes y todos los mensajes que un traidor puede mandar). ';
+  if(r.malos===0)m+='<b class="good">En los '+r.total+' casos los tenientes leales se ponen de acuerdo y obedecen al comandante leal.</b> Con un traidor y cuatro generales el algoritmo funciona.';
+  else m+='<b class="warn">Falla en '+r.malos+' de ellos</b>: un teniente leal no cumple la orden del comandante leal. Y no es culpa de este algoritmo: con tres generales y un traidor ningún algoritmo puede lograrlo.';
+  sp.innerHTML=m;o.appendChild(sp);
+  const b=$('#'+P+'-falla');b.hidden=!r.ejemplo;b._ej=r.ejemplo;
+}
+function iniciar(){
+  llenaTraidor();llenaMensajes();dibuja();
+}
+$('#'+P+'-n').addEventListener('change',()=>{leer();E.msgs={};if(E.traidor>=E.n)E.traidor=1;llenaTraidor();E.traidor=+$('#'+P+'-t').value;llenaMensajes();dibuja();});
+$('#'+P+'-t').addEventListener('change',()=>{leer();E.msgs={};llenaMensajes();dibuja();});
+$('#'+P+'-o').addEventListener('change',()=>{leer();dibuja();});
+$('#'+P+'-todos').addEventListener("click",probarTodos);
+$('#'+P+'-falla').addEventListener('click',()=>{
+  const e=$('#'+P+'-falla')._ej;if(!e)return;
+  E.traidor=e.traidor;E.orden=e.orden;E.msgs=Object.assign({},e.msgs);
+  $('#'+P+'-t').value=String(E.traidor);$('#'+P+'-o').value=E.orden;
+  llenaMensajes();dibuja();
+});
+$('#'+P+'-reset').addEventListener('click',()=>{E.n=+$('#'+P+'-n').value;E.traidor=E.n===3?1:1;E.orden='A';E.msgs={};$('#'+P+'-o').value='A';llenaTraidor();llenaMensajes();dibuja();});
+E.n=3;E.traidor=1;E.orden='A';E.msgs={'1>2':'R'};
+iniciar();
+
+})();
+</script>
+<script>
+(function(){
+/* PBFT con 4 réplicas (f=1). Réplicas 0..3, la 0 es el primario de la vista 0.
+   cfg: {fall:[índices defectuosos], fase:'pre'|'prep'|'com'|'resp', modo:'miente'|'calla', pareja:bool}
+   Devuelve lo que se manda en cada fase y el estado de cada réplica. */
+const D='D',DX='X';          // D: la petición verdadera; X: un resumen falso
+const N=4,F=1;
+function simular(cfg){
+  const fall=cfg.fall||[],fase=cfg.fase,modo=cfg.modo,pareja=!!cfg.pareja;
+  const malo=i=>fall.indexOf(i)>=0;
+  // qué manda i a j en una fase; null = nada. "pareja": los defectuosos coordinados dicen D a la réplica 1 y X a la 2.
+  function manda(i,j,f,honesto){
+    if(!malo(i))return honesto;
+    if(pareja)return j===2?DX:D;
+    if(f!==fase)return honesto;
+    if(modo==='calla')return null;
+    if(f==='pre')return (j===2)?DX:D;     // el primario equivoca: a la réplica 2 le manda otra cosa
+    return DX;
+  }
+  const fases={pre:[],prep:[],com:[],resp:[]};
+  // pre-preparar
+  const acepta=[null,null,null,null];
+  acepta[0]=D;
+  for(let j=1;j<N;j++){
+    const v=manda(0,j,'pre',D);
+    if(v!==null){acepta[j]=v;}
+    fases.pre.push({de:0,a:j,v:v,mal:malo(0)&&v!==D});
+  }
+  // preparar: los respaldos 1..3 que aceptaron algo lo difunden
+  const prepRec=[{},{},{},{}];   // prepRec[i][j] = lo que j le dijo a i
+  for(let j=1;j<N;j++){
+    for(let i=0;i<N;i++){
+      if(i===j)continue;
+      const honesto=acepta[j];
+      if(honesto===null){fases.prep.push({de:j,a:i,v:null,mal:false,nada:true});continue;}
+      const v=manda(j,i,'prep',honesto);
+      fases.prep.push({de:j,a:i,v:v,mal:malo(j)&&v!==honesto});
+      if(v!==null)prepRec[i][j]=v;
+    }
+  }
+  const prepar=[false,false,false,false],coincide=[0,0,0,0];
+  for(let i=0;i<N;i++){
+    if(acepta[i]===null)continue;
+    let c=0;
+    for(let j=1;j<N;j++){
+      const v=(j===i)?acepta[i]:prepRec[i][j];
+      if(v===acepta[i])c++;
+    }
+    coincide[i]=c;prepar[i]=c>=2*F;
+  }
+  // confirmar
+  const comRec=[{},{},{},{}];
+  for(let j=0;j<N;j++){
+    for(let i=0;i<N;i++){
+      if(i===j)continue;
+      const honesto=prepar[j]?acepta[j]:null;
+      if(honesto===null){fases.com.push({de:j,a:i,v:null,mal:false,nada:true});continue;}
+      const v=manda(j,i,'com',honesto);
+      fases.com.push({de:j,a:i,v:v,mal:malo(j)&&v!==honesto});
+      if(v!==null)comRec[i][j]=v;
+    }
+  }
+  const conf=[false,false,false,false],commitsOk=[0,0,0,0];
+  for(let i=0;i<N;i++){
+    if(!prepar[i])continue;
+    let c=1;                      // su propio COMMIT
+    for(let j=0;j<N;j++)if(j!==i&&comRec[i][j]===acepta[i])c++;
+    commitsOk[i]=c;conf[i]=c>=2*F+1;
+  }
+  // responder: cada réplica que confirmó ejecuta y contesta al cliente
+  const resp=[];
+  for(let i=0;i<N;i++){
+    if(!conf[i]){fases.resp.push({de:i,a:'c',v:null,nada:true});resp[i]=null;continue;}
+    const honesto='r('+acepta[i]+')';
+    let v=honesto;
+    if(malo(i)){
+      if(pareja)v='r('+DX+')';
+      else if(fase==='resp')v=(modo==='calla')?null:'r('+DX+')';
+    }
+    fases.resp.push({de:i,a:'c',v:v,mal:malo(i)&&v!==honesto});
+    resp[i]=v;
+  }
+  const cuenta={};resp.forEach(v=>{if(v)cuenta[v]=(cuenta[v]||0)+1;});
+  let aceptado=null;for(const k in cuenta)if(cuenta[k]>=F+1)aceptado=k;
+  const ejec=[];for(let i=0;i<N;i++)ejec[i]=conf[i]?acepta[i]:null;
+  const honestas=[0,1,2,3].filter(i=>!malo(i));
+  const ejecH=honestas.filter(i=>ejec[i]).map(i=>ejec[i]);
+  const diverge=ejecH.some(x=>x!==ejecH[0]);
+  const sinPre=acepta.slice(1).every(x=>x===null);
+  return {fases:fases,acepta:acepta,prepar:prepar,coincide:coincide,conf:conf,commitsOk:commitsOk,resp:resp,cuenta:cuenta,aceptado:aceptado,ejec:ejec,diverge:diverge,sinPre:sinPre,honestas:honestas};
+}
+window.__pbft=simular;
+
+const ID='10-lab-2',P='c10l2';
+const raiz=document.querySelector('[id="'+ID+'"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const NOMR=['r0 (primario)','r1','r2','r3'];
+const FASES=[['pre','PRE-PREPARE'],['prep','PREPARE'],['com','COMMIT'],['resp','REPLY']];
+const APLICA={0:['pre','com','resp'],1:['prep','com','resp'],2:['prep','com','resp'],3:['prep','com','resp']};
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+function sv(tag,at,t){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);if(t!=null)e.textContent=t;return e;}
+function cfg(){
+  const q=$('#'+P+'-q').value;
+  const c={fase:$('#'+P+'-f').value,modo:$('#'+P+'-m').value,fall:[],pareja:false};
+  if(q==='par'){c.fall=[0,3];c.pareja=true;}
+  else if(q!=='no')c.fall=[+q];
+  return c;
+}
+function ajustaFases(){
+  const q=$('#'+P+'-q').value,sf=$('#'+P+'-f');
+  const ok=(q==='no'||q==='par')?['pre','prep','com','resp']:APLICA[+q];
+  Array.from(sf.options).forEach(o=>{o.disabled=ok.indexOf(o.value)<0;});
+  if(sf.options[sf.selectedIndex].disabled)sf.value=ok[0];
+  const dis=(q==='no'||q==='par');
+  sf.disabled=dis;$('#'+P+'-m').disabled=dis;
+}
+const YS=[40,95,150,205,260];   // 0 cliente, 1..4 réplicas
+function dibuja(){
+  const c=cfg(),s=window.__pbft(c);
+  const svg=$('#'+P+'-svg');svg.textContent='';
+  const df=sv('defs',{});
+  [['ok','accent'],['mal','warm']].forEach(a=>{
+    const mk=sv('marker',{id:P+'-mk-'+a[0],viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto'});
+    mk.appendChild(sv('path',{d:'M0 0L10 5L0 10z',class:P+'-pt '+a[0]}));df.appendChild(mk);
+  });
+  svg.appendChild(df);
+  const y=i=>YS[i+1];   // réplica i -> fila
+  const nombres=['Cliente'].concat(NOMR);
+  nombres.forEach((n,k)=>{
+    const malo=k>0&&c.fall.indexOf(k-1)>=0;
+    svg.appendChild(sv('line',{x1:92,y1:YS[k],x2:790,y2:YS[k],class:P+'-vida'}));
+    svg.appendChild(sv('rect',{x:6,y:YS[k]-14,width:82,height:28,rx:7,class:P+'-rt'+(malo?' mal':'')}));
+    svg.appendChild(sv('text',{x:47,y:YS[k]+4,'text-anchor':'middle',class:P+'-rn'},n.replace(' (primario)','')+(k===1?' · P':'')));
+  });
+  // columnas de fase
+  const cols=[['petición',112],['PRE-PREPARE',226],['PREPARE',356],['COMMIT',526],['REPLY',690]];
+  cols.forEach(cl=>svg.appendChild(sv('text',{x:cl[1]+12,y:18,'text-anchor':'middle',class:P+'-fh'},cl[0])));
+  function flecha(x1,ya,x2,yb,mal,v){
+    svg.appendChild(sv('line',{x1:x1,y1:ya,x2:x2,y2:yb,class:P+'-fl '+(mal?'mal':'ok'),'marker-end':'url(#'+P+'-mk-'+(mal?'mal':'ok')+')'}));
+    if(mal&&v){const mx=x1+(x2-x1)*0.7,my=ya+(yb-ya)*0.7;svg.appendChild(sv('circle',{cx:mx,cy:my,r:8,class:P+'-bd'}));svg.appendChild(sv('text',{x:mx,y:my+3.5,'text-anchor':'middle',class:P+'-bdt'},v===DXs?'X':'?'));}
+  }
+  const DXs='X';
+  flecha(104,YS[0],124,y(0),false);
+  s.fases.pre.forEach(m=>{if(m.v!==null)flecha(204,y(m.de),240,y(m.a),m.mal,m.v);});
+  s.fases.prep.forEach(m=>{if(m.v!==null)flecha(332,y(m.de),376,y(m.a),m.mal,m.v);});
+  s.fases.com.forEach(m=>{if(m.v!==null)flecha(500,y(m.de),556,y(m.a),m.mal,m.v);});
+  s.fases.resp.forEach(m=>{if(m.v!==null)flecha(670,y(m.de),730,YS[0],m.mal,m.v==='r(X)'?'X':null);});
+  svg.appendChild(sv('text',{x:445,y:292,'text-anchor':'middle',class:P+'-pie'},'Flecha discontinua naranja = mensaje falso o contradictorio (marcado X). Una réplica en naranja es la defectuosa.'));
+  // tabla
+  const tb=$('#'+P+'-tab');tb.textContent='';
+  const hd=h('tr');['Réplica','Aceptó del primario','PREPARE que coinciden (hacen falta 2)','¿Preparada?','COMMIT que coinciden (hacen falta 3)','¿Confirmada y ejecutada?'].forEach(x=>hd.appendChild(h('th',null,x)));
+  tb.appendChild(hd);
+  for(let i=0;i<4;i++){
+    const malo=c.fall.indexOf(i)>=0;
+    const tr=h('tr',malo?'mal':'');
+    tr.appendChild(h('td',null,NOMR[i]+(malo?' · defectuosa':'')));
+    tr.appendChild(h('td',null,s.acepta[i]===null?'nada':(s.acepta[i]==='D'?'D (la petición)':'X (otra distinta)')));
+    tr.appendChild(h('td',null,s.acepta[i]===null?'—':String(s.coincide[i])));
+    tr.appendChild(h('td',null,s.prepar[i]?'sí':'no'));
+    tr.appendChild(h('td',null,s.prepar[i]?String(s.commitsOk[i]):'—'));
+    tr.appendChild(h('td',s.conf[i]?'dec':'',s.conf[i]?'sí: ejecuta '+s.ejec[i]:'no'));
+    tb.appendChild(tr);
+  }
+  const o=$('#'+P+'-out');o.textContent='';const sp=h('span');
+  let m='';
+  const q=$('#'+P+'-q').value;
+  if(q==='no')m+='<b>Todas las réplicas son honestas.</b> ';
+  else if(q==='par')m+='<b>Dos réplicas defectuosas (r0 y r3) que se ponen de acuerdo para engañar: se pasa del límite f = 1.</b> ';
+  else{
+    const fl=FASES.filter(f=>f[0]===c.fase)[0][1];
+    m+='<b>'+NOMR[+q]+' '+(c.modo==='miente'?'miente':'se calla')+' en la fase '+fl+'.</b> ';
+  }
+  if(s.diverge){
+    const dd=s.honestas.filter(i=>s.ejec[i]);
+    m+='<b class="warn">Las réplicas honestas ejecutaron cosas distintas:</b> '+dd.map(i=>'r'+i+' ejecutó '+s.ejec[i]).join(', ')+'. El cliente '+(s.aceptado?'aceptó '+s.aceptado+', que no es el resultado correcto':'no recibió respuesta')+'. Con 2 defectuosas de 4 el protocolo ya no es seguro.';
+  }else if(s.sinPre){
+    m+='<b class="warn">Nadie recibió el PRE-PREPARE.</b> No hay decisión en la vista 0: los respaldos esperan, vence su temporizador y piden un <b>cambio de vista</b>; r1 será el nuevo primario. No se decide nada falso.';
+  }else{
+    const ok=s.honestas.filter(i=>s.conf[i]);
+    m+='Confirmaron y ejecutaron la misma petición '+ok.length+' de las '+s.honestas.length+' réplicas honestas'+(ok.length<s.honestas.length?' (la que no confirmó, '+s.honestas.filter(i=>!s.conf[i]).map(i=>'r'+i).join(', ')+', se pondrá al día con una transferencia de estado)':'')+'. ';
+    m+=s.aceptado?'<b class="good">El cliente acepta '+s.aceptado+'</b>: recibió al menos 2 respuestas iguales (f + 1).':'<b class="warn">El cliente no logra 2 respuestas iguales.</b>';
+  }
+  sp.innerHTML=m;o.appendChild(sp);
+}
+function recorrer(){
+  const q=$('#'+P+'-q').value;
+  const o=$('#'+P+'-out');o.textContent='';const sp=h('span');
+  if(q==='no'||q==='par'){sp.innerHTML='Elige una réplica defectuosa (r0, r1, r2 o r3) para recorrer sus fases.';o.appendChild(sp);return;}
+  const filas=[];let todasBien=true;
+  APLICA[+q].forEach(f=>['miente','calla'].forEach(mo=>{
+    const s=window.__pbft({fall:[+q],fase:f,modo:mo});
+    const nombre=FASES.filter(x=>x[0]===f)[0][1];
+    let r;
+    if(s.sinPre)r='sin decisión: cambio de vista';
+    else if(s.diverge||!s.aceptado){r='FALLA';todasBien=false;}
+    else r='el cliente acepta '+s.aceptado+', '+s.honestas.filter(i=>s.conf[i]).length+' de '+s.honestas.length+' honestas confirman';
+    filas.push(nombre+' '+(mo==='miente'?'miente':'calla')+': '+r);
+  }));
+  sp.innerHTML='<b>'+NOMR[+q]+', en cada fase:</b> '+filas.join(' · ')+'. '+(todasBien?'<b class="good">Nunca se decide nada falso.</b>':'');
+  o.appendChild(sp);
+}
+['q','f','m'].forEach(k=>$('#'+P+'-'+k).addEventListener('change',()=>{ajustaFases();dibuja();}));
+$('#'+P+'-rec').addEventListener('click',recorrer);
+ajustaFases();dibuja();
+
+})();
+</script>
+</body>
+</html>

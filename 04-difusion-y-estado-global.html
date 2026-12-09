@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Difusión y estado global · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="difusion-y-estado-global">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 04 DE 14</span><h1>Difusión, orden de mensajes y estado global</h1><p class="lede">La sede de Café Ejemplo cambia el precio del Capuchino y avisa a las sucursales de Mirador, del Centro y de Puerto. Si el aviso llega a Mirador y a Puerto pero no al Centro, o si «pedido pagado» llega a una sucursal antes que «pedido creado», el sistema queda en un estado que nadie quiso. Este capítulo explica qué significa difundir un mensaje a todos con garantías (que todos lo reciban o nadie), cuánto cuesta cada orden de entrega (por emisor o FIFO, causal y total), cómo se difunde un rumor en O(log n) rondas, y cómo se saca una foto consistente de todo el sistema sin detenerlo, con la instantánea (*snapshot*) de Chandy y Lamport.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Difusión confiable: que todos reciban o nadie reciba</h2><div class="prose"><p>El capítulo anterior ordenó <b>eventos</b>. Este ordena <b>mensajes dirigidos a un grupo</b>: la sede avisa a todas las sucursales, un líder replica una escritura a todos sus seguidores, un nodo anuncia que se unió al clúster. Hacer eso con <code>n</code> envíos sueltos parece trivial y no lo es, porque el emisor puede caerse a la mitad del reparto.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en el aviso de un cambio de precios. Con un <b>altavoz</b> (la sede grita y quien esté al alcance lo oye) algunas sucursales se enteran y otras no, y nadie sabe cuáles. Con un <b>aviso de mano en mano</b> (cada sucursal que recibe el aviso se lo pasa a todas las demás antes de aplicarlo) basta con que una sola lo reciba para que, tarde o temprano, lo sepan todas, aunque la sede se desconecte justo después de avisar a la primera. Lo segundo cuesta más llamadas, y a cambio asegura «todas o ninguna».</p></div><div class="prose"><p>Un <b>envío de mejor esfuerzo</b> (<i>best-effort broadcast</i>) es el altavoz: el emisor envía el mensaje a cada nodo, uno por uno. Si el emisor es correcto, todos los correctos lo reciben; si se cae a la mitad, unos lo reciben y otros no. Una <b>difusión confiable</b> (<i>reliable broadcast</i>) agrega la garantía que importa cuando el emisor falla:</p></div><div class="enunciado enunciado-definicion" id="c4-confiable"><p class="enunciado-t"><b>Definición 4.1</b> <span class="nombre">(difusión confiable)</span></p><p>Una difusión confiable cumple tres propiedades para todo mensaje <span class="math">m</span>. <b>Validez</b> (<i>validity</i>): si un nodo correcto difunde <span class="math">m</span>, ese nodo termina por entregar <span class="math">m</span>. <b>Sin duplicación ni invención</b>: cada nodo entrega <span class="math">m</span> a lo sumo una vez, y solo si alguien lo difundió. <b>Acuerdo</b> (<i>agreement</i>): si un nodo correcto entrega <span class="math">m</span>, todos los nodos correctos terminan por entregar <span class="math">m</span>.</p></div><div class="prose"><p>El acuerdo es lo que rompe el altavoz: en el primer diagrama, <code>n2</code> entrega y <code>n3</code> nunca, y los dos son correctos. Un algoritmo sencillo lo arregla, la <b>difusión ansiosa</b> (<i>eager reliable broadcast</i>): el emisor envía <span class="math">m</span> a todos; cada nodo, <b>la primera vez que recibe</b> <span class="math">m</span>, lo <b>reenvía a todos</b> y después lo entrega. Si el emisor se cae después de enviárselo a un solo nodo correcto, ese nodo lo reenvía y el acuerdo se cumple. La demostración cabe en una línea: si un correcto entrega <span class="math">m</span>, antes lo reenvió a todos, y como los canales entre correctos no pierden mensajes, todos los correctos lo reciben y lo entregan.</p></div><figure class="fig fig-flujo" id="04-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="Difusión confiable con reenvío. Arriba, difusión de mejor esfuerzo: n1 envía el mensaje m a n2 y a n3, pero se cae después de enviar solo a n2; n3 nunca recibe m y los procesos correctos n2 y n3 no coinciden. Abajo, difusión confiable ansiosa: cuando n2 recibe m por primera vez lo reenvía a todos y luego lo entrega; así n3 lo recibe de n2 aunque n1 haya caído, y los dos procesos correctos entregan m." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c4d1-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c4d1-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c4d1-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c4d1-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c4d1-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c4d1-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c4d1-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">DIFUSIÓN DE MEJOR ESFUERZO FRENTE A DIFUSIÓN CONFIABLE (n1 SE CAE A MITAD DEL ENVÍO)</text>
+<text x="20" y="52" class="t t-s t-b" text-anchor="start">Mejor esfuerzo: el emisor envía a cada uno, y si se cae a mitad, unos reciben y otros no</text>
+<text x="58" y="94" class="t t-b" text-anchor="end">n1</text>
+<line x1="70" y1="90" x2="640" y2="90" class="ln"/>
+<text x="58" y="144" class="t t-b" text-anchor="end">n2</text>
+<line x1="70" y1="140" x2="640" y2="140" class="ln"/>
+<text x="58" y="194" class="t t-b" text-anchor="end">n3</text>
+<line x1="70" y1="190" x2="640" y2="190" class="ln"/>
+<circle cx="130" cy="90" r="6" class="c-red"/>
+<text x="130" y="78" class="t t-xs t-b" text-anchor="middle">difunde m</text>
+<line x1="134" y1="95" x2="276" y2="133" class="ln s-red" marker-end="url(#c4d1-red)"/>
+<circle cx="280" cy="140" r="7" class="c-enl"/>
+<text x="292" y="130" class="t t-xs t-b" text-anchor="start">entrega m</text>
+<line x1="134" y1="98" x2="230" y2="168" class="ln s-red ln-d"/>
+<path d="M226 164L238 176M226 176L238 164" class="ln s-warm" style="stroke-width:2.2"/>
+<text x="262" y="168" class="t t-xs t-m" text-anchor="start">n1 se cae: este envío no sale</text>
+<path d="M153 83L167 97M153 97L167 83" class="ln s-warm" style="stroke-width:2.2"/>
+<text x="176" y="80" class="t t-xs t-m" text-anchor="start">n1 caído</text>
+<rect x="660" y="66" width="220" height="136" rx="8" class="caja" style="stroke:var(--warm);stroke-width:1.6"/>
+<text x="770" y="86" class="t t-s t-b" text-anchor="middle">Resultado</text>
+<text x="770" y="104" class="t t-xs" text-anchor="middle">n2 entregó m.</text>
+<text x="770" y="118" class="t t-xs" text-anchor="middle">n3 nunca lo recibió.</text>
+<text x="770" y="132" class="t t-xs" text-anchor="middle">Dos procesos correctos</text>
+<text x="770" y="146" class="t t-xs" text-anchor="middle">no están de acuerdo:</text>
+<text x="770" y="160" class="t t-xs" text-anchor="middle">se rompe «todos o nadie».</text>
+<text x="20" y="262" class="t t-s t-b" text-anchor="start">Confiable (ansiosa): quien recibe m por primera vez lo reenvía a todos antes de entregarlo</text>
+<text x="58" y="304" class="t t-b" text-anchor="end">n1</text>
+<line x1="70" y1="300" x2="640" y2="300" class="ln"/>
+<text x="58" y="354" class="t t-b" text-anchor="end">n2</text>
+<line x1="70" y1="350" x2="640" y2="350" class="ln"/>
+<text x="58" y="404" class="t t-b" text-anchor="end">n3</text>
+<line x1="70" y1="400" x2="640" y2="400" class="ln"/>
+<circle cx="130" cy="300" r="6" class="c-red"/>
+<text x="130" y="288" class="t t-xs t-b" text-anchor="middle">difunde m</text>
+<path d="M153 293L167 307M153 307L167 293" class="ln s-warm" style="stroke-width:2.2"/>
+<text x="176" y="290" class="t t-xs t-m" text-anchor="start">n1 caído</text>
+<line x1="134" y1="305" x2="276" y2="343" class="ln s-red" marker-end="url(#c4d1-red)"/>
+<circle cx="280" cy="350" r="7" class="c-enl"/>
+<text x="240" y="372" class="t t-xs t-b" text-anchor="middle">primera vez: reenvía</text>
+<text x="240" y="384" class="t t-xs t-b" text-anchor="middle">y entrega m</text>
+<line x1="284" y1="356" x2="436" y2="392" class="ln s-enl" marker-end="url(#c4d1-enl)"/>
+<circle cx="440" cy="400" r="7" class="c-enl"/>
+<text x="440" y="422" class="t t-xs t-b" text-anchor="middle">entrega m</text>
+<line x1="284" y1="344" x2="380" y2="312" class="ln s-enl ln-d"/>
+<path d="M378 304L390 316M378 316L390 304" class="ln s-warm" style="stroke-width:2.2"/>
+<text x="398" y="312" class="t t-xs t-m" text-anchor="start">n1 no contesta</text>
+<rect x="660" y="266" width="220" height="136" rx="8" class="caja" style="stroke:var(--c-enl);stroke-width:1.6"/>
+<text x="770" y="286" class="t t-s t-b" text-anchor="middle">Resultado</text>
+<text x="770" y="304" class="t t-xs" text-anchor="middle">n2 y n3 entregan m.</text>
+<text x="770" y="318" class="t t-xs" text-anchor="middle">Si un correcto entrega,</text>
+<text x="770" y="332" class="t t-xs" text-anchor="middle">todos los correctos entregan.</text>
+<text x="770" y="346" class="t t-xs" text-anchor="middle">Costo: hasta n² mensajes</text>
+<text x="770" y="360" class="t t-xs" text-anchor="middle">(cada uno reenvía a todos).</text>
+</svg></div><figcaption><b>Mejor esfuerzo frente a difusión confiable.</b> Arriba: <code>n1</code> difunde <code>m</code> y se cae después de enviárselo solo a <code>n2</code>; <code>n2</code> entrega y <code>n3</code> nunca se entera, así que dos nodos correctos no están de acuerdo. Abajo: <code>n2</code> recibe <code>m</code> por primera vez, lo reenvía a <code>n3</code> y lo entrega; <code>n3</code> lo entrega también. Costo: cada nodo reenvía a todos, hasta <span class="math">n^2</span> mensajes.</figcaption></figure><div class="prose"><p>El precio es <b>hasta <span class="math">n^2</span> mensajes</b> por difusión (cada uno de los <span class="math">n</span> nodos reenvía a <span class="math">n-1</span> más). Los sistemas reales rebajan esa cuenta (la sección de rumor, más abajo): cada nodo reenvía solo a unos pocos al azar. Y esta difusión <b>no</b> dice nada del <b>orden</b>: dos mensajes distintos pueden llegar en distinto orden a distintos nodos, y de eso trata la siguiente sección. Esto basta con nodos que fallan solo por detención (el modelo del <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a>); con nodos que mienten hace falta mucho más, y es el tema del <a href="10-tolerancia-bizantina.html">capítulo 10</a>, sobre tolerancia a fallas bizantinas.</p></div></section>
+<section><h2>Órdenes de entrega: por emisor (FIFO), causal y total</h2><div class="prose"><p>Cuando varios mensajes circulan a la vez, cada nodo los recibe en un orden que depende de la red. Se llama <b>entrega</b> (<i>delivery</i>) al momento en que el protocolo se lo pasa a la aplicación; puede ser distinto del momento de <b>llegada</b>, porque el protocolo puede retener el mensaje en un búfer hasta que sea seguro entregarlo. Las garantías de orden son tres:</p></div><div class="enunciado enunciado-definicion" id="c4-ordenes"><p class="enunciado-t"><b>Definición 4.2</b> <span class="nombre">(órdenes de entrega)</span></p><p><b>Orden FIFO</b> (<i>first in, first out</i>, el orden de cada emisor): si un mismo nodo difunde <span class="math">m_1</span> y después <span class="math">m_2</span>, todo nodo entrega <span class="math">m_1</span> antes que <span class="math">m_2</span>. <b>Orden causal</b> (<i>causal order</i>): si la difusión de <span class="math">m_1</span> ocurrió antes que la de <span class="math">m_2</span> en el sentido de Lamport (<span class="math">m_1 \to m_2</span>, <a href="03-tiempo-y-relojes.html">capítulo 3</a>), todo nodo entrega <span class="math">m_1</span> antes que <span class="math">m_2</span>. <b>Orden total</b> (<i>total order</i>): si un nodo entrega <span class="math">m_1</span> antes que <span class="math">m_2</span>, todo nodo que entregue los dos los entrega en ese mismo orden.</p></div><div class="prose"><p>Hay tres hechos que conviene tener claros. <b>El orden causal implica el FIFO</b>: dos mensajes del mismo emisor están ordenados por <span class="math">\to</span> (son pasos locales sucesivos). <b>El orden FIFO no implica el causal</b>: en el diagrama, <code>n1</code> crea un pedido y <code>n2</code>, al verlo, lo marca como pagado; son mensajes de emisores distintos, el FIFO no dice nada, y <code>n3</code> puede ver «pagado» sin haber visto «creado». <b>El orden total no implica ninguno de los dos</b>: dice que todos están de acuerdo, no que el acuerdo respete lo que pasó. Un orden total puede poner el segundo mensaje de un emisor antes que el primero, siempre que lo haga igual en todas partes. Por eso en la práctica se usan combinaciones («FIFO y total», «causal y total»).</p></div><figure class="fig fig-comparacion" id="04-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 360" style="min-width:760px" role="img" aria-label="Tres paneles que muestran un fallo de cada orden de entrega. Panel FIFO: n1 envía m1 y luego m2 a n3, pero n3 los entrega en el orden m2, m1, rompiendo el orden del emisor. Panel causal: la app en n1 difunde pedido 1001 creado (m1), la caja en n2 lo entrega y difunde pedido 1001 pagado (m2), y el panel del gerente en n3 entrega pagado antes que creado. Panel total: dos escrituras concurrentes sobre x, una del cliente c1 con valor 1 y otra de c2 con valor 2; la réplica n1 las entrega en el orden 1, 2 y deja x igual a 2, mientras la réplica n2 las entrega en el orden 2, 1 y deja x igual a 1: las réplicas divergen." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c4d2-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c4d2-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c4d2-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c4d2-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c4d2-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c4d2-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c4d2-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LOS TRES ÓRDENES DE ENTREGA Y LO QUE PASA SI FALTA CADA UNO</text>
+<rect x="10" y="40" width="280" height="290" rx="8" class="caja"/>
+<text x="150" y="62" class="t t-s t-b" text-anchor="middle">FIFO</text>
+<text x="150" y="78" class="t t-xs t-m" text-anchor="middle">mensajes de un emisor, en orden de envío</text>
+<text x="32" y="134" class="t t-b" text-anchor="end">n1</text>
+<line x1="40" y1="130" x2="280" y2="130" class="ln"/>
+<text x="32" y="274" class="t t-b" text-anchor="end">n3</text>
+<line x1="40" y1="270" x2="280" y2="270" class="ln"/>
+<circle cx="80" cy="130" r="6" class="c-red"/>
+<text x="80" y="118" class="t t-xs t-b" text-anchor="middle">envía m1</text>
+<circle cx="120" cy="130" r="6" class="c-red"/>
+<text x="124" y="118" class="t t-xs t-b" text-anchor="start">envía m2</text>
+<line x1="84" y1="135" x2="206" y2="263" class="ln s-red" marker-end="url(#c4d2-red)"/>
+<line x1="124" y1="135" x2="158" y2="263" class="ln s-red" marker-end="url(#c4d2-red)"/>
+<circle cx="160" cy="270" r="7" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<circle cx="210" cy="270" r="7" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="160" y="292" class="t t-xs t-b" text-anchor="middle">1.º m2</text>
+<text x="210" y="292" class="t t-xs t-b" text-anchor="middle">2.º m1</text>
+<text x="150" y="318" class="t t-xs" text-anchor="middle" style="fill:var(--warm)">n3 entrega m2 antes que m1</text>
+<rect x="310" y="40" width="280" height="290" rx="8" class="caja"/>
+<text x="450" y="62" class="t t-s t-b" text-anchor="middle">Causal</text>
+<text x="450" y="78" class="t t-xs t-m" text-anchor="middle">si un mensaje causó a otro, se entrega antes</text>
+<text x="332" y="114" class="t t-b" text-anchor="end">n1</text>
+<line x1="340" y1="110" x2="580" y2="110" class="ln"/>
+<text x="332" y="194" class="t t-b" text-anchor="end">n2</text>
+<line x1="340" y1="190" x2="580" y2="190" class="ln"/>
+<text x="332" y="274" class="t t-b" text-anchor="end">n3</text>
+<line x1="340" y1="270" x2="580" y2="270" class="ln"/>
+<circle cx="366" cy="110" r="6" class="c-red"/>
+<text x="366" y="98" class="t t-xs t-b" text-anchor="start" transform="translate(-24 0)">m1: pedido creado</text>
+<line x1="370" y1="115" x2="404" y2="183" class="ln s-red" marker-end="url(#c4d2-red)"/>
+<circle cx="408" cy="190" r="6" class="c-enl"/>
+<text x="392" y="207" class="t t-xs t-m" text-anchor="end">entrega m1</text>
+<circle cx="440" cy="190" r="6" class="c-red"/>
+<line x1="444" y1="195" x2="476" y2="263" class="ln s-red" marker-end="url(#c4d2-red)"/>
+<line x1="372" y1="116" x2="542" y2="262" class="ln s-red ln-d" marker-end="url(#c4d2-red)"/>
+<rect x="397" y="198" width="70" height="14" rx="3" class="caja" style="stroke:none"/>
+<text x="432" y="209" class="t t-xs t-b" text-anchor="middle">m2: pagado</text>
+<circle cx="480" cy="270" r="7" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<circle cx="546" cy="270" r="7" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="480" y="292" class="t t-xs t-b" text-anchor="middle">1.º m2</text>
+<text x="546" y="292" class="t t-xs t-b" text-anchor="middle">2.º m1</text>
+<text x="450" y="318" class="t t-xs" text-anchor="middle" style="fill:var(--warm)">n3 ve «pagado» sin «creado»</text>
+<rect x="610" y="40" width="280" height="290" rx="8" class="caja"/>
+<text x="750" y="62" class="t t-s t-b" text-anchor="middle">Total</text>
+<text x="750" y="78" class="t t-xs t-m" text-anchor="middle">todos entregan en el mismo orden</text>
+<text x="632" y="109" class="t t-b" text-anchor="end">c1</text>
+<line x1="640" y1="105" x2="880" y2="105" class="ln"/>
+<text x="632" y="154" class="t t-b" text-anchor="end">c2</text>
+<line x1="640" y1="150" x2="880" y2="150" class="ln"/>
+<text x="632" y="219" class="t t-b" text-anchor="end">n1</text>
+<line x1="640" y1="215" x2="880" y2="215" class="ln"/>
+<text x="632" y="279" class="t t-b" text-anchor="end">n2</text>
+<line x1="640" y1="275" x2="880" y2="275" class="ln"/>
+<circle cx="666" cy="105" r="6" class="c-red"/>
+<circle cx="666" cy="150" r="6" class="c-apl"/>
+<line x1="670" y1="110" x2="706" y2="208" class="ln s-red" marker-end="url(#c4d2-red)"/>
+<line x1="672" y1="109" x2="836" y2="268" class="ln s-red" marker-end="url(#c4d2-red)"/>
+<line x1="670" y1="155" x2="800" y2="208" class="ln s-apl" marker-end="url(#c4d2-apl)"/>
+<line x1="672" y1="155" x2="730" y2="268" class="ln s-apl" marker-end="url(#c4d2-apl)"/>
+<rect x="698" y="97" width="54" height="16" rx="3" class="caja" style="stroke:none"/>
+<text x="700" y="109" class="t t-xs t-b" text-anchor="start">put(x,1)</text>
+<rect x="698" y="142" width="54" height="16" rx="3" class="caja" style="stroke:none"/>
+<text x="700" y="154" class="t t-xs t-b" text-anchor="start">put(x,2)</text>
+<circle cx="710" cy="215" r="6" class="c-red"/>
+<circle cx="804" cy="215" r="6" class="c-apl"/>
+<rect x="690" y="223" width="40" height="14" rx="3" class="caja" style="stroke:none"/>
+<text x="710" y="233" class="t t-xs" text-anchor="middle">1.º 1</text>
+<rect x="784" y="223" width="40" height="14" rx="3" class="caja" style="stroke:none"/>
+<text x="804" y="233" class="t t-xs" text-anchor="middle">2.º 2</text>
+<text x="868" y="207" class="t t-xs t-b t-mono" text-anchor="middle">x = 2</text>
+<circle cx="734" cy="275" r="6" class="c-apl"/>
+<circle cx="840" cy="275" r="6" class="c-red"/>
+<rect x="714" y="283" width="40" height="14" rx="3" class="caja" style="stroke:none"/>
+<text x="734" y="293" class="t t-xs" text-anchor="middle">1.º 2</text>
+<rect x="820" y="283" width="40" height="14" rx="3" class="caja" style="stroke:none"/>
+<text x="840" y="293" class="t t-xs" text-anchor="middle">2.º 1</text>
+<text x="868" y="267" class="t t-xs t-b t-mono" text-anchor="middle">x = 1</text>
+<text x="750" y="318" class="t t-xs" text-anchor="middle" style="fill:var(--warm)">n1 queda con x = 2 y n2 con x = 1</text>
+</svg></div><figcaption><b>Los tres órdenes y lo que pasa si falta cada uno.</b> FIFO: <code>n1</code> envía <code>m1</code> y luego <code>m2</code>, y <code>n3</code> entrega <code>m2</code> primero. Causal: <code>n1</code> crea el pedido, <code>n2</code> lo entrega y envía «pagado», y <code>n3</code> recibe «pagado» antes que «creado»; la flecha punteada es el mensaje lento. Total: dos clientes, <code>c1</code> y <code>c2</code>, escriben <code>x = 1</code> y <code>x = 2</code>; la réplica <code>n1</code> los entrega en el orden 1, 2 y queda con <code>x = 2</code>, y <code>n2</code> en el orden 2, 1 y queda con <code>x = 1</code>: las réplicas divergen.</figcaption></figure><div class="prose"><p>El caso del orden total es el que más importa para replicar datos. Dos clientes, <code>c1</code> y <code>c2</code>, mandan <code>put(x, 1)</code> y <code>put(x, 2)</code> a las réplicas. Si cada réplica aplica las escrituras en el orden en que le llegan, terminan con valores distintos para <code>x</code>, y ya no se puede decir cuál es el correcto. Para que las réplicas, que aplican las mismas operaciones de forma determinista, terminen en el mismo estado, <b>basta con que apliquen las mismas operaciones en el mismo orden</b>. Esa es la idea de la <b>máquina de estados replicada</b> (<i>replicated state machine</i>), y su ingrediente es una difusión de orden total. La veremos en el <a href="05-replicacion.html">capítulo 5</a> y en el <a href="09-raft.html">capítulo 9</a>.</p></div></section>
+<section><h2>Difusión causal con relojes vectoriales</h2><div class="prose"><p>La difusión causal es la garantía justa para muchas aplicaciones: la respuesta nunca se ve antes que la pregunta, el pago nunca antes que el pedido, el comentario nunca antes que la publicación. No exige que todos vean el mismo orden entre mensajes que no tienen relación (los concurrentes), y por eso es barata: no necesita coordinación entre nodos, solo información que viaja con cada mensaje.</p><p>La idea es la de los relojes vectoriales del capítulo anterior, con una diferencia: aquí cada nodo <code>i</code> lleva un vector <span class="math">V</span> en el que <span class="math">V[j]</span> cuenta <b>cuántos mensajes de <code>j</code> ha entregado</b> (los propios se cuentan al difundirlos). El algoritmo tiene dos reglas:</p><ol class="steps"><li><span><b>Al difundir.</b> El nodo <code>i</code> hace <span class="math">V[i] \mathrel{+}= 1</span> y envía el mensaje con una copia de su vector, que llamamos <span class="math">W</span>. Ese vector describe qué había entregado <code>i</code> justo antes de difundir.</span></li><li><span><b>Al recibir</b> un mensaje de <code>j</code> con vector <span class="math">W</span>, el nodo lo guarda en un búfer y lo <b>entrega</b> solo cuando se cumplen dos condiciones: <span class="math">W[j] = V[j] + 1</span> (es el siguiente mensaje de <code>j</code> que le toca, así que no falta ninguno anterior de <code>j</code>) y <span class="math">W[k] \le V[k]</span> para todo <span class="math">k \ne j</span> (ya entregó todo lo que <code>j</code> había entregado antes de difundir). Al entregarlo hace <span class="math">V[j] \mathrel{+}= 1</span> y revisa el búfer, por si un mensaje retenido ahora puede salir.</span></li></ol></div><figure class="fig fig-flujo" id="04-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Difusión causal con vectores en tres nodos. n1 difunde m1 con vector 1,0,0; el mensaje tarda mucho en llegar a n3. n2 lo entrega y difunde m2 con vector 1,1,0. En n3, m2 llega primero: como su vector exige haber entregado un mensaje de n1 y n3 lleva 0,0,0, se retiene en el búfer. Cuando llega m1, n3 lo entrega y su vector pasa a 1,0,0; entonces m2 cumple la condición y se entrega, con el vector de n3 en 1,1,0. El orden de entrega en n3 es m1 y después m2, el causal." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c4d3-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c4d3-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c4d3-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c4d3-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c4d3-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c4d3-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c4d3-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">DIFUSIÓN CAUSAL: EL MENSAJE QUE LLEGA ANTES DE TIEMPO ESPERA EN UN BÚFER</text>
+<text x="58" y="94" class="t t-b" text-anchor="end">n1</text>
+<line x1="70" y1="90" x2="620" y2="90" class="ln"/>
+<text x="58" y="184" class="t t-b" text-anchor="end">n2</text>
+<line x1="70" y1="180" x2="620" y2="180" class="ln"/>
+<text x="58" y="294" class="t t-b" text-anchor="end">n3</text>
+<line x1="70" y1="290" x2="620" y2="290" class="ln"/>
+<circle cx="120" cy="90" r="7" class="c-red"/>
+<text x="120" y="76" class="t t-xs t-b" text-anchor="middle">difunde m1</text>
+<text x="114" y="112" class="t t-xs t-mono" text-anchor="end">W = [1,0,0]</text>
+<line x1="124" y1="96" x2="196" y2="172" class="ln s-red" marker-end="url(#c4d3-red)"/>
+<circle cx="200" cy="180" r="7" class="c-enl"/>
+<text x="172" y="166" class="t t-xs t-b" text-anchor="end">entrega m1</text>
+<text x="200" y="202" class="t t-xs t-mono" text-anchor="middle">V = [1,0,0]</text>
+<circle cx="290" cy="180" r="7" class="c-red"/>
+<text x="302" y="166" class="t t-xs t-b" text-anchor="start">difunde m2</text>
+<text x="296" y="218" class="t t-xs t-mono" text-anchor="end">W = [1,1,0]</text>
+<line x1="294" y1="186" x2="330" y2="282" class="ln s-red" marker-end="url(#c4d3-red)"/>
+<line x1="126" y1="95" x2="480" y2="282" class="ln s-red ln-d" marker-end="url(#c4d3-red)"/>
+<circle cx="334" cy="290" r="6" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="334" y="310" class="t t-xs t-b" text-anchor="middle">llega m2</text>
+<text x="334" y="323" class="t t-xs" text-anchor="middle" style="fill:var(--warm)">exige m1: espera</text>
+<rect x="334" y="282" width="146" height="16" rx="8" class="caja" style="fill:var(--warm-soft);stroke:var(--warm);opacity:.55"/>
+<circle cx="334" cy="290" r="6" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<circle cx="480" cy="290" r="6" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="480" y="310" class="t t-xs t-b" text-anchor="middle">llega m1</text>
+<circle cx="520" cy="290" r="7" class="c-enl"/>
+<text x="505" y="260" class="t t-xs t-b" text-anchor="middle">1.º entrega m1</text>
+<circle cx="585" cy="290" r="7" class="c-enl"/>
+<text x="585" y="276" class="t t-xs t-b" text-anchor="middle">2.º entrega m2</text>
+<text x="490" y="326" class="t t-xs t-mono" text-anchor="middle">V = [1,0,0]</text>
+<text x="610" y="326" class="t t-xs t-mono" text-anchor="middle">V = [1,1,0]</text>
+<rect x="640" y="56" width="245" height="190" rx="6" class="caja"/>
+<text x="762" y="76" class="t t-s t-b" text-anchor="middle">Regla de entrega en n3</text>
+<text x="654" y="96" class="t t-xs t-mono" text-anchor="start">V[j] = mensajes de j ya entregados.</text>
+<text x="654" y="111" class="t t-xs t-mono" text-anchor="start">m de j con vector W se entrega si:</text>
+<text x="654" y="126" class="t t-xs t-mono" text-anchor="start"></text>
+<text x="654" y="141" class="t t-xs t-mono" text-anchor="start">  W[j] = V[j] + 1     (el siguiente de j)</text>
+<text x="654" y="156" class="t t-xs t-mono" text-anchor="start">  W[k] ≤ V[k], para k ≠ j</text>
+<text x="654" y="171" class="t t-xs t-mono" text-anchor="start">                  (nada de lo que dependía</text>
+<text x="654" y="186" class="t t-xs t-mono" text-anchor="start">                   falta por entregar)</text>
+<text x="654" y="201" class="t t-xs t-mono" text-anchor="start"></text>
+<text x="654" y="216" class="t t-xs t-mono" text-anchor="start">si no, espera en el búfer.</text>
+<text x="450" y="372" class="t t-s" text-anchor="middle" style="fill:var(--good)">m2 llegó antes que m1, pero se entregó después: el orden causal (m1 → m2) se respeta en todos los nodos.</text>
+</svg></div><figcaption><b>Difusión causal con un búfer.</b> <code>n1</code> difunde <code>m1</code> con <span class="math">W = [1, 0, 0]</span>. <code>n2</code> lo entrega (<span class="math">V = [1, 0, 0]</span>) y difunde <code>m2</code> con <span class="math">W = [1, 1, 0]</span>. En <code>n3</code> llega primero <code>m2</code>, porque el camino de <code>m1</code> es lento; <code>m2</code> exige haber entregado un mensaje de <code>n1</code> y <code>n3</code> no ha entregado ninguno, así que espera. Cuando llega <code>m1</code>, <code>n3</code> entrega <code>m1</code> y enseguida <code>m2</code>. El mensaje llegó antes y se entregó después, y el orden causal se respeta.</figcaption></figure><div class="enunciado enunciado-teorema" id="c4-causal"><p class="enunciado-t"><b>Teorema 4.3</b> <span class="nombre">(la difusión causal con vectores respeta el orden causal)</span></p><p>Si la difusión de <span class="math">m</span> ocurrió antes que la de <span class="math">m'</span> (<span class="math">m \to m'</span>), todo nodo que entrega los dos entrega <span class="math">m</span> antes que <span class="math">m'</span>.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c4-causal">Teorema 4.3</a></summary><p>Sea <span class="math">p</span> el emisor de <span class="math">m</span> y <span class="math">s = W_m[p]</span> el número de <span class="math">m</span> entre los mensajes de <span class="math">p</span> (el <span class="math">s</span>-ésimo que <code>p</code> difundió). Sea <span class="math">q</span> el emisor de <span class="math">m'</span> y <span class="math">W'</span> su vector. Como <span class="math">m \to m'</span>, el nodo <span class="math">q</span> tenía a <span class="math">m</span> en su pasado cuando difundió <span class="math">m'</span>: o <span class="math">q = p</span> y <span class="math">m'</span> es un mensaje posterior de <code>p</code>, o <span class="math">q</span> entregó <span class="math">m</span> antes de difundir <span class="math">m'</span>. En el primer caso, <span class="math">W'[p] &gt; s</span> y la regla de entrega exige <span class="math">W'[p] = V[p] + 1</span>, luego un nodo que entrega <span class="math">m'</span> ya tiene <span class="math">V[p] \ge s</span>. En el segundo, <span class="math">q</span> había entregado <span class="math">m</span> y por eso <span class="math">V_q[p] \ge s</span> al difundir, es decir, <span class="math">W'[p] \ge s</span>; la regla <span class="math">W'[p] \le V[p]</span> del nodo que entrega <span class="math">m'</span> le da <span class="math">V[p] \ge s</span>. En ambos casos el nodo que entrega <span class="math">m'</span> ya entregó <span class="math">s</span> mensajes de <span class="math">p</span>. Como <span class="math">V[p]</span> solo sube de uno en uno y en el orden de emisión de <span class="math">p</span> (la primera condición de la regla impide saltarse mensajes), esos <span class="math">s</span> mensajes incluyen a <span class="math">m</span>, que es el <span class="math">s</span>-ésimo. Por tanto, <span class="math">m</span> se entregó antes que <span class="math">m'</span>. Si hay una cadena más larga <span class="math">m \to m_1 \to \dots \to m'</span>, se aplica el argumento a cada eslabón. <span class="math">\square</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>El protocolo tampoco se atasca: un mensaje espera solo mientras falte otro del que depende, y ese llegará (los canales entre nodos correctos no pierden mensajes), así que ninguno se retiene para siempre. El costo es un vector de <span class="math">n</span> enteros en cada mensaje y un búfer de espera, sin mensajes extra ni esperas a otros nodos.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mira un mensaje esperar en un búfer hasta que llega lo que lo precede</h3></div><p>Vas a ejecutar tres nodos que corren en un solo programa con retardos de red fijos. <code>n1</code> difunde «pedido 7 creado»; <code>n2</code> lo entrega y responde «pedido 7 pagado»; el mensaje de <code>n1</code> a <code>n3</code> es el lento (400 ms). Lo corres con la regla de entrega causal y sin ningún orden. Usa la carpeta <code>distribuidos</code> y su entorno virtual de la práctica del capítulo anterior (si no la tienes, créala como se explica allí). Guarda este programa como <code>causal.py</code>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">import sys</span>
+<span class="ln">import time</span>
+<span class="ln"></span>
+<span class="ln">MODO = sys.argv[1] if len(sys.argv) &gt; 1 else "causal"   # "causal" o "sin-orden"</span>
+<span class="ln">NODOS = ["n1", "n2", "n3"]</span>
+<span class="ln"># Retardo fijo de cada trayecto, en segundos: el mensaje de n1 a n3 es el lento.</span>
+<span class="ln">RETARDO = {("n1", "n2"): 0.05, ("n1", "n3"): 0.40, ("n2", "n1"): 0.05,</span>
+<span class="ln">           ("n2", "n3"): 0.05, ("n3", "n1"): 0.05, ("n3", "n2"): 0.05}</span>
+<span class="ln">T0 = time.perf_counter()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def ahora():</span>
+<span class="ln">    return f"{(time.perf_counter() - T0) * 1000:6.0f} ms"</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Nodo:</span>
+<span class="ln">    def __init__(self, nombre, red):</span>
+<span class="ln">        self.nombre = nombre</span>
+<span class="ln">        self.red = red</span>
+<span class="ln">        self.V = {n: 0 for n in NODOS}      # V[j] = mensajes de j ya entregados</span>
+<span class="ln">        self.buffer = []                    # mensajes llegados que esperan</span>
+<span class="ln">        self.entregados = []</span>
+<span class="ln"></span>
+<span class="ln">    async def difundir(self, texto):</span>
+<span class="ln">        self.V[self.nombre] += 1</span>
+<span class="ln">        w = dict(self.V)                    # vector que viaja con el mensaje</span>
+<span class="ln">        print(f"{ahora()}  {self.nombre} difunde {texto!r} con W={list(w.values())}")</span>
+<span class="ln">        for destino in NODOS:</span>
+<span class="ln">            if destino != self.nombre:</span>
+<span class="ln">                asyncio.create_task(self.red.enviar(self.nombre, destino, (self.nombre, w, texto)))</span>
+<span class="ln">        self.entregados.append(texto)</span>
+<span class="ln"></span>
+<span class="ln">    def puede_entregar(self, emisor, w):</span>
+<span class="ln">        if MODO == "sin-orden":</span>
+<span class="ln">            return True</span>
+<span class="ln">        if w[emisor] != self.V[emisor] + 1:</span>
+<span class="ln">            return False</span>
+<span class="ln">        return all(w[k] &lt;= self.V[k] for k in NODOS if k != emisor)</span>
+<span class="ln"></span>
+<span class="ln">    async def recibir(self, mensaje):</span>
+<span class="ln">        print(f"{ahora()}  {self.nombre} recibe {mensaje[2]!r} de {mensaje[0]}")</span>
+<span class="ln">        self.buffer.append(mensaje)</span>
+<span class="ln">        avanzo = True</span>
+<span class="ln">        while avanzo:</span>
+<span class="ln">            avanzo = False</span>
+<span class="ln">            for m in list(self.buffer):</span>
+<span class="ln">                emisor, w, texto = m</span>
+<span class="ln">                if self.puede_entregar(emisor, w):</span>
+<span class="ln">                    self.buffer.remove(m)</span>
+<span class="ln">                    if MODO == "causal":</span>
+<span class="ln">                        self.V[emisor] += 1</span>
+<span class="ln">                    self.entregados.append(texto)</span>
+<span class="ln">                    print(f"{ahora()}  {self.nombre} ENTREGA {texto!r}")</span>
+<span class="ln">                    avanzo = True</span>
+<span class="ln">                    await self.reaccionar(texto)</span>
+<span class="ln">                elif MODO == "causal":</span>
+<span class="ln">                    print(f"{ahora()}  {self.nombre} retiene {texto!r} (falta algo anterior)")</span>
+<span class="ln"></span>
+<span class="ln">    async def reaccionar(self, texto):</span>
+<span class="ln">        if self.nombre == "n2" and texto == "pedido 7 creado":</span>
+<span class="ln">            await self.difundir("pedido 7 pagado")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Red:</span>
+<span class="ln">    def __init__(self):</span>
+<span class="ln">        self.nodos = {}</span>
+<span class="ln"></span>
+<span class="ln">    async def enviar(self, de, a, mensaje):</span>
+<span class="ln">        await asyncio.sleep(RETARDO[(de, a)])</span>
+<span class="ln">        await self.nodos[a].recibir(mensaje)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def main():</span>
+<span class="ln">    red = Red()</span>
+<span class="ln">    for n in NODOS:</span>
+<span class="ln">        red.nodos[n] = Nodo(n, red)</span>
+<span class="ln">    print(f"modo: {MODO}")</span>
+<span class="ln">    await red.nodos["n1"].difundir("pedido 7 creado")</span>
+<span class="ln">    await asyncio.sleep(1.0)</span>
+<span class="ln">    for n in NODOS:</span>
+<span class="ln">        print(f"{n} entrego: {red.nodos[n].entregados}")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">asyncio.run(main())</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 85 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python causal.py causal</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python causal.py sin-orden</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 causal.py causal</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 causal.py sin-orden</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> en el modo <code>causal</code>, <code>n3</code> recibe «pagado» a los 130 ms y <b>lo retiene</b> («falta algo anterior»); recién a unos 400 ms llega «creado» y entonces entrega los dos, en el orden correcto. En el modo <code>sin-orden</code>, <code>n3</code> entrega «pagado» primero y «creado» después: es el error del segundo panel del diagrama de los tres órdenes. El vector del mensaje (<code>W=[1, 1, 0]</code>) es lo que le permite a <code>n3</code> saber que le falta un mensaje de <code>n1</code>. Cambia el retardo de <code>n1</code> a <code>n3</code> a <code>0.01</code> y verás que sin el retraso los dos modos coinciden: el protocolo solo actúa cuando hace falta. Los milisegundos exactos varían un poco.</p></div></section>
+<section><h2>Difusión de orden total y su equivalencia con el consenso</h2><div class="prose"><p>El orden total pide más que el causal: que <b>todos</b> entreguen en la <b>misma</b> secuencia, incluso mensajes concurrentes que no tienen ninguna relación causal. Ninguna información que viaje con el mensaje alcanza, porque los concurrentes por definición no se conocen entre sí. Alguien tiene que decidir quién va primero.</p><p>La solución más simple es un <b>secuenciador</b> (<i>sequencer</i>): un nodo designado numera los mensajes. Los emisores le mandan sus mensajes; el secuenciador les asigna un número consecutivo, <span class="math">1, 2, 3, \dots</span>, en el orden en que le llegan, y difunde la numeración. Cada nodo entrega los mensajes <b>en orden de número</b>, reteniendo los que lleguen con un hueco. Todos entregan igual, porque el orden lo fijó uno solo. Otras formas (un reloj de Lamport con confirmaciones de todos, un testigo que circula, un orden fijo entre emisores) cambian quién decide, no que alguien decide.</p></div><figure class="fig fig-flujo" id="04-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Difusión de orden total. Izquierda, con un secuenciador: n2 envía m4 y n3 envía m5 al secuenciador n1 y a todos; n1 les asigna los números 1 y 2 en el orden en que le llegan y difunde esa numeración; cada nodo entrega por número, así que todos entregan m4 y luego m5. Derecha, la equivalencia con el consenso: con consenso se construye difusión de orden total decidiendo, para cada posición k del orden, qué mensaje va ahí; y con difusión de orden total se construye consenso decidiendo el primer mensaje entregado. Por eso la difusión de orden total tiene la misma imposibilidad que el consenso (FLP) y es lo que implementa un log replicado." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c4d4-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c4d4-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c4d4-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c4d4-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c4d4-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c4d4-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c4d4-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">ORDEN TOTAL: UN SECUENCIADOR, Y SU EQUIVALENCIA CON EL CONSENSO</text>
+<text x="112" y="104" class="t t-s t-b" text-anchor="end">n1 (secuenciador)</text>
+<line x1="120" y1="100" x2="450" y2="100" class="ln"/>
+<text x="112" y="174" class="t t-s t-b" text-anchor="end">n2</text>
+<line x1="120" y1="170" x2="450" y2="170" class="ln"/>
+<text x="112" y="244" class="t t-s t-b" text-anchor="end">n3</text>
+<line x1="120" y1="240" x2="450" y2="240" class="ln"/>
+<circle cx="150" cy="170" r="6" class="c-apl"/>
+<text x="150" y="190" class="t t-xs t-b" text-anchor="middle">envía m4</text>
+<circle cx="160" cy="240" r="6" class="c-tra"/>
+<text x="160" y="260" class="t t-xs t-b" text-anchor="middle">envía m5</text>
+<line x1="154" y1="165" x2="196" y2="108" class="ln s-apl" marker-end="url(#c4d4-apl)"/>
+<line x1="164" y1="235" x2="236" y2="108" class="ln s-tra" marker-end="url(#c4d4-tra)"/>
+<circle cx="200" cy="100" r="6" class="c-apl"/>
+<text x="200" y="88" class="t t-xs t-b" text-anchor="middle">m4 = n.º 1</text>
+<circle cx="240" cy="100" r="6" class="c-tra"/>
+<text x="250" y="76" class="t t-xs t-b" text-anchor="middle">m5 = n.º 2</text>
+<line x1="204" y1="106" x2="262" y2="162" class="ln s-fis" marker-end="url(#c4d4-fis)"/>
+<line x1="244" y1="106" x2="312" y2="162" class="ln s-fis" marker-end="url(#c4d4-fis)"/>
+<line x1="206" y1="105" x2="300" y2="232" class="ln s-fis ln-d" marker-end="url(#c4d4-fis)"/>
+<line x1="246" y1="105" x2="352" y2="232" class="ln s-fis ln-d" marker-end="url(#c4d4-fis)"/>
+<circle cx="266" cy="170" r="6" class="c-enl"/>
+<circle cx="316" cy="170" r="6" class="c-enl"/>
+<text x="266" y="190" class="t t-xs" text-anchor="middle">1.º m4</text>
+<text x="316" y="190" class="t t-xs" text-anchor="middle">2.º m5</text>
+<circle cx="304" cy="240" r="6" class="c-enl"/>
+<circle cx="356" cy="240" r="6" class="c-enl"/>
+<text x="304" y="260" class="t t-xs" text-anchor="middle">1.º m4</text>
+<text x="356" y="260" class="t t-xs" text-anchor="middle">2.º m5</text>
+<text x="285" y="300" class="t t-xs t-m" text-anchor="middle">las flechas naranjas son la numeración</text>
+<text x="285" y="314" class="t t-xs t-m" text-anchor="middle">que el secuenciador difunde a los demás</text>
+<text x="285" y="340" class="t t-xs" text-anchor="middle" style="fill:var(--warm)">Si el secuenciador se cae, hay que elegir otro:</text>
+<text x="285" y="354" class="t t-xs" text-anchor="middle" style="fill:var(--warm)">esa elección es un consenso.</text>
+<line x1="470" y1="40" x2="470" y2="380" class="ln ln-d"/>
+<rect x="500" y="70" width="150" height="70" rx="8" class="c-red"/>
+<text x="575" y="100" class="t t-s t-b" text-anchor="middle">Consenso</text>
+<text x="575" y="118" class="t t-xs" text-anchor="middle">todos deciden</text>
+<text x="575" y="130" class="t t-xs" text-anchor="middle">el mismo valor</text>
+<rect x="730" y="70" width="150" height="70" rx="8" class="c-fis"/>
+<text x="805" y="100" class="t t-s t-b" text-anchor="middle">Difusión de</text>
+<text x="805" y="116" class="t t-s t-b" text-anchor="middle">orden total</text>
+<text x="805" y="132" class="t t-xs" text-anchor="middle">(log replicado)</text>
+<line x1="654" y1="92" x2="726" y2="92" class="ln s-red" marker-end="url(#c4d4-red)"/>
+<line x1="726" y1="122" x2="654" y2="122" class="ln s-fis" marker-end="url(#c4d4-fis)"/>
+<text x="690" y="84" class="t t-xs t-m" text-anchor="middle">k-ésima</text>
+<text x="690" y="104" class="t t-xs t-m" text-anchor="middle">instancia</text>
+<text x="690" y="137" class="t t-xs t-m" text-anchor="middle">primero</text>
+<text x="490" y="180" class="t t-xs" text-anchor="start">Consenso ⇒ orden total: se numera cada posición k</text>
+<text x="490" y="194" class="t t-xs" text-anchor="start">del orden; en la instancia k se decide qué mensajes</text>
+<text x="490" y="208" class="t t-xs" text-anchor="start">pendientes van ahí. Todos deciden lo mismo, así que</text>
+<text x="490" y="222" class="t t-xs" text-anchor="start">todos entregan en el mismo orden.</text>
+<text x="490" y="254" class="t t-xs" text-anchor="start">Orden total ⇒ consenso: cada proceso difunde su</text>
+<text x="490" y="268" class="t t-xs" text-anchor="start">propuesta y decide el primer valor que entrega.</text>
+<text x="490" y="282" class="t t-xs" text-anchor="start">Por el orden total, todos entregan el mismo primero.</text>
+<rect x="490" y="310" width="390" height="62" rx="8" class="caja" style="stroke:var(--accent);stroke-width:1.6"/>
+<text x="685" y="330" class="t t-xs" text-anchor="middle">Chandra y Toueg (1996): en un sistema asíncrono con caídas</text>
+<text x="685" y="344" class="t t-xs" text-anchor="middle">son equivalentes. Por FLP, ninguno tiene solución determinista</text>
+<text x="685" y="358" class="t t-xs" text-anchor="middle">sin supuestos extra (detectores de fallas o sincronía parcial).</text>
+</svg></div><figcaption><b>Orden total con un secuenciador, y su equivalencia con el consenso.</b> Izquierda: <code>n2</code> y <code>n3</code> envían <code>m4</code> y <code>m5</code> a <code>n1</code>, el secuenciador, que los numera (<code>m4</code> es el 1.º y <code>m5</code> el 2.º) y difunde la numeración (flechas naranjas); <code>n2</code> y <code>n3</code> entregan en ese orden. Si el secuenciador se cae hay que elegir otro, y esa elección es un consenso. Derecha: cada posición del orden se decide con una instancia de consenso, y a la inversa, el consenso se resuelve con una difusión de orden total.</figcaption></figure><div class="prose"><p>El secuenciador es un punto único de falla: si se cae, el orden se detiene. Elegir a otro nodo y decidir <b>hasta dónde había numerado</b> el anterior, de modo que nadie reordene lo ya entregado, es un problema de acuerdo entre nodos que pueden fallar. No es casualidad: la difusión de orden total y el consenso son el mismo problema.</p></div><div class="enunciado enunciado-teorema" id="c4-equivalencia"><p class="enunciado-t"><b>Teorema 4.4</b> <span class="nombre">(difusión de orden total y consenso son equivalentes (Chandra y Toueg, 1996))</span></p><p>En un sistema donde los nodos pueden caerse y los canales entre correctos no pierden mensajes, se puede resolver el consenso si y solo si se puede resolver la difusión de orden total.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c4-equivalencia">Teorema 4.4</a></summary><p><b>Consenso a partir de la difusión de orden total.</b> Cada nodo difunde su valor propuesto con la difusión de orden total y decide el <b>primer</b> valor que entrega. Como todos entregan en el mismo orden, el primer mensaje es el mismo para todos: eso es <b>acuerdo</b>. El valor decidido fue difundido por alguien, es decir, propuesto (<b>validez</b>), y todo nodo correcto termina por entregar al menos un mensaje, el de un nodo correcto (<b>terminación</b>). <b>Difusión de orden total a partir del consenso.</b> Se ejecuta una secuencia de instancias de consenso numeradas <span class="math">1, 2, 3, \dots</span>. Cada nodo difunde sus mensajes con la difusión confiable y mantiene los que ha visto y aún no entregó. En la instancia <span class="math">k</span>, cada nodo propone el conjunto de mensajes pendientes que conoce, y la instancia decide un conjunto; todos los nodos entregan los mensajes del conjunto decidido en un orden fijo (por ejemplo, el de sus identificadores) y los quitan de los pendientes. Como cada instancia decide lo mismo para todos, todos entregan la misma secuencia; por la validez, solo se entrega lo que alguien difundió, y por el acuerdo de la difusión confiable, todo mensaje pendiente termina por entrar en alguna instancia. <span class="math">\square</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>La consecuencia es la de siempre: por el resultado de Fischer, Lynch y Paterson (<i>Impossibility of Distributed Consensus with One Faulty Process</i>, FLP) del <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a>, el consenso no tiene solución determinista en un sistema asíncrono donde un nodo puede caerse; por la equivalencia, <b>la difusión de orden total tampoco</b>. Lo que existe en la práctica agrega <b>supuestos extra</b> (detectores de fallas, sincronía parcial, aleatoriedad) y por eso tiene tiempos de espera y elecciones de líder. La construcción de la demostración es, además, el esqueleto de un <b>registro replicado</b> (<i>replicated log</i>): una secuencia numerada de entradas que todos los nodos aplican igual. Paxos y Raft (<a href="08-consenso-y-paxos.html">capítulo 8</a> y <a href="09-raft.html">capítulo 9</a>) son maneras de construirlo, y los sistemas reales lo muestran todos los días: el protocolo de difusión atómica de ZooKeeper (Zab, <i>ZooKeeper Atomic Broadcast</i>) es una difusión de orden total, y cada partición de Kafka es un registro con un único orden y un líder que actúa de secuenciador. El orden total entre particiones no existe: ese es el precio de repartir.</p></div><div class="lab" id="04-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Tres órdenes de entrega lado a lado</h3></div><p class="hint">Cuatro mensajes con retardos al azar: <code>m1</code> y <code>m2</code> de <code>n1</code>, <code>m4</code> de <code>n3</code>, y <code>m3</code>, que <code>n2</code> difunde como respuesta a <code>m1</code>. Con los valores del texto, sin ningún protocolo se violan 1 par FIFO, 2 pares causales y 3 pares en orden total (la tarjeta de cada orden cuenta los suyos). Cambia el protocolo a «FIFO» y mira que desaparece el FIFO pero el causal no; pasa a «causal» y mira que desaparecen los dos pero el total no; con «total» desaparecen los tres. Aumenta el retardo máximo para empeorar el desorden, pulsa «Otra semilla» varias veces, y cambia el secuenciador de <code>n1</code> a <code>n3</code> con la semilla 3: el orden total entrega todos igual, pero rompe el FIFO.</p><style>
+[id="04-lab-1"] .c4l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:6px 0 4px}
+[id="04-lab-1"] .c4l1-rango{display:flex;align-items:center;gap:10px}
+[id="04-lab-1"] .c4l1-rango input{flex:1;min-width:0}
+[id="04-lab-1"] .c4l1-rango b{font:700 .9rem var(--f-mono);min-width:4.5em;text-align:right}
+[id="04-lab-1"] .c4l1-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
+[id="04-lab-1"] .c4l1-card{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);min-width:0;cursor:pointer;text-align:left;font:inherit;color:inherit}
+[id="04-lab-1"] .c4l1-card.sel{border-color:var(--accent);background:var(--accent-soft)}
+[id="04-lab-1"] .c4l1-card h4{margin:0;font:700 .86rem var(--f-display)}
+[id="04-lab-1"] .c4l1-card p{margin:2px 0 6px;font:500 .74rem var(--f-display);color:var(--muted)}
+[id="04-lab-1"] .c4l1-fila{display:flex;gap:6px;align-items:center;margin:2px 0;font:500 .8rem var(--f-mono)}
+[id="04-lab-1"] .c4l1-fila b{min-width:1.8em;font-family:var(--f-display)}
+[id="04-lab-1"] .c4l1-chip{padding:0 5px;border-radius:5px;border:1px solid var(--line);background:var(--paper);font-weight:600}
+[id="04-lab-1"] .c4l1-chip.mal{border-color:var(--warm);background:var(--warm-soft);color:var(--warm)}
+[id="04-lab-1"] .c4l1-ver{margin-top:6px;display:grid;gap:1px;font:600 .78rem var(--f-display)}
+[id="04-lab-1"] .c4l1-ver .ok{color:var(--good)}
+[id="04-lab-1"] .c4l1-ver .no{color:var(--warm)}
+[id="04-lab-1"] .c4l1-caja{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:6px}
+[id="04-lab-1"] .c4l1-caja svg{display:block;max-width:none;font-family:var(--f-display)}
+[id="04-lab-1"] .c4l1-linea{stroke:var(--muted);stroke-width:1.4}
+[id="04-lab-1"] .c4l1-nom{font:700 13px var(--f-display);fill:var(--ink);text-anchor:end}
+[id="04-lab-1"] .c4l1-dato{stroke:var(--c-red);stroke-width:1.4;fill:none}
+[id="04-lab-1"] .c4l1-ord{stroke:var(--muted);stroke-width:1.2;fill:none;stroke-dasharray:3 4}
+[id="04-lab-1"] .c4l1-espera{stroke:var(--accent);stroke-width:5;stroke-linecap:round;opacity:.55}
+[id="04-lab-1"] .c4l1-lleg{fill:var(--card);stroke:var(--c-red);stroke-width:1.5}
+[id="04-lab-1"] .c4l1-ent{fill:var(--c-red-s);stroke:var(--c-red);stroke-width:1.8}
+[id="04-lab-1"] .c4l1-ent.mal{fill:var(--warm-soft);stroke:var(--warm);stroke-width:2.2}
+[id="04-lab-1"] .c4l1-et{font:700 10px var(--f-display);fill:var(--ink);text-anchor:middle}
+[id="04-lab-1"] .c4l1-et.mal{fill:var(--warm)}
+[id="04-lab-1"] .c4l1-eje{font:500 10px var(--f-mono);fill:var(--muted);text-anchor:middle}
+[id="04-lab-1"] .c4l1-fl{fill:var(--c-red)}
+[id="04-lab-1"] .c4l1-fl.o{fill:var(--muted)}
+</style>
+<div class="opciones">
+  <label>Retardo máximo de un mensaje
+    <span class="c4l1-rango"><input type="range" id="c4l1-d" min="10" max="100" step="5" value="40" aria-label="Retardo máximo en milisegundos"><b id="c4l1-dv">40 ms</b></span>
+  </label>
+  <label>Secuenciador del orden total
+    <select id="c4l1-s"><option value="0" selected>n1</option><option value="1">n2</option><option value="2">n3</option></select>
+  </label>
+  <label>Ver el diagrama de
+    <select id="c4l1-p">
+      <option value="raw" selected>Sin orden (se entrega al llegar)</option>
+      <option value="fifo">Orden FIFO</option>
+      <option value="causal">Orden causal</option>
+      <option value="total">Orden total</option>
+    </select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Controles de la simulación">
+  <button type="button" class="primary" id="c4l1-otra">Otra semilla</button>
+  <button type="button" id="c4l1-rs">Volver a los valores del texto</button>
+  <span class="c4l1-rot" style="margin:0 0 0 auto;align-self:center">Semilla <b id="c4l1-sv">2</b></span>
+</div>
+<span class="c4l1-rot">Lo que entregó cada nodo a su aplicación, en orden (pulsa una tarjeta para ver su diagrama)</span>
+<div class="c4l1-cards" id="c4l1-cards"></div>
+<span class="c4l1-rot" id="c4l1-tit">Diagrama espacio-tiempo</span>
+<div class="c4l1-caja"><svg id="c4l1-svg" role="img" aria-label="Diagrama espacio-tiempo de tres nodos: envíos, llegadas y entregas de cuatro mensajes con el protocolo elegido"></svg></div>
+<div class="readout texto" id="c4l1-out" aria-live="polite"><span></span></div>
+<p class="hint">Los mensajes: <code>m1</code> y <code>m2</code> los difunde <code>n1</code> en t = 0 y t = 6 ms; <code>m3</code> es la respuesta de <code>n2</code> en cuanto entrega <code>m1</code>; <code>m4</code> lo difunde <code>n3</code> en t = 10 ms. Los retardos de cada mensaje a cada destino salen al azar (con la semilla) entre 1 ms y el máximo, y son los mismos para los cuatro protocolos: solo cambia cuándo entrega cada uno. Los retardos son exagerados a propósito (en un centro de datos serían de décimas de milisegundo) para que se vea el efecto. En el diagrama, el círculo hueco es la llegada del mensaje, el relleno es la entrega, y la barra gruesa es el tiempo que el protocolo lo retuvo.</p></div></section>
+<section><h2>Protocolos de rumor (<i>gossip</i>): difundir en O(log n) rondas</h2><div class="prose"><p>La difusión confiable con reenvíos a todos cuesta <span class="math">n^2</span> mensajes y exige que el emisor conozca a todos. En un clúster de miles de nodos, donde la lista de miembros cambia y los nodos se caen, eso no escala. Los <b>protocolos de rumor</b> (<i>gossip protocols</i>, también llamados <b>epidémicos</b>) hacen lo que hace un chisme en una oficina: cada vez que dos personas se encuentran, se cuentan lo que saben.</p></div><div class="analogia"><b>Imagínalo así</b><p>Una persona se entera de una noticia a las 9:00 y se la cuenta a un compañero al azar. A las 9:10, esos dos se la cuentan a uno cada uno: son cuatro. A las 9:20, ocho. Cada ronda <b>duplica</b> a los que saben, mientras queden muchos por enterarse: son <span class="math">2^r</span> después de <span class="math">r</span> rondas, y con mil personas bastan unas 10 para llegar a una buena parte. Hacia el final la cosa se enlentece, porque cada vez es más probable que el que sabe le cuente a alguien que ya lo sabía.</p></div><div class="prose"><p>El protocolo básico, de Demers y otros (1987, para mantener réplicas de una base de datos), funciona en <b>rondas</b>. Hay tres variantes según quién inicia el intercambio, que se ven en el laboratorio:</p><ul><li><b>Empujar</b> (<i>push</i>): cada nodo que conoce el rumor elige al azar a <span class="math">f</span> nodos (el <i>fanout</i>) y se lo cuenta.</li><li><b>Jalar</b> (<i>pull</i>): cada nodo que <b>no</b> lo conoce elige a <span class="math">f</span> nodos y les pregunta si saben algo nuevo.</li><li><b>Los dos</b> (<i>push-pull</i>): quien inicia el intercambio manda lo que sabe y recibe lo que le falta.</li></ul><p>Empujar es rápido al principio y se enlentece al final (los pocos que no saben casi nunca son elegidos); jalar es lento al principio (casi nadie sabe, y se pregunta en vano) y rapidísimo al final (casi todos saben, y quien pregunta acierta). Los dos juntos aprovechan lo mejor de cada fase.</p></div><figure class="fig fig-comparacion" id="04-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:760px" role="img" aria-label="Difusión por rumor. Izquierda: ocho nodos en círculo y tres rondas ideales de empujar con un vecino por ronda: el número de nodos informados se duplica en cada ronda, de 1 a 2, a 4 y a 8. Derecha: curva del promedio de 2.000 simulaciones con 100 nodos y empujar, con 1, 2 y 3 vecinos por ronda; son curvas en forma de S: crecen casi exponencialmente al principio y se aplanan al final porque cuesta encontrar a los pocos que faltan. Con 1 vecino se necesitan unas 12 rondas; con 3, unas 6." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c4d5-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c4d5-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c4d5-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c4d5-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c4d5-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c4d5-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c4d5-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">RUMOR: CADA RONDA DUPLICA A LOS QUE SABEN (AL PRINCIPIO)</text>
+<text x="80" y="68" class="t t-xs t-b" text-anchor="middle">ronda 0: 1 sabe</text>
+<line x1="83.4" y1="96.3" x2="105.5" y2="149.5" class="ln s-red" marker-end="url(#c4d5-red)"/>
+<circle cx="80.0" cy="88.0" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="109.7" cy="100.3" r="8" class="c-red"/>
+<circle cx="122.0" cy="130.0" r="8" class="c-red"/>
+<circle cx="109.7" cy="159.7" r="8" class="c-red"/>
+<circle cx="80.0" cy="172.0" r="8" class="c-red"/>
+<circle cx="50.3" cy="159.7" r="8" class="c-red"/>
+<circle cx="38.0" cy="130.0" r="8" class="c-red"/>
+<circle cx="50.3" cy="100.3" r="8" class="c-red"/>
+<text x="220" y="68" class="t t-xs t-b" text-anchor="middle">ronda 1: 2 saben</text>
+<line x1="216.6" y1="96.3" x2="194.5" y2="149.5" class="ln s-red" marker-end="url(#c4d5-red)"/>
+<line x1="241.4" y1="156.3" x2="188.2" y2="134.2" class="ln s-red" marker-end="url(#c4d5-red)"/>
+<circle cx="220.0" cy="88.0" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="249.7" cy="100.3" r="8" class="c-red"/>
+<circle cx="262.0" cy="130.0" r="8" class="c-red"/>
+<circle cx="249.7" cy="159.7" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="220.0" cy="172.0" r="8" class="c-red"/>
+<circle cx="190.3" cy="159.7" r="8" class="c-red"/>
+<circle cx="178.0" cy="130.0" r="8" class="c-red"/>
+<circle cx="190.3" cy="100.3" r="8" class="c-red"/>
+<text x="360" y="68" class="t t-xs t-b" text-anchor="middle">ronda 2: 4 saben</text>
+<line x1="368.3" y1="91.4" x2="379.5" y2="96.1" class="ln s-red" marker-end="url(#c4d5-red)"/>
+<line x1="383.3" y1="153.3" x2="338.1" y2="108.1" class="ln s-red" marker-end="url(#c4d5-red)"/>
+<line x1="338.6" y1="156.3" x2="391.8" y2="134.2" class="ln s-red" marker-end="url(#c4d5-red)"/>
+<line x1="324.4" y1="136.4" x2="352.2" y2="164.2" class="ln s-red" marker-end="url(#c4d5-red)"/>
+<circle cx="360.0" cy="88.0" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="389.7" cy="100.3" r="8" class="c-red"/>
+<circle cx="402.0" cy="130.0" r="8" class="c-red"/>
+<circle cx="389.7" cy="159.7" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="360.0" cy="172.0" r="8" class="c-red"/>
+<circle cx="330.3" cy="159.7" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="318.0" cy="130.0" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="330.3" cy="100.3" r="8" class="c-red"/>
+<text x="220" y="213" class="t t-xs t-b" text-anchor="middle">ronda 3: los 8 saben</text>
+<circle cx="220.0" cy="233.0" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="249.7" cy="245.3" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="262.0" cy="275.0" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="249.7" cy="304.7" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="220.0" cy="317.0" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="190.3" cy="304.7" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="178.0" cy="275.0" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<circle cx="190.3" cy="245.3" r="8" class="c-red" style="fill:var(--accent);stroke:var(--accent)"/>
+<text x="30" y="350" class="t t-xs t-m" text-anchor="start">Cada nodo que sabe elige un vecino al azar por ronda.</text>
+<text x="30" y="364" class="t t-xs t-m" text-anchor="start">Aquí todas las elecciones caen en nodos nuevos (caso ideal).</text>
+<line x1="520" y1="300.0" x2="860" y2="300.0" class="ln" style="stroke:var(--line)"/>
+<text x="514" y="304.0" class="t t-xs t-m" text-anchor="end">0</text>
+<line x1="520" y1="247.5" x2="860" y2="247.5" class="ln" style="stroke:var(--line)"/>
+<text x="514" y="251.5" class="t t-xs t-m" text-anchor="end">25</text>
+<line x1="520" y1="195.0" x2="860" y2="195.0" class="ln" style="stroke:var(--line)"/>
+<text x="514" y="199.0" class="t t-xs t-m" text-anchor="end">50</text>
+<line x1="520" y1="142.5" x2="860" y2="142.5" class="ln" style="stroke:var(--line)"/>
+<text x="514" y="146.5" class="t t-xs t-m" text-anchor="end">75</text>
+<line x1="520" y1="90.0" x2="860" y2="90.0" class="ln" style="stroke:var(--line)"/>
+<text x="514" y="94.0" class="t t-xs t-m" text-anchor="end">100</text>
+<text x="520.0" y="316" class="t t-xs t-m" text-anchor="middle">0</text>
+<text x="568.5714285714286" y="316" class="t t-xs t-m" text-anchor="middle">2</text>
+<text x="617.1428571428571" y="316" class="t t-xs t-m" text-anchor="middle">4</text>
+<text x="665.7142857142857" y="316" class="t t-xs t-m" text-anchor="middle">6</text>
+<text x="714.2857142857142" y="316" class="t t-xs t-m" text-anchor="middle">8</text>
+<text x="762.8571428571429" y="316" class="t t-xs t-m" text-anchor="middle">10</text>
+<text x="811.4285714285713" y="316" class="t t-xs t-m" text-anchor="middle">12</text>
+<text x="860.0" y="316" class="t t-xs t-m" text-anchor="middle">14</text>
+<line x1="520" y1="300" x2="860" y2="300" class="ln"/>
+<line x1="520" y1="300" x2="520" y2="84" class="ln"/>
+<text x="690.0" y="334" class="t t-s t-b" text-anchor="middle">ronda</text>
+<text x="520" y="76" class="t t-s t-b" text-anchor="start">nodos que lo saben (de 100)</text>
+<polyline points="520.0,297.9 544.3,295.8 568.6,291.6 592.9,283.6 617.1,269.1 641.4,244.3 665.7,208.0 690.0,165.8 714.3,129.7 738.6,107.6 762.9,97.1 787.1,92.7 811.4,91.1 835.7,90.4 860.0,90.0" class="ln s-red" style="stroke-width:2.6"/>
+<text x="856.0" y="98.0" class="t t-xs t-b" text-anchor="end">f = 1</text>
+<polyline points="520.0,297.9 544.3,293.7 568.6,281.5 592.9,250.2 617.1,189.3 641.4,124.2 665.7,96.3 690.0,91.1 714.3,90.2 738.6,90.0" class="ln s-apl" style="stroke-width:2.6"/>
+<text x="744.5714285714286" y="84.0" class="t t-xs t-b" text-anchor="start">f = 2</text>
+<polyline points="520.0,297.9 544.3,291.6 568.6,268.3 592.9,201.9 617.1,117.1 641.4,91.9 665.7,90.0" class="ln s-tra" style="stroke-width:2.6"/>
+<text x="671.7142857142857" y="84.0" class="t t-xs t-b" text-anchor="start">f = 3</text>
+<text x="856" y="205.5" class="t t-xs t-b" text-anchor="end">f = 1: unas 12 rondas</text>
+<text x="856" y="230.7" class="t t-xs t-b" text-anchor="end">f = 3: unas 6 rondas</text>
+</svg></div><figcaption><b>Rumor: cada ronda duplica a los que saben, al principio.</b> Izquierda: ocho nodos en la ronda 0 (uno sabe) hasta la ronda 3 (los ocho saben), en el caso ideal en que cada elección cae en un nodo nuevo. Derecha: nodos que lo saben, de 100, en cada ronda, con <span class="math">f = 1</span> (unas 12 rondas), <span class="math">f = 2</span> (unas 7) y <span class="math">f = 3</span> (unas 6); son promedios de la simulación y tienen forma de S: lenta, rápida y lenta otra vez.</figcaption></figure><div class="prose"><p>¿Cuántas rondas hacen falta? Con empujar y <span class="math">f = 1</span>, la fase de duplicación toma unas <span class="math">\log_2 n</span> rondas hasta que lo sabe una fracción grande de los nodos, y hay una cola de unas <span class="math">\ln n</span> rondas hasta que se entera el último. Pittel (1987) demostró que, con <span class="math">n</span> grande, el número de rondas hasta que todos saben es <span class="math">\log_2 n + \ln n + O(1)</span>. Para <span class="math">n = 100</span> eso es <span class="math">6{,}6 + 4{,}6 \approx 11</span> más una constante, y la simulación da 12,3 en promedio. Cada vez que se multiplica <span class="math">n</span> por 10 se agregan unas 5,7 rondas, no 10 veces más:</p><div class="tbl"><table><thead><tr><th>nodos <span class="math">n</span></th><th>10</th><th>100</th><th>1.000</th><th>10.000</th></tr></thead><tbody><tr><td>rondas (empujar, <span class="math">f = 1</span>)</td><td>6,0</td><td>12,3</td><td>18,0</td><td>23,7</td></tr></tbody></table></div><p>Esa es la propiedad que justifica el método: el tiempo crece como <span class="math">\log n</span>, y el trabajo de cada nodo por ronda es constante (habla con <span class="math">f</span> nodos), sin importar cuántos haya. Para <span class="math">n = 100</span> y empujar, con <span class="math">f = 1</span> son 12,3 rondas en promedio; con <span class="math">f = 2</span>, 7,4; con <span class="math">f = 3</span>, 5,6; con <span class="math">f = 5</span>, 4,15. Aumentar <span class="math">f</span> rinde cada vez menos (pasar de 3 a 5 ahorra una ronda y media, pero sube el tráfico en dos tercios). Jalar con <span class="math">f = 1</span> toma 9,8 rondas, y los dos juntos, 6,5. Las cifras son promedios de 2.000 simulaciones; el laboratorio muestra una corrida y el promedio de 300.</p><p>No hay certeza, hay probabilidad: tras muchas rondas todavía puede faltar alguien, con una probabilidad cada vez más baja. Los protocolos de rumor no prometen «todos lo sabrán en <span class="math">r</span> rondas» sino «<b>la probabilidad de que alguien no lo sepa baja exponencialmente con las rondas</b>», y se usan donde eso basta. A cambio, no hay coordinador, toleran caídas de nodos y de mensajes (hay muchos otros caminos) y la carga se reparte pareja. La <a href="https://aaramirez.github.io/matematicas-discretas/14-probabilidad-discreta.html" target="_blank" rel="noopener">probabilidad discreta</a> explica de dónde salen esas curvas.</p></div><div class="lab" id="04-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Rumor en una red de cien nodos</h3></div><p class="hint">Con los valores del texto (empujar, un vecino por ronda, semilla 1), el rumor llega a los cien nodos en 11 rondas, y la curva tiene forma de S. Pulsa «Siguiente ronda» para ver quién se entera en cada una. Sube los vecinos por ronda a 3 y mira cómo la curva se empina y las rondas bajan a 6. Cambia a «Jalar» y observa que arranca lento y termina rápido, y a «Los dos». Pulsa «Otra semilla» varias veces: el número de rondas cambia un poco de una corrida a otra, pero la curva mantiene su forma.</p><style>
+[id="04-lab-2"] .c4l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:6px 0 4px}
+[id="04-lab-2"] .c4l2-par{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px;align-items:start}
+[id="04-lab-2"] .c4l2-caja{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:6px;overflow-x:auto}
+[id="04-lab-2"] .c4l2-caja svg{display:block;width:100%;height:auto;font-family:var(--f-display)}
+[id="04-lab-2"] .c4l2-nodo{fill:var(--card);stroke:var(--muted);stroke-width:1.2}
+[id="04-lab-2"] .c4l2-nodo.sabe{fill:var(--accent);stroke:var(--accent)}
+[id="04-lab-2"] .c4l2-nodo.nuevo{fill:var(--warm);stroke:var(--warm)}
+[id="04-lab-2"] .c4l2-ini{fill:none;stroke:var(--ink);stroke-width:2}
+[id="04-lab-2"] .c4l2-eje{stroke:var(--muted);stroke-width:1.2}
+[id="04-lab-2"] .c4l2-rej{stroke:var(--line);stroke-width:1}
+[id="04-lab-2"] .c4l2-tx{font:500 10px var(--f-mono);fill:var(--muted)}
+[id="04-lab-2"] .c4l2-tt{font:700 11px var(--f-display);fill:var(--ink)}
+[id="04-lab-2"] .c4l2-corr{stroke:var(--accent);stroke-width:2.6;fill:none}
+[id="04-lab-2"] .c4l2-media{stroke:var(--muted);stroke-width:2;fill:none;stroke-dasharray:6 5}
+[id="04-lab-2"] .c4l2-pt{fill:var(--accent)}
+[id="04-lab-2"] .c4l2-ley{display:flex;flex-wrap:wrap;gap:4px 14px;font:500 .78rem var(--f-display);color:var(--muted);margin-top:4px}
+[id="04-lab-2"] .c4l2-ley i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:4px;vertical-align:-1px;border:1.5px solid var(--muted);background:var(--card)}
+[id="04-lab-2"] .c4l2-ley i.s{background:var(--accent);border-color:var(--accent)}
+[id="04-lab-2"] .c4l2-ley i.n{background:var(--warm);border-color:var(--warm)}
+</style>
+<div class="opciones">
+  <label>Quién habla con quién
+    <select id="c4l2-m">
+      <option value="push" selected>Empujar (push)</option>
+      <option value="pull">Jalar (pull)</option>
+      <option value="pushpull">Los dos (push-pull)</option>
+    </select>
+  </label>
+  <label>Vecinos al azar por ronda
+    <select id="c4l2-f"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Controles de la simulación">
+  <button type="button" class="primary" id="c4l2-sig">Siguiente ronda</button>
+  <button type="button" id="c4l2-fin">Correr hasta el final</button>
+  <button type="button" id="c4l2-otra">Otra semilla</button>
+  <button type="button" id="c4l2-rs">Volver a los valores del texto</button>
+</div>
+<div class="c4l2-par">
+  <div><span class="c4l2-rot">Los 100 nodos (el del borde negro fue el primero en enterarse)</span>
+    <div class="c4l2-caja"><svg id="c4l2-red" viewBox="0 0 280 280" role="img" aria-label="Cuadrícula de cien nodos coloreados según si ya conocen el rumor"></svg></div>
+    <div class="c4l2-ley"><span><i></i>no sabe</span><span><i class="n"></i>se enteró en esta ronda</span><span><i class="s"></i>ya sabía</span></div>
+  </div>
+  <div><span class="c4l2-rot">Cuántos saben el rumor, ronda a ronda</span>
+    <div class="c4l2-caja"><svg id="c4l2-curva" viewBox="0 0 400 280" role="img" aria-label="Curva del número de nodos que conocen el rumor en cada ronda, comparada con el promedio de 300 corridas"></svg></div>
+    <div class="c4l2-ley"><span><i class="s"></i>esta corrida (semilla <b id="c4l2-sv">1</b>)</span><span>- - promedio de 300 corridas</span></div>
+  </div>
+</div>
+<div class="readout texto" id="c4l2-out" aria-live="polite"><span></span></div>
+<p class="hint">Cada ronda, todos los nodos eligen al azar <em>f</em> otros nodos distintos de sí mismos. En «empujar», un nodo que ya sabe el rumor se lo cuenta a los elegidos; en «jalar», un nodo que no sabe le pregunta a los elegidos y se entera si alguno sabe; en «los dos», pasa lo uno y lo otro. Todos actúan con lo que sabían al empezar la ronda. Con la semilla del texto (1) y los valores por omisión, el rumor llega a los 100 nodos en la ronda 11.</p></div><div class="prose"><p>Los protocolos de rumor se usan, sobre todo, para tres tareas: <b>difundir</b> datos que cambian poco (configuración, versiones), <b>calcular agregados</b> (promedios, máximos) y <b>mantener la lista de miembros</b> del clúster. En Cassandra, cada nodo ejecuta cada segundo una ronda de rumor: actualiza su propio latido y lo intercambia con otros nodos (elegidos al azar, y también con algunos que sirven de punto de encuentro y de recuperación de los caídos), y así el estado de todo el clúster, quién está vivo y qué rango de claves tiene cada uno, se difunde sin ningún servidor central. SWIM (<i>Scalable Weakly-consistent Infection-style process group Membership</i>; Das, Gupta y Motivala, 2002) es otro caso: combina la detección de fallas, con sondas a nodos al azar, con la difusión de los cambios de membresía <b>pegados a esos mismos mensajes</b> de sonda, y está detrás de <i>Serf</i> y <i>Consul</i>, de HashiCorp. Que un nodo se declare «caído» en estos sistemas es una conclusión de grupo con un detector imperfecto: se vuelve a ver en el <a href="08-consenso-y-paxos.html">capítulo 8</a>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Difunde un rumor entre 20 nodos reales por la red local</h3></div><p>Vas a ejecutar 20 nodos en un solo programa, cada uno con su propio puerto UDP (<i>User Datagram Protocol</i>, protocolo de datagramas de usuario: envía mensajes sueltos sin garantía de entrega) en <code>localhost</code> (del 47000 al 47019). El nodo 0 conoce el rumor; en cada ronda, cada nodo que lo sabe se lo envía por UDP a <span class="math">f</span> nodos al azar. Usa la carpeta <code>distribuidos</code> con su entorno virtual. Guarda este programa como <code>gossip.py</code>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">import random</span>
+<span class="ln">import sys</span>
+<span class="ln"></span>
+<span class="ln">N = 20            # nodos</span>
+<span class="ln">F = int(sys.argv[1]) if len(sys.argv) &gt; 1 else 1      # vecinos que elige cada nodo por ronda</span>
+<span class="ln">RONDA = 0.1       # segundos por ronda (una ronda de verdad serían unos segundos)</span>
+<span class="ln">PUERTO0 = 47000</span>
+<span class="ln">random.seed(1)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Nodo(asyncio.DatagramProtocol):</span>
+<span class="ln">    def __init__(self, i, estado):</span>
+<span class="ln">        self.i = i</span>
+<span class="ln">        self.estado = estado</span>
+<span class="ln">        self.sabe = False</span>
+<span class="ln">        self.transporte = None</span>
+<span class="ln"></span>
+<span class="ln">    def connection_made(self, transporte):</span>
+<span class="ln">        self.transporte = transporte</span>
+<span class="ln"></span>
+<span class="ln">    def datagram_received(self, datos, direccion):</span>
+<span class="ln">        if datos == b"rumor" and not self.sabe:</span>
+<span class="ln">            self.sabe = True</span>
+<span class="ln">            self.estado["sabe_en"][self.i] = self.estado["ronda"]</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def main():</span>
+<span class="ln">    bucle = asyncio.get_running_loop()</span>
+<span class="ln">    estado = {"ronda": 0, "sabe_en": {}}</span>
+<span class="ln">    nodos = []</span>
+<span class="ln">    for i in range(N):</span>
+<span class="ln">        _, nodo = await bucle.create_datagram_endpoint(</span>
+<span class="ln">            lambda i=i: Nodo(i, estado), local_addr=("127.0.0.1", PUERTO0 + i))</span>
+<span class="ln">        nodos.append(nodo)</span>
+<span class="ln">    nodos[0].sabe = True                    # el nodo 0 conoce el rumor</span>
+<span class="ln">    estado["sabe_en"][0] = 0</span>
+<span class="ln">    print(f"{N} nodos en UDP, {F} vecino(s) por ronda. El nodo 0 conoce el rumor.")</span>
+<span class="ln">    ronda = 0</span>
+<span class="ln">    while sum(n.sabe for n in nodos) &lt; N and ronda &lt; 60:</span>
+<span class="ln">        ronda += 1</span>
+<span class="ln">        estado["ronda"] = ronda</span>
+<span class="ln">        for n in nodos:</span>
+<span class="ln">            if n.sabe:</span>
+<span class="ln">                for j in random.sample([k for k in range(N) if k != n.i], F):</span>
+<span class="ln">                    n.transporte.sendto(b"rumor", ("127.0.0.1", PUERTO0 + j))</span>
+<span class="ln">        await asyncio.sleep(RONDA)</span>
+<span class="ln">        print(f"ronda {ronda:2d}: {sum(n.sabe for n in nodos):2d} de {N} conocen el rumor")</span>
+<span class="ln">    for n in nodos:</span>
+<span class="ln">        n.transporte.close()</span>
+<span class="ln">    print(f"todos lo supieron en {ronda} rondas (log2({N}) = 4,3)")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">asyncio.run(main())</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 54 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python gossip.py 1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python gossip.py 3</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 gossip.py 1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 gossip.py 3</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> con <span class="math">f = 1</span>, la cuenta casi se duplica cada ronda (2, 4, 8, 12, 17, 18, 20) y todos lo saben en unas 7 rondas; con <span class="math">f = 3</span>, bastan unas 4. Con 20 nodos, <span class="math">\log_2 20 \approx 4{,}3</span>: el número de rondas se parece a ese logaritmo más una cola, no a 20. El número exacto de rondas cambia un poco de una corrida a otra. Cambia <code>N</code> a 200 y verás que las rondas crecen muy poco.</p></div></section>
+<section><h2>La instantánea de Chandy y Lamport (1985): un estado global consistente sin detener el sistema</h2><div class="prose"><p>A veces hace falta saber <b>cómo está todo el sistema en un momento</b>: para guardar un punto de recuperación, para detectar un interbloqueo repartido en varios nodos, para saber si un cálculo terminó. No se puede pedir a todos los nodos «dime tu estado ahora»: sus relojes no coinciden, y los mensajes en camino no están en ningún nodo.</p><p>El ejemplo de los puntos de fidelidad lo muestra. Cecilia Salazar tiene en <code>n1</code> 259 puntos (la clave <code>puntos:15</code>) y Simón Ríos tiene en <code>n2</code> 354 (<code>puntos:2</code>). Simón traspasa 100 puntos a Cecilia: <code>n2</code> resta 100 (queda en 254) y envía un mensaje «+100» a <code>n1</code>, que lo recibe y suma (queda en 359). El total del sistema debe ser <b>613</b>, antes, durante y después. Pero si una foto toma el saldo de <code>n1</code> después de recibir (359) y el de <code>n2</code> antes de enviar (354), suma 713: cien puntos de la nada. Si toma el de <code>n1</code> antes de recibir (259) y el de <code>n2</code> después de enviar (254), suma 513: cien puntos perdidos, porque iban por el cable.</p></div><figure class="fig fig-flujo" id="04-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="Cortes consistentes e inconsistentes. n1 guarda los puntos de Cecilia (259) y n2 los de Simón (354). n2 resta 100 y envía un mensaje de +100 a n1, que lo recibe y suma. El corte 1 pasa por n2 antes del envío y por n1 después de la recepción: incluye una recepción sin su envío, es inconsistente, y suma 359 más 354, 713 puntos, 100 de la nada. El corte 2 pasa por los dos antes: 259 más 354, 613. El corte 3 pasa por n2 después del envío y por n1 antes de la recepción: 259 en n1, 254 en n2 y el mensaje de 100 en el canal, 613 también; es consistente porque el mensaje en tránsito se cuenta aparte." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c4d6-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c4d6-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c4d6-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c4d6-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c4d6-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c4d6-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c4d6-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CORTES DE LA EJECUCIÓN: CUÁLES DAN UNA FOTO CONSISTENTE</text>
+<text x="68" y="144" class="t t-b" text-anchor="end">n1</text>
+<line x1="80" y1="140" x2="620" y2="140" class="ln"/>
+<text x="68" y="274" class="t t-b" text-anchor="end">n2</text>
+<line x1="80" y1="270" x2="620" y2="270" class="ln"/>
+<text x="80" y="122" class="t t-xs t-m" text-anchor="start">puntos:15 = 259</text>
+<text x="80" y="296" class="t t-xs t-m" text-anchor="start">puntos:2 = 354</text>
+<circle cx="270" cy="270" r="7" class="c-apl"/>
+<text x="290" y="294" class="t t-xs t-b" text-anchor="middle">resta 100 y envía T</text>
+<text x="290" y="307" class="t t-xs t-mono" text-anchor="middle">354 → 254</text>
+<circle cx="480" cy="140" r="7" class="c-red"/>
+<text x="480" y="126" class="t t-xs t-b" text-anchor="middle">recibe T y suma</text>
+<text x="480" y="112" class="t t-xs t-mono" text-anchor="middle">259 → 359</text>
+<line x1="274" y1="264" x2="476" y2="148" class="ln s-apl" marker-end="url(#c4d6-apl)"/>
+<text x="366" y="186" class="t t-xs t-b t-m" text-anchor="middle" transform="rotate(-30 366 186)">T = +100</text>
+<line x1="610" y1="122" x2="200" y2="270" class="ln ln-d s-warm" style="stroke-width:2.4"/>
+<circle cx="610" cy="122" r="11" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="610" y="126" class="t t-xs t-b" text-anchor="middle">1</text>
+<line x1="190" y1="102" x2="190" y2="310" class="ln ln-d s-enl" style="stroke-width:2.4"/>
+<circle cx="190" cy="102" r="11" class="c-red" style="fill:var(--c-enl-s);stroke:var(--c-enl);stroke-width:2"/>
+<text x="190" y="106" class="t t-xs t-b" text-anchor="middle">2</text>
+<line x1="400" y1="102" x2="400" y2="310" class="ln ln-d s-enl" style="stroke-width:2.4"/>
+<circle cx="400" cy="102" r="11" class="c-red" style="fill:var(--c-enl-s);stroke:var(--c-enl);stroke-width:2"/>
+<text x="400" y="106" class="t t-xs t-b" text-anchor="middle">3</text>
+<rect x="650" y="50" width="235" height="100" rx="8" class="caja" style="stroke:var(--warm);stroke-width:1.6"/>
+<text x="767" y="70" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">① inconsistente</text>
+<text x="767" y="88" class="t t-xs" text-anchor="middle">n1 ya recibió T y n2 aún no la</text>
+<text x="767" y="101" class="t t-xs" text-anchor="middle">envió: 359 + 354 = 713.</text>
+<text x="767" y="114" class="t t-xs" text-anchor="middle">Una recepción sin su envío:</text>
+<text x="767" y="127" class="t t-xs" text-anchor="middle">100 puntos de la nada.</text>
+<rect x="650" y="162" width="235" height="76" rx="8" class="caja" style="stroke:var(--c-enl);stroke-width:1.6"/>
+<text x="767" y="182" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">② consistente</text>
+<text x="767" y="200" class="t t-xs" text-anchor="middle">Los dos antes del traspaso:</text>
+<text x="767" y="213" class="t t-xs" text-anchor="middle">259 + 354 = 613.</text>
+<rect x="650" y="250" width="235" height="100" rx="8" class="caja" style="stroke:var(--c-enl);stroke-width:1.6"/>
+<text x="767" y="270" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">③ consistente, con T en tránsito</text>
+<text x="767" y="288" class="t t-xs" text-anchor="middle">n1 = 259, n2 = 254 y el canal</text>
+<text x="767" y="301" class="t t-xs" text-anchor="middle">de n2 a n1 lleva T (+100):</text>
+<text x="767" y="314" class="t t-xs" text-anchor="middle">259 + 254 + 100 = 613.</text>
+<text x="340" y="372" class="t t-xs" text-anchor="middle">Corte consistente: si una recepción está dentro, su envío también. Los mensajes enviados y no recibidos</text>
+<text x="340" y="386" class="t t-xs" text-anchor="middle">(en el canal) forman parte del estado global.</text>
+</svg></div><figcaption><b>Tres cortes de la misma ejecución.</b> <code>n2</code> resta 100 y envía el mensaje <code>T</code>; <code>n1</code> lo recibe y suma. El corte 1 pasa por <code>n2</code> antes del envío y por <code>n1</code> después de la recepción: incluye una recepción sin su envío, y suma 713. El corte 2 pasa por los dos antes del traspaso: 259 + 354 = 613. El corte 3 pasa por <code>n2</code> después del envío y por <code>n1</code> antes de la recepción: 259 + 254, y el mensaje de 100 que viaja por el canal, que se cuenta aparte: 613.</figcaption></figure><div class="enunciado enunciado-definicion" id="c4-corte"><p class="enunciado-t"><b>Definición 4.5</b> <span class="nombre">(corte consistente)</span></p><p>Un <b>corte</b> (<i>cut</i>) elige, en cada nodo, un punto de su historia. Es <b>consistente</b> (<i>consistent cut</i>) si, para cada mensaje cuya recepción queda dentro del corte, su envío también queda dentro. El <b>estado global</b> de un corte es el estado de cada nodo en su punto, más los mensajes <b>en tránsito</b>: los enviados dentro del corte y recibidos fuera.</p></div><div class="prose"><p>Chandy y Lamport (1985) dieron un algoritmo para obtener un corte consistente <b>mientras el sistema sigue trabajando</b>, sin relojes y sin pausar a nadie. Necesita <b>canales FIFO</b> y sin pérdidas entre cada par de nodos, y usa un mensaje especial, el <b>marcador</b> (<i>marker</i>):</p><ol class="steps"><li><span><b>El iniciador</b> (cualquier nodo) registra su estado local, envía un marcador por cada uno de sus canales de salida y empieza a <b>registrar</b> los mensajes que lleguen por cada canal de entrada.</span></li><li><span><b>Un nodo que recibe un marcador por un canal</b> por primera vez: registra su estado local, anota que el estado de <b>ese canal</b> es vacío, envía un marcador por cada uno de sus canales de salida y empieza a registrar los mensajes que lleguen por los demás canales de entrada.</span></li><li><span><b>Un nodo que recibe un marcador por un canal</b> cuando ya había registrado su estado: el estado de ese canal es la secuencia de mensajes que llegaron por él desde que el nodo registró su estado hasta este marcador.</span></li><li><span>El nodo termina cuando recibió un marcador por todos sus canales de entrada. La instantánea es el conjunto de los estados registrados de los nodos y de los canales.</span></li></ol></div><figure class="fig fig-flujo" id="04-diagrama-7"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:760px" role="img" aria-label="La instantánea de Chandy y Lamport en el ejemplo de los puntos. n2 resta 100 y envía el mensaje T a n1 (254 en n2). n1 decide empezar la instantánea: registra su estado, 259, y envía un marcador por su canal a n2, y empieza a registrar lo que llegue por el canal de n2. El marcador llega a n2, que no había registrado: registra 254, dice que el canal de n1 a n2 está vacío y envía su propio marcador. Entonces T llega a n1: como n1 está registrando ese canal, lo anota. Por último llega el marcador de n2 y n1 termina. La instantánea es n1 igual a 259, n2 igual a 254 y el canal de n2 a n1 con T de más 100: suma 613." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c4d7-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c4d7-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c4d7-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c4d7-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c4d7-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c4d7-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c4d7-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CHANDY Y LAMPORT: LA INSTANTÁNEA CON MARCADORES, PASO A PASO</text>
+<text x="68" y="124" class="t t-b" text-anchor="end">n1</text>
+<line x1="80" y1="120" x2="620" y2="120" class="ln"/>
+<text x="68" y="274" class="t t-b" text-anchor="end">n2</text>
+<line x1="80" y1="270" x2="620" y2="270" class="ln"/>
+<circle cx="140" cy="270" r="7" class="c-apl"/>
+<text x="140" y="294" class="t t-xs t-b" text-anchor="middle">① resta 100,</text>
+<text x="140" y="307" class="t t-xs t-b" text-anchor="middle">envía T (254)</text>
+<circle cx="230" cy="120" r="8" class="c-red" style="fill:var(--accent-soft);stroke:var(--accent);stroke-width:2.4"/>
+<text x="215" y="104" class="t t-xs t-b" text-anchor="middle">② n1 registra su estado</text>
+<text x="215" y="116" class="t t-xs t-b" text-anchor="middle">= 259 y envía marcador</text>
+<circle cx="385" cy="270" r="8" class="c-apl" style="fill:var(--accent-soft);stroke:var(--accent);stroke-width:2.4"/>
+<text x="385" y="294" class="t t-xs t-b" text-anchor="middle">③ n2 recibe el marcador:</text>
+<text x="385" y="307" class="t t-xs t-b" text-anchor="middle">registra 254, canal n1→n2 = vacío</text>
+<text x="385" y="320" class="t t-xs t-b" text-anchor="middle">y envía su marcador</text>
+<circle cx="450" cy="120" r="7" class="c-red"/>
+<text x="450" y="142" class="t t-xs t-b" text-anchor="middle">④ recibe T:</text>
+<text x="450" y="155" class="t t-xs t-b" text-anchor="middle">la anota en el canal</text>
+<text x="450" y="168" class="t t-xs t-m" text-anchor="middle">(su saldo pasa a 359)</text>
+<circle cx="560" cy="120" r="8" class="c-red" style="fill:var(--accent-soft);stroke:var(--accent);stroke-width:2.4"/>
+<text x="560" y="106" class="t t-xs t-b" text-anchor="middle">⑤ recibe el marcador</text>
+<text x="610" y="142" class="t t-xs t-b" text-anchor="middle">termina</text>
+<line x1="144" y1="264" x2="446" y2="127" class="ln s-apl" marker-end="url(#c4d7-apl)"/>
+<text x="300" y="215" class="t t-xs t-b t-m" text-anchor="middle" transform="rotate(-27 300 215)">T = +100</text>
+<line x1="234" y1="128" x2="381" y2="261" class="ln ln-d s-warm" style="stroke-width:2" marker-end="url(#c4d7-warm)"/>
+<text x="352" y="205" class="t t-xs t-b" text-anchor="middle" style="fill:var(--warm)" transform="rotate(49 352 205)">marcador</text>
+<line x1="389" y1="261" x2="556" y2="129" class="ln ln-d s-warm" style="stroke-width:2" marker-end="url(#c4d7-warm)"/>
+<text x="500" y="235" class="t t-xs t-b" text-anchor="middle" style="fill:var(--warm)" transform="rotate(-46 500 235)">marcador</text>
+<rect x="640" y="50" width="245" height="160" rx="8" class="caja" style="stroke:var(--c-enl);stroke-width:1.6"/>
+<text x="762" y="70" class="t t-s t-b" text-anchor="middle" style="fill:var(--good)">La instantánea registrada</text>
+<text x="762" y="90" class="t t-xs t-mono" text-anchor="middle">estado de n1:        259</text>
+<text x="762" y="105" class="t t-xs t-mono" text-anchor="middle">estado de n2:        254</text>
+<text x="762" y="120" class="t t-xs t-mono" text-anchor="middle">canal n2 → n1:     T (+100)</text>
+<text x="762" y="135" class="t t-xs t-mono" text-anchor="middle">canal n1 → n2:     vacío</text>
+<text x="762" y="150" class="t t-xs t-mono" text-anchor="middle"></text>
+<text x="762" y="165" class="t t-xs t-mono" text-anchor="middle">total: 259 + 254 + 100 = 613</text>
+<rect x="640" y="222" width="245" height="112" rx="8" class="caja" style="stroke:var(--warm);stroke-width:1.6"/>
+<text x="762" y="242" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">Sin marcadores (cada uno mira</text>
+<text x="762" y="258" class="t t-s t-b" text-anchor="middle" style="fill:var(--warm)">su saldo cuando quiere)</text>
+<text x="762" y="278" class="t t-xs" text-anchor="middle">n1 leyó 259 antes de T y n2 leyó</text>
+<text x="762" y="292" class="t t-xs" text-anchor="middle">254 después de enviarla: 513.</text>
+<text x="762" y="306" class="t t-xs" text-anchor="middle">Faltan los 100 puntos en el canal.</text>
+<text x="340" y="372" class="t t-xs" text-anchor="middle">La regla: un marcador separa «antes» de «después» en cada canal (FIFO); lo que llega entre registrar</text>
+<text x="340" y="386" class="t t-xs" text-anchor="middle">el estado y recibir el marcador del canal es lo que estaba en tránsito.</text>
+</svg></div><figcaption><b>La instantánea de los puntos, paso a paso.</b> (1) <code>n2</code> resta 100 y envía <code>T</code>. (2) <code>n1</code> decide empezar: registra 259, envía un marcador y empieza a anotar lo que llegue de <code>n2</code>. (3) El marcador llega a <code>n2</code>, que registra 254, dice que el canal de <code>n1</code> a <code>n2</code> está vacío y envía su marcador. (4) <code>T</code> llega a <code>n1</code>, que lo anota como parte del canal. (5) Llega el marcador de <code>n2</code> y <code>n1</code> termina. Instantánea: <code>n1</code> = 259, <code>n2</code> = 254 y el canal de <code>n2</code> a <code>n1</code> lleva <code>T</code> (+100): 613. Abajo a la derecha, la suma ingenua de lo que cada nodo mira cuando quiere: 513.</figcaption></figure><div class="prose"><p>La clave está en el FIFO: un marcador <b>separa</b> en cada canal lo que fue enviado antes del registro del emisor de lo que fue después. Lo que llega por un canal antes del marcador fue enviado antes de que el emisor registrara su estado; si el receptor ya había registrado el suyo, ese mensaje quedó fuera de su estado y por eso se anota en el canal. Lo que llega después del marcador fue enviado después del registro del emisor y no pertenece a la instantánea.</p></div><div class="enunciado enunciado-teorema" id="c4-instantanea"><p class="enunciado-t"><b>Teorema 4.6</b> <span class="nombre">(la instantánea de Chandy y Lamport es un corte consistente)</span></p><p>El estado registrado por el algoritmo corresponde a un corte consistente de la ejecución: para todo mensaje, si su recepción está dentro de la instantánea, su envío también.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c4-instantanea">Teorema 4.6</a></summary><p>Sea <span class="math">m</span> un mensaje de <span class="math">a</span> a <span class="math">b</span> cuya recepción ocurre antes de que <span class="math">b</span> registre su estado. Hay que ver que <span class="math">a</span> lo envió antes de registrar el suyo. Si no fuera así, <span class="math">a</span> habría enviado <span class="math">m</span> <b>después</b> de registrar, y por tanto después de enviar el marcador por el canal de <span class="math">a</span> a <span class="math">b</span> (el marcador sale justo al registrar). Por el FIFO, el marcador llega a <span class="math">b</span> antes que <span class="math">m</span>. Pero entonces <span class="math">b</span> registraría su estado al recibir el marcador (o antes), y <span class="math">m</span> llegaría después de que <span class="math">b</span> registró: contradicción con que la recepción de <span class="math">m</span> ocurre antes del registro de <span class="math">b</span>. Por tanto, el envío de <span class="math">m</span> está dentro del corte. Los mensajes que <span class="math">a</span> envió antes de registrar y que <span class="math">b</span> recibe después de registrar son exactamente los que llegan por el canal antes del marcador, y son los que el algoritmo anota como estado del canal, de modo que no se pierden. <span class="math">\square</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>Un detalle sutil: la instantánea <b>no tiene por qué haber ocurrido</b> como tal: los nodos registraron su estado en momentos distintos, y quizás en ningún instante el sistema estuvo exactamente así. Pero es un estado <b>al que la ejecución pudo haber llegado</b>, y eso basta para recuperarse de una falla o para decidir una propiedad estable (una que, una vez cierta, sigue siéndolo: «hay un interbloqueo», «el cálculo terminó»). Los puntos de control de Apache Flink, que guardan el estado de un cálculo de flujo para reiniciarlo tras una falla, usan un algoritmo de la misma familia, con <b>barreras</b> que cumplen el papel de los marcadores (Carbone y otros, 2015).</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Toma una instantánea con marcadores mientras circulan traspasos</h3></div><p>Vas a ejecutar tres nodos con 259, 354 y 0 puntos (total 613) que se traspasan puntos al azar por canales FIFO con retardo. Primero el programa mira cada saldo uno tras otro, sin coordinar. Después, el nodo <code>n1</code> inicia una instantánea de Chandy y Lamport con marcadores y se comprueba que el total se conserva. Usa la carpeta <code>distribuidos</code>. Guarda este programa como <code>snapshot.py</code>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">import random</span>
+<span class="ln">import sys</span>
+<span class="ln"></span>
+<span class="ln">SEMILLA = int(sys.argv[1]) if len(sys.argv) &gt; 1 else 1</span>
+<span class="ln">SALDOS = {"n1": 259, "n2": 354, "n3": 0}     # puntos de fidelidad; el total es 613</span>
+<span class="ln">NODOS = list(SALDOS)</span>
+<span class="ln">TOTAL = sum(SALDOS.values())</span>
+<span class="ln">rnd = random.Random(SEMILLA)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Canal:</span>
+<span class="ln">    """Canal FIFO de a hacia b: un mensaje no adelanta a otro."""</span>
+<span class="ln">    def __init__(self, destino):</span>
+<span class="ln">        self.destino = destino</span>
+<span class="ln">        self.cola = asyncio.Queue()</span>
+<span class="ln">        asyncio.create_task(self.entregar())</span>
+<span class="ln"></span>
+<span class="ln">    def enviar(self, mensaje):</span>
+<span class="ln">        self.cola.put_nowait((rnd.uniform(0.005, 0.040), mensaje))</span>
+<span class="ln"></span>
+<span class="ln">    async def entregar(self):</span>
+<span class="ln">        while True:</span>
+<span class="ln">            retardo, mensaje = await self.cola.get()</span>
+<span class="ln">            await asyncio.sleep(retardo)        # en serie: se conserva el orden</span>
+<span class="ln">            await self.destino.buzon.put((self.origen, mensaje))</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Nodo:</span>
+<span class="ln">    def __init__(self, nombre):</span>
+<span class="ln">        self.nombre = nombre</span>
+<span class="ln">        self.saldo = SALDOS[nombre]</span>
+<span class="ln">        self.buzon = asyncio.Queue()</span>
+<span class="ln">        self.salida = {}</span>
+<span class="ln">        self.estado_guardado = None             # estado registrado en la instantanea</span>
+<span class="ln">        self.registrando = {}                   # canal de entrada -&gt; mensajes anotados</span>
+<span class="ln">        self.cerrados = set()</span>
+<span class="ln"></span>
+<span class="ln">    def conectar(self, otros):</span>
+<span class="ln">        for o in otros:</span>
+<span class="ln">            if o is not self:</span>
+<span class="ln">                c = Canal(o)</span>
+<span class="ln">                c.origen = self.nombre</span>
+<span class="ln">                self.salida[o.nombre] = c</span>
+<span class="ln"></span>
+<span class="ln">    async def trabajar(self):</span>
+<span class="ln">        while True:</span>
+<span class="ln">            await asyncio.sleep(rnd.uniform(0.01, 0.03))</span>
+<span class="ln">            if self.saldo &gt; 0:</span>
+<span class="ln">                monto = rnd.randint(1, min(50, self.saldo))</span>
+<span class="ln">                destino = rnd.choice([n for n in NODOS if n != self.nombre])</span>
+<span class="ln">                self.saldo -= monto</span>
+<span class="ln">                self.salida[destino].enviar(("traspaso", monto))</span>
+<span class="ln"></span>
+<span class="ln">    def iniciar_instantanea(self):</span>
+<span class="ln">        self.estado_guardado = self.saldo</span>
+<span class="ln">        self.registrando = {n: [] for n in NODOS if n != self.nombre}</span>
+<span class="ln">        for c in self.salida.values():</span>
+<span class="ln">            c.enviar(("marcador", None))</span>
+<span class="ln"></span>
+<span class="ln">    async def recibir(self):</span>
+<span class="ln">        while True:</span>
+<span class="ln">            origen, (tipo, valor) = await self.buzon.get()</span>
+<span class="ln">            if tipo == "traspaso":</span>
+<span class="ln">                self.saldo += valor</span>
+<span class="ln">                if self.estado_guardado is not None and origen not in self.cerrados:</span>
+<span class="ln">                    self.registrando[origen].append(valor)   # estaba en el canal</span>
+<span class="ln">            elif tipo == "marcador":</span>
+<span class="ln">                if self.estado_guardado is None:</span>
+<span class="ln">                    self.estado_guardado = self.saldo        # primer marcador: registra</span>
+<span class="ln">                    self.registrando = {n: [] for n in NODOS if n != self.nombre}</span>
+<span class="ln">                    for c in self.salida.values():</span>
+<span class="ln">                        c.enviar(("marcador", None))</span>
+<span class="ln">                self.cerrados.add(origen)                    # ese canal quedo cerrado</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def main():</span>
+<span class="ln">    nodos = {n: Nodo(n) for n in NODOS}</span>
+<span class="ln">    for n in nodos.values():</span>
+<span class="ln">        n.conectar(nodos.values())</span>
+<span class="ln">    for n in nodos.values():</span>
+<span class="ln">        asyncio.create_task(n.trabajar())</span>
+<span class="ln">        asyncio.create_task(n.recibir())</span>
+<span class="ln">    await asyncio.sleep(0.4)</span>
+<span class="ln">    # Foto ingenua: mira el saldo de cada nodo, uno tras otro, sin coordinar.</span>
+<span class="ln">    ingenua = 0</span>
+<span class="ln">    for n in NODOS:</span>
+<span class="ln">        ingenua += nodos[n].saldo</span>
+<span class="ln">        await asyncio.sleep(0.03)</span>
+<span class="ln">    print(f"foto ingenua (saldos leidos uno tras otro): suma {ingenua}  (el total real es {TOTAL})")</span>
+<span class="ln">    nodos["n1"].iniciar_instantanea()</span>
+<span class="ln">    while len(nodos["n1"].cerrados) &lt; 2 or any(len(n.cerrados) &lt; 2 for n in nodos.values()):</span>
+<span class="ln">        await asyncio.sleep(0.01)</span>
+<span class="ln">    en_canales = 0</span>
+<span class="ln">    for n in nodos.values():</span>
+<span class="ln">        print(f"  {n.nombre} registro {n.estado_guardado:3d}   en los canales de entrada: {n.registrando}")</span>
+<span class="ln">        en_canales += sum(sum(v) for v in n.registrando.values())</span>
+<span class="ln">    en_nodos = sum(n.estado_guardado for n in nodos.values())</span>
+<span class="ln">    print(f"instantanea de Chandy y Lamport: {en_nodos} en los nodos + {en_canales} en los canales = {en_nodos + en_canales}")</span>
+<span class="ln">    print("conservacion del total:", "CORRECTA" if en_nodos + en_canales == TOTAL else "FALLA")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">asyncio.run(main())</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 103 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python snapshot.py 1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python snapshot.py 2</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 snapshot.py 1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 snapshot.py 2</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> la «foto ingenua» da una suma lejos de 613 (suele dar menos, porque los puntos que van por los canales no están en ningún saldo, pero puede dar más) y no hay forma de saber si el resultado es correcto. La instantánea de Chandy y Lamport da, en cada corrida y con cada semilla, exactamente 613: lo que le falta a la suma de los nodos está en los canales de entrada que cada nodo registró. Cambia el argumento (la semilla) y los saldos registrados cambian, pero el total no. El programa garantiza el FIFO con una cola por canal, que entrega en serie: es la condición que el algoritmo necesita.</p></div><div class="ml"><b>En la práctica</b><p><b>Cassandra</b> difunde por rumor, cada segundo, el estado de cada nodo; <b>Consul</b> y <b>Serf</b> usan SWIM para la membresía. <b>ZooKeeper</b> ofrece difusión atómica (Zab), y <b>Kafka</b> da un orden total dentro de cada partición y ninguno entre particiones. <b>Flink</b> toma instantáneas consistentes de un cálculo de flujo con barreras, de la familia de los marcadores. En todos, la elección es la misma: pagar por el orden solo donde hace falta. El rumor es barato y probabilístico, el orden causal cuesta un vector por mensaje, y el orden total cuesta un consenso.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p><b>El orden de entrega es una garantía que se paga</b>: FIFO es barato, el orden causal cuesta un vector en cada mensaje y un búfer de espera, y el orden total cuesta un consenso (es equivalente a él, y por tanto hereda la imposibilidad de FLP). La <b>difusión confiable</b> asegura «todos o nadie» con hasta <span class="math">n^2</span> mensajes; los <b>protocolos de rumor</b> cambian esa certeza por una probabilidad y llegan a todos en <span class="math">\log_2 n + \ln n + O(1)</span> rondas con trabajo constante por nodo. La <b>instantánea de Chandy y Lamport</b> obtiene un estado global consistente con marcadores sobre canales FIFO, sin relojes ni detener el sistema: en el ejemplo, 259 + 254 + 100 en el canal = 613, y nunca 513 ni 713.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>En el altavoz de mejor esfuerzo, <code>n1</code> se cae después de avisarle solo a <code>n2</code>. ¿Qué propiedad de la difusión confiable se rompe?</summary><p>El <b>acuerdo</b>: <code>n2</code> entrega el mensaje y <code>n3</code>, que es correcto, no. La difusión ansiosa lo arregla porque <code>n2</code> lo reenvía a <code>n3</code> antes de entregarlo.</p></details><details><summary>¿El orden FIFO implica el orden causal? ¿Y el causal el FIFO?</summary><p>El FIFO no implica el causal (con emisores distintos, «pagado» puede verse sin «creado»). El causal sí implica el FIFO, porque dos mensajes del mismo emisor están ordenados por «ocurrió antes».</p></details><details><summary><code>n3</code> tiene <span class="math">V = [0, 0, 0]</span> y recibe de <code>n2</code> un mensaje con <span class="math">W = [1, 1, 0]</span>. ¿Lo entrega?</summary><p>No: <span class="math">W[n2] = 1 = V[n2] + 1</span> se cumple, pero <span class="math">W[n1] = 1 &gt; V[n1] = 0</span>, es decir, depende de un mensaje de <code>n1</code> que <code>n3</code> no ha entregado. Espera en el búfer.</p></details><details><summary>¿Por qué un secuenciador resuelve el orden total pero no es suficiente en la práctica?</summary><p>Porque es un punto único de falla: si se cae, hay que elegir otro y decidir hasta dónde llegó, y eso es un consenso.</p></details><details><summary>Con 1.000 nodos y empujar con <span class="math">f = 1</span>, ¿unas cuántas rondas se esperan?</summary><p>Unas 18 (en la simulación, 18,0). Cada vez que se multiplican los nodos por 10 se agregan unas 5,7 rondas, no 10 veces más.</p></details><details><summary>En la instantánea de los puntos, ¿por qué <code>n1</code> anota el mensaje <code>T</code> en el estado del canal y no en su saldo?</summary><p>Porque <code>T</code> llega a <code>n1</code> después de que <code>n1</code> registró su saldo (259) y antes de que llegue el marcador de <code>n2</code>: <code>n2</code> lo envió antes de registrar, y por eso pertenece a la instantánea como estado del canal.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué diferencia hay entre el <b>acuerdo uniforme</b> y el acuerdo normal de la difusión confiable, y por qué el segundo permite que un nodo que luego se cae entregue algo que los demás nunca entregan?<small>Pista: busca «uniform reliable broadcast» y «regular reliable broadcast».</small></li><li>¿Cómo se mantiene el orden total cuando el secuenciador se cae? ¿Qué es una «época» o «vista» y cómo la usan Zab y Raft?<small>Pista: busca «Zab epoch leader election atomic broadcast».</small></li><li>¿Qué problema tienen los protocolos de rumor con los datos que se borran (las «lápidas»), y cómo lo resuelven?<small>Pista: busca «gossip tombstones anti-entropy».</small></li><li>¿Cómo hace SWIM para detectar fallas con una carga constante por nodo, y qué agrega la sospecha («suspect») para evitar falsos positivos?<small>Pista: busca «SWIM protocol suspicion mechanism Lifeguard».</small></li><li>¿Cómo toma Flink un punto de control cuando un operador recibe barreras por varios canales, y qué es el alineamiento de barreras?<small>Pista: busca «Flink barrier alignment unaligned checkpoints».</small></li><li>¿Cómo detecta un grupo de nodos que un cálculo distribuido terminó, cuando no hay un nodo que lo sepa de antemano?<small>Pista: busca «Dijkstra-Scholten termination detection».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://lamport.azurewebsites.net/pubs/chandy.pdf" target="_blank" rel="noopener">Chandy y Lamport, «Distributed Snapshots: Determining Global States of Distributed Systems» (1985) <small>el artículo original, en inglés</small></a><a class="vid" href="https://bitsavers.org/pdf/xerox/parc/techReports/CSL-89-1_Epidemic_Algorithms_for_Replicated_Database_Maintenance.pdf" target="_blank" rel="noopener">Demers y otros, «Epidemic Algorithms for Replicated Database Maintenance» (1987) <small>los protocolos de rumor para replicar bases de datos (versión del informe técnico de Xerox PARC, <i>Palo Alto Research Center</i>), en inglés</small></a><a class="vid" href="https://www.cs.cornell.edu/projects/Quicksilver/public_pdfs/SWIM.pdf" target="_blank" rel="noopener">Das, Gupta y Motivala, «SWIM» (2002) <small>detección de fallas y membresía por rumor, en inglés</small></a><a class="vid" href="https://arxiv.org/abs/1506.08603" target="_blank" rel="noopener">Carbone y otros, «Lightweight Asynchronous Snapshots for Distributed Dataflows» (2015) <small>las instantáneas con barreras de Flink, en inglés</small></a><a class="vid" href="https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html" target="_blank" rel="noopener">Documentación de Cassandra: Dynamo, el rumor y la membresía <small>cómo usa el rumor un sistema real, en inglés</small></a><a class="vid" href="https://www.cl.cam.ac.uk/teaching/2122/ConcDisSys/dist-sys-notes.pdf" target="_blank" rel="noopener">Kleppmann, apuntes «Distributed Systems» (Cambridge) <small>difusión, orden causal y total, y estado global, con ejercicios, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="04-lab-1"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const NOM=['n1','n2','n3'];
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const N=3;
+function retardo(semilla,D,tipo,m,d){ // determinista por (semilla, tipo, mensaje, destino)
+  return 1+Math.floor(mulberry32(semilla*100003+tipo*7919+m*104729+d*1299709)()*D);
+}
+function simular(proto,semilla,D,S){
+  const cola=[];let orden=0;
+  function prog(t,f){cola.push({t:t,o:orden++,f:f});}
+  const log=[[],[],[]];              // entregas por nodo: {m,t,llego}
+  const flechas=[];                  // {m,de,a,t0,t1,tipo}
+  const envio={};                    // m -> {de,t}
+  const pasado={};                   // m -> conjunto de mensajes anteriores
+  const conoce=[new Set(),new Set(),new Set()];
+  const V=[[0,0,0],[0,0,0],[0,0,0]];  // causal: entregados por emisor
+  const esperado=[[1,1,1],[1,1,1],[1,1,1]]; // fifo: siguiente número de cada emisor, por nodo
+  const cuenta=[0,0,0];
+  const buf=[[],[],[]];              // mensajes que llegaron y esperan
+  const datos={};                    // por mensaje: W (causal), n (fifo)
+  let sig=1;const orden_seq={};       // total: m -> k
+  const siguienteSeq=[1,1,1];         // total: próximo k a entregar en cada nodo
+  const tengoOrden=[{},{},{}];        // total: nodo -> {k: m}
+  let m3enviado=false;
+  function entregar(d,m,t,llego){
+    log[d].push({m:m,t:t,llego:llego});
+    pasado[m].forEach(x=>conoce[d].add(x));conoce[d].add(m);
+    if(proto==='fifo')esperado[d][envio[m].de]++;
+    if(proto==='causal')V[d][envio[m].de]++;
+    if(proto==='total')siguienteSeq[d]++;
+    if(m===1&&d===1&&!m3enviado){m3enviado=true;enviar(3,1,t);}
+  }
+  function puedeEntregar(d,m){
+    const de=envio[m].de;
+    if(proto==='raw')return true;
+    if(proto==='fifo')return datos[m].n===esperado[d][de];
+    if(proto==='causal'){const W=datos[m].W;if(W[de]!==V[d][de]+1)return false;for(let k=0;k<N;k++)if(k!==de&&W[k]>V[d][k])return false;return true;}
+    if(proto==='total'){const k=tengoOrden[d][m];return k!==undefined&&k===siguienteSeq[d];}
+  }
+  function intentar(d,t){
+    let hubo=true;
+    while(hubo){hubo=false;
+      for(let i=0;i<buf[d].length;i++){const m=buf[d][i].m;
+        if(puedeEntregar(d,m)){const llego=buf[d][i].t;buf[d].splice(i,1);entregar(d,m,t,llego);hubo=true;break;}}
+    }
+  }
+  function llegaDato(d,m,t){
+    buf[d].push({m:m,t:t});
+    if(proto==='total'&&d===S&&orden_seq[m]===undefined){ // el secuenciador numera por llegada
+      numerar(m,t);
+    }
+    intentar(d,t);
+  }
+  function numerar(m,t){
+    const k=sig++;orden_seq[m]=k;tengoOrden[S][m]=k;
+    for(let x=0;x<N;x++){if(x!==S){const t1=t+retardo(semilla,D,2,m,x);flechas.push({m:m,de:S,a:x,t0:t,t1:t1,tipo:'orden'});prog(t1,()=>{tengoOrden[x][m]=k;intentar(x,t1);});}}
+    intentar(S,t);
+  }
+  function intentarTodos(t){for(let x=0;x<N;x++)intentar(x,t);}
+  function enviar(m,de,t){
+    envio[m]={de:de,t:t};
+    pasado[m]=new Set(conoce[de]);conoce[de].add(m);
+    if(proto==='fifo'){cuenta[de]++;datos[m]={n:cuenta[de]};}
+    if(proto==='causal'){V[de][de]++;datos[m]={W:V[de].slice()};}
+    // el emisor se entrega su propio mensaje de inmediato (salvo en orden total)
+    if(proto!=='total'){log[de].push({m:m,t:t,llego:t});if(proto==='fifo')esperado[de][de]++;}
+    else{buf[de].push({m:m,t:t});}
+    for(let d=0;d<N;d++){
+      if(d===de)continue;
+      const t1=t+retardo(semilla,D,1,m,d);
+      flechas.push({m:m,de:de,a:d,t0:t,t1:t1,tipo:'dato'});
+      prog(t1,()=>llegaDato(d,m,t1));
+    }
+    if(proto==='total'&&de===S&&orden_seq[m]===undefined)numerar(m,t);
+  }
+  prog(0,()=>enviar(1,0,0));
+  prog(6,()=>enviar(2,0,6));
+  prog(10,()=>enviar(4,2,10));
+  while(cola.length){
+    cola.sort((a,b)=>a.t-b.t||a.o-b.o);
+    const e=cola.shift();e.f();
+  }
+  return {log:log,flechas:flechas,envio:envio,pasado:pasado,viol:violaciones(log,envio,pasado)};
+}
+function idx(log,d,m){for(let i=0;i<log[d].length;i++)if(log[d][i].m===m)return i;return -1;}
+function violaciones(log,envio,pasado){
+  const fifo=[],causal=[],total=[];
+  const ms=Object.keys(envio).map(Number).sort((a,b)=>a-b);
+  for(let d=0;d<N;d++){
+    for(const a of ms)for(const b of ms){
+      if(a===b)continue;
+      const ia=idx(log,d,a),ib=idx(log,d,b);
+      if(ia<0||ib<0)continue;
+      if(envio[a].de===envio[b].de&&envio[a].t<envio[b].t&&ib<ia)fifo.push({d:d,a:a,b:b});
+      if(pasado[b].has(a)&&ib<ia)causal.push({d:d,a:a,b:b});
+    }
+  }
+  for(const a of ms)for(const b of ms){if(a>=b)continue;
+    let antes=0,despues=0;for(let d=0;d<N;d++){if(idx(log,d,a)<idx(log,d,b))antes++;else despues++;}
+    if(antes&&despues)total.push({a:a,b:b});}
+  return {fifo:fifo,causal:causal,total:total};
+}
+
+const PROTOS=[
+ {id:'raw',t:'Sin orden',d:'se entrega al llegar'},
+ {id:'fifo',t:'FIFO',d:'un contador por emisor'},
+ {id:'causal',t:'Causal',d:'un vector por mensaje'},
+ {id:'total',t:'Total',d:'un secuenciador numera'}];
+const POR_OMISION={semilla:2,D:40,S:0};
+let semilla=POR_OMISION.semilla,sel='raw',res={};
+function el(tag,atr,pad,txt){const e=document.createElementNS(NS,tag);for(const k in atr)e.setAttribute(k,atr[k]);if(txt!==undefined)e.textContent=txt;if(pad)pad.appendChild(e);return e;}
+function marcados(r){ // entregas (nodo, mensaje) que llegaron antes de lo debido
+  const s=new Set();['fifo','causal'].forEach(k=>r.viol[k].forEach(v=>s.add(v.d+':'+v.b)));return s;
+}
+function calcular(){
+  const D=+$('#c4l1-d').value,S=+$('#c4l1-s').value;
+  $('#c4l1-dv').textContent=D+' ms';$('#c4l1-sv').textContent=String(semilla);
+  res={};PROTOS.forEach(p=>{res[p.id]=simular(p.id,semilla,D,S);});
+}
+function tarjetas(){
+  const c=$('#c4l1-cards');c.textContent='';
+  PROTOS.forEach(p=>{
+    const r=res[p.id],mal=marcados(r);
+    const b=document.createElement('button');b.type='button';b.className='c4l1-card'+(p.id===sel?' sel':'');
+    const h=document.createElement('h4');h.textContent=p.t;b.appendChild(h);
+    const d=document.createElement('p');d.textContent=p.d;b.appendChild(d);
+    for(let n=0;n<3;n++){
+      const f=document.createElement('div');f.className='c4l1-fila';
+      const nb=document.createElement('b');nb.textContent=NOM[n];f.appendChild(nb);
+      r.log[n].forEach(e=>{const ch=document.createElement('span');ch.className='c4l1-chip'+(mal.has(n+':'+e.m)?' mal':'');ch.textContent='m'+e.m;f.appendChild(ch);});
+      b.appendChild(f);
+    }
+    const v=document.createElement('div');v.className='c4l1-ver';
+    [['FIFO',r.viol.fifo.length],['Causal',r.viol.causal.length],['Total',r.viol.total.length]].forEach(x=>{
+      const l=document.createElement('span');l.className=x[1]?'no':'ok';
+      l.textContent=x[0]+': '+(x[1]?x[1]+(x[1]===1?' violación':' violaciones'):'se cumple');v.appendChild(l);});
+    b.appendChild(v);
+    b.addEventListener('click',()=>{sel=p.id;$('#c4l1-p').value=sel;dibujar();});
+    c.appendChild(b);
+  });
+}
+function dibujar(){
+  const r=res[sel],svg=$('#c4l1-svg');svg.textContent='';
+  raiz.querySelectorAll('.c4l1-card').forEach((b,i)=>b.classList.toggle('sel',PROTOS[i].id===sel));
+  $('#c4l1-tit').textContent='Diagrama espacio-tiempo: '+PROTOS.filter(p=>p.id===sel)[0].t.toLowerCase();
+  let T=20;
+  r.flechas.forEach(f=>{T=Math.max(T,f.t1);});
+  for(let n=0;n<3;n++)r.log[n].forEach(e=>{T=Math.max(T,e.t);});
+  const W=800,H=270,X0=74,XW=W-X0-30,YP=[70,150,230];
+  const X=t=>X0+t/T*XW;
+  svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('width',W);svg.setAttribute('height',H);
+  const defs=el('defs',{},svg);
+  ['','o'].forEach(c=>{const m=el('marker',{id:'c4l1-f'+c,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'},defs);el('path',{d:'M0 0L10 5L0 10z',class:'c4l1-fl '+c},m);});
+  for(let n=0;n<3;n++){el('text',{x:X0-14,y:YP[n]+4,class:'c4l1-nom'},svg,NOM[n]);el('line',{x1:X0,y1:YP[n],x2:W-14,y2:YP[n],class:'c4l1-linea'},svg);}
+  const paso=Math.max(10,Math.round(T/8/10)*10);
+  for(let t=0;t<=T;t+=paso){el('text',{x:X(t),y:H-8,class:'c4l1-eje'},svg,t+' ms');el('line',{x1:X(t),y1:H-22,x2:X(t),y2:H-18,class:'c4l1-linea'},svg);}
+  // flechas de datos y de orden
+  r.flechas.forEach(f=>{
+    const y0=YP[f.de],y1=YP[f.a],dy=y1>y0?7:-7;
+    el('line',{x1:X(f.t0),y1:y0+dy*0.6,x2:X(f.t1),y2:y1-dy,class:f.tipo==='dato'?'c4l1-dato':'c4l1-ord','marker-end':'url(#c4l1-f'+(f.tipo==='dato'?'':'o')+')'},svg);
+  });
+  const mal=marcados(r),colocadas=[[],[],[]];
+  for(let n=0;n<3;n++){
+    r.log[n].forEach(e=>{
+      const x=X(e.t),y=YP[n];
+      if(e.llego<e.t){el('line',{x1:X(e.llego),y1:y,x2:x,y2:y,class:'c4l1-espera'},svg);el('circle',{cx:X(e.llego),cy:y,r:4,class:'c4l1-lleg'},svg);}
+      const esMal=mal.has(n+':'+e.m);
+      el('circle',{cx:x,cy:y,r:6,class:'c4l1-ent'+(esMal?' mal':'')},svg);
+      let k=0;colocadas[n].forEach(px=>{if(Math.abs(px-x)<22)k++;});colocadas[n].push(x);
+      el('text',{x:x,y:y-11-k*11,class:'c4l1-et'+(esMal?' mal':'')},svg,'m'+e.m);
+    });
+  }
+  texto();
+}
+function dec(t){const o=$('#c4l1-out');o.textContent='';const s=document.createElement('span');s.textContent=t;o.appendChild(s);}
+function texto(){
+  const r=res[sel],v=r.viol,nm=a=>'m'+a;
+  const nombre={raw:'Sin ningún orden',fifo:'Con orden FIFO',causal:'Con orden causal',total:'Con orden total (secuenciador '+NOM[+$('#c4l1-s').value]+')'}[sel];
+  const partes=[];
+  if(v.fifo.length){const x=v.fifo[0];partes.push('FIFO roto: '+NOM[x.d]+' entregó '+nm(x.b)+' antes que '+nm(x.a)+', y el mismo emisor los envió al revés.');}
+  if(v.causal.length){const x=v.causal[0];partes.push('Causalidad rota: '+NOM[x.d]+' entregó '+nm(x.b)+' antes que '+nm(x.a)+', pero '+nm(x.a)+' ya era conocido por quien envió '+nm(x.b)+'.');}
+  if(v.total.length){const x=v.total[0];let n1=-1,n2=-1;
+    for(let n=0;n<3;n++){const ia=r.log[n].findIndex(e=>e.m===x.a),ib=r.log[n].findIndex(e=>e.m===x.b);if(ia<ib&&n1<0)n1=n;if(ib<ia&&n2<0)n2=n;}
+    partes.push('Orden total roto: '+NOM[n1]+' entregó '+nm(x.a)+' antes que '+nm(x.b)+' y '+NOM[n2]+' lo hizo al revés, así que sus réplicas verían los cambios en distinto orden.');}
+  let t=nombre+'. ';
+  if(!partes.length)t+='no se rompe ninguna de las tres garantías con estos retardos.';
+  else t+=partes.join(' ');
+  if(sel==='total'&&!v.fifo.length&&!v.causal.length)t+=' Ojo: el orden total no promete FIFO ni causalidad por sí solo; cambia el secuenciador o la semilla para ver cómo se rompe FIFO aunque todos entreguen igual.';
+  if(sel==='total'&&v.fifo.length&&!v.total.length)t+=' Todos entregan en el mismo orden (el del secuenciador), y ese orden no respeta el de envío de un mismo emisor.';
+  if(sel==='fifo')t+=' FIFO solo ordena los mensajes de un mismo emisor.';
+  if(sel==='causal'&&!v.causal.length&&v.total.length)t+=' La causalidad se respeta, pero los mensajes concurrentes se entregan en órdenes distintos en cada nodo.';
+  dec(t);
+}
+function todo(){calcular();tarjetas();dibujar();}
+$('#c4l1-d').addEventListener('input',todo);
+$('#c4l1-s').addEventListener('change',todo);
+$('#c4l1-p').addEventListener('change',()=>{sel=$('#c4l1-p').value;dibujar();});
+$('#c4l1-otra').addEventListener('click',()=>{semilla=semilla%99+1;todo();});
+$('#c4l1-rs').addEventListener('click',()=>{semilla=POR_OMISION.semilla;$('#c4l1-d').value=POR_OMISION.D;$('#c4l1-s').value=POR_OMISION.S;sel='raw';$('#c4l1-p').value='raw';todo();});
+todo();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="04-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg',N=100,CORRIDAS=300;
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function elegir(rnd,yo,f){const r=[];while(r.length<f){const x=Math.floor(rnd()*N);if(x!==yo&&r.indexOf(x)<0)r.push(x);}return r;}
+// una corrida completa: devuelve los estados de cada ronda (0 = no sabe, 1 = sabe)
+function correr(f,modo,semilla,maxR){
+  const rnd=mulberry32(semilla);let inf=new Uint8Array(N);inf[0]=1;let cuenta=1;const est=[Uint8Array.from(inf)];
+  for(let r=1;r<=maxR&&cuenta<N;r++){
+    const nuevo=Uint8Array.from(inf);
+    for(let i=0;i<N;i++){
+      const vec=elegir(rnd,i,f);
+      for(const j of vec){
+        if((modo==='push'||modo==='pushpull')&&inf[i])nuevo[j]=1;
+        if((modo==='pull'||modo==='pushpull')&&inf[j])nuevo[i]=1;
+      }
+    }
+    cuenta=0;for(let i=0;i<N;i++){inf[i]=nuevo[i];cuenta+=nuevo[i];}
+    est.push(Uint8Array.from(inf));
+  }
+  return est;
+}
+const suma=a=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i];return s;};
+let est,ronda,semilla=1,stats;
+function el(tag,atr,pad,txt){const e=document.createElementNS(NS,tag);for(const k in atr)e.setAttribute(k,atr[k]);if(txt!==undefined)e.textContent=txt;if(pad)pad.appendChild(e);return e;}
+function config(){return {f:+$('#c4l2-f').value,modo:$('#c4l2-m').value};}
+function promedio(){
+  const c=config(),curvas=[],rondas=[];let max=0;
+  for(let k=0;k<CORRIDAS;k++){const e=correr(c.f,c.modo,100000+k,80);rondas.push(e.length-1);curvas.push(e.map(suma));max=Math.max(max,e.length-1);}
+  const media=[];for(let r=0;r<=max;r++){let s=0;curvas.forEach(cv=>{s+=cv[Math.min(r,cv.length-1)];});media.push(s/CORRIDAS);}
+  const prom=rondas.reduce((a,b)=>a+b,0)/CORRIDAS;
+  return {media:media,prom:prom,min:Math.min.apply(null,rondas),max:Math.max.apply(null,rondas)};
+}
+function nueva(){const c=config();est=correr(c.f,c.modo,semilla,80);ronda=0;$('#c4l2-sv').textContent=String(semilla);}
+function recalcular(){stats=promedio();nueva();pintar();}
+function pintar(){
+  // cuadrícula
+  const g=$('#c4l2-red');g.textContent='';
+  const ant=ronda>0?est[ronda-1]:null,act=est[ronda];
+  for(let i=0;i<N;i++){
+    const cx=20+(i%10)*26,cy=20+Math.floor(i/10)*26;
+    const cls='c4l2-nodo'+(act[i]?(ant&&!ant[i]?' nuevo':' sabe'):'');
+    el('circle',{cx:cx,cy:cy,r:9,class:cls},g);
+    if(i===0)el('circle',{cx:cx,cy:cy,r:12,class:'c4l2-ini'},g);
+  }
+  // curva
+  const s=$('#c4l2-curva');s.textContent='';
+  const R=Math.max(10,est.length-1,stats.media.length-1),x0=40,y0=240,W=340,H=210;
+  const X=r=>x0+r/R*W,Y=v=>y0-v/100*H;
+  for(let v=0;v<=100;v+=25){el('line',{x1:x0,y1:Y(v),x2:x0+W,y2:Y(v),class:'c4l2-rej'},s);el('text',{x:x0-6,y:Y(v)+4,class:'c4l2-tx','text-anchor':'end'},s,String(v));}
+  const paso=R>16?4:2;
+  for(let r=0;r<=R;r+=paso){el('line',{x1:X(r),y1:y0,x2:X(r),y2:y0+4,class:'c4l2-eje'},s);el('text',{x:X(r),y:y0+16,class:'c4l2-tx','text-anchor':'middle'},s,String(r));}
+  el('line',{x1:x0,y1:y0,x2:x0+W,y2:y0,class:'c4l2-eje'},s);el('line',{x1:x0,y1:y0,x2:x0,y2:y0-H-4,class:'c4l2-eje'},s);
+  el('text',{x:x0+W/2,y:y0+32,class:'c4l2-tt','text-anchor':'middle'},s,'ronda');
+  el('text',{x:x0+4,y:y0-H-10,class:'c4l2-tt'},s,'nodos que lo saben');
+  el('polyline',{points:stats.media.map((v,r)=>X(r)+','+Y(v)).join(' '),class:'c4l2-media'},s);
+  const pts=[];for(let r=0;r<=ronda;r++)pts.push(X(r)+','+Y(suma(est[r])));
+  el('polyline',{points:pts.join(' '),class:'c4l2-corr'},s);
+  for(let r=0;r<=ronda;r++)el('circle',{cx:X(r),cy:Y(suma(est[r])),r:3.5,class:'c4l2-pt'},s);
+  informar();
+}
+function dec(t){const o=$('#c4l2-out');o.textContent='';const sp=document.createElement('span');sp.textContent=t;o.appendChild(sp);}
+function fmt(x){return x.toFixed(1).replace('.',',');}
+function informar(){
+  const c=config(),sabe=suma(est[ronda]),total=est.length-1;
+  const antes=ronda>0?suma(est[ronda-1]):0;
+  let t;
+  if(ronda===0)t='Ronda 0: solo el nodo 0 conoce el rumor. Pulsa «Siguiente ronda», o «Correr hasta el final».';
+  else t='Ronda '+ronda+': '+sabe+' de 100 nodos lo saben'+(ronda>0?' (se enteraron '+(sabe-antes)+' en esta ronda)':'')+'. ';
+  if(ronda>0&&sabe===100){
+    t+='Los 100 lo saben desde la ronda '+ronda+'. El promedio de '+CORRIDAS+' corridas con esta configuración es '+fmt(stats.prom)+' rondas (la más corta, '+stats.min+'; la más larga, '+stats.max+').';
+    if(c.modo==='push'){const teo=Math.log(N)/Math.log(1+c.f)+Math.log(N)/c.f;t+=' La aproximación log(100)/log(1+f) + ln(100)/f da '+fmt(teo)+'.';}
+  }else if(ronda>0&&ronda<total)t+='Al principio casi nadie lo sabe y casi todos a quienes se lo cuentan son nuevos: crece como una exponencial.';
+  else if(ronda>0)t+='';
+  dec(t);
+}
+function siguiente(){if(ronda<est.length-1){ronda++;pintar();}}
+$('#c4l2-sig').addEventListener('click',siguiente);
+$('#c4l2-fin').addEventListener('click',()=>{ronda=est.length-1;pintar();});
+$('#c4l2-otra').addEventListener('click',()=>{semilla=semilla%99+1;nueva();pintar();});
+$('#c4l2-rs').addEventListener('click',()=>{$('#c4l2-m').value='push';$('#c4l2-f').value='1';semilla=1;recalcular();});
+$('#c4l2-m').addEventListener('change',recalcular);
+$('#c4l2-f').addEventListener('change',recalcular);
+recalcular();
+})();
+</script>
+</body>
+</html>

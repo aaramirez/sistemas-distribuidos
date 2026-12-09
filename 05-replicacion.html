@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Replicación · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="replicacion">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 05 DE 14</span><h1>Replicación: líder, varios líderes o ninguno</h1><p class="lede">El almacén del capítulo 1 vive en un solo nodo, y si ese nodo se cae la app de Café Ejemplo se queda sin carritos. La salida obvia es guardar cada dato en tres máquinas, y ahí empieza el problema de verdad: ¿qué ve un cliente que lee de una copia que todavía no se enteró de la última escritura? Este capítulo recorre las tres maneras de organizar las copias (un líder y seguidores, varios líderes, o ninguno y se decide por quórum), lo que cada una cede a cambio de lo que da, y termina con la versión 2 del almacén: tres réplicas, N = 3, R = 2 y W = 2, que se puede ejecutar en tu computador.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Para qué replicar: disponibilidad, durabilidad y lectura cerca del usuario</h2><div class="prose"><p>La <b>replicación</b> (<i>replication</i>) es guardar el mismo dato en varias máquinas, cada copia llamada <b>réplica</b> (<i>replica</i>). Se hace por tres razones, y conviene separarlas porque cada una pide una solución distinta:</p><ul><li><b>Disponibilidad</b> (<i>availability</i>): que el servicio siga respondiendo aunque una máquina se caiga. Con una sola copia, un nodo caído es un servicio caído.</li><li><b>Durabilidad</b> (<i>durability</i>): que un dato confirmado no se pierda si se quema un disco o desaparece un servidor. Una copia en el mismo disco no cuenta; las copias deben fallar por separado.</li><li><b>Latencia de lectura</b> (<i>read latency</i>): leer de la réplica más cercana al usuario. Desde la casa de un cliente en Ciudad Ejemplo hasta el centro de datos de Nube Ejemplo hay 20 ms de ida y vuelta; si una réplica está en la propia ciudad, la lectura deja de cruzar la distancia.</li></ul></div><div class="analogia"><b>Imagínalo así</b><p>Una libreta con los puntos de fidelidad de los clientes, guardada en un solo cajón del local de Centro, se pierde si el local se inunda. Una copia en el local de Puerto salva los datos, pero ahora surge una pregunta que antes no existía: si un cliente suma puntos en Centro, ¿cuándo se enteran en Puerto? Y si Puerto y Centro apuntan cosas distintas el mismo día, ¿cuál libreta manda? Todo el capítulo es el análisis de esas dos preguntas.</p></div><div class="prose"><p>Un cálculo muestra por qué replicar ayuda. Si cada servidor falla en un momento dado con probabilidad <span class="math">p = 1\%</span> y los fallos son independientes, el dato de una sola copia está caído el 1 % del tiempo. Con tres réplicas y exigir al menos dos vivas para escribir, el sistema deja de poder escribir solo si dos o tres están caídas a la vez: <span class="math">3p^2(1-p) + p^3 \approx 0{,}03\%</span>. Pasa de 99 % a 99,97 % de disponibilidad. La palabra importante es «independientes»: tres réplicas en el mismo <i>rack</i> (bastidor), con la misma versión de un programa y la misma fuente de luz fallan juntas, y la cuenta anterior no vale. Por eso las réplicas se reparten en racks, zonas y regiones.</p><p>Replicar no es <b>particionar</b> (<i>partitioning</i>). Replicar es guardar <i>lo mismo</i> en varios sitios; particionar es guardar <i>partes distintas</i> en sitios distintos (capítulo 6). Los almacenes reales hacen las dos cosas: reparten los datos en particiones y cada partición tiene sus réplicas. Aquí se estudia solo la primera, con un almacén cuyos datos caben en un nodo.</p><p>Todo lo difícil viene de un hecho: las réplicas se comunican por una red que tarda, pierde mensajes y se parte (capítulo 2), de modo que <b>no pueden estar siempre idénticas</b>. Cada diseño decide cuánto se permite que difieran, durante cuánto tiempo y quién resuelve las diferencias.</p></div></section>
+<section><h2>Un líder y seguidores: replicación síncrona y asíncrona, y el retraso de réplica</h2><div class="prose"><p>El diseño más común es el de <b>un líder</b> (<i>leader</i>, también <i>primary</i> o <i>master</i>) <b>y seguidores</b> (<i>followers</i>, o <i>replicas</i>, <i>secondaries</i>). Todas las escrituras entran por el líder, que las aplica y las envía a los seguidores como un <b>registro de replicación</b> (<i>replication log</i>); los seguidores lo aplican en el mismo orden. Las lecturas pueden ir al líder o a cualquier seguidor. Como el orden lo fija un solo nodo, no hay conflictos entre escrituras: es el modelo de PostgreSQL con replicación en flujo (<i>streaming replication</i>), de MySQL, de MongoDB (conjuntos de réplicas) y de Redis. Lo que viaja puede ser la sentencia <b>SQL</b> (<i>Structured Query Language</i>), los bloques del diario de escritura anticipada (el <b>WAL</b>, <i>write-ahead log</i>, del <a href="https://aaramirez.github.io/bases-de-datos/11-transacciones-y-recuperacion.html" target="_blank" rel="noopener">capítulo 11 de Bases de datos</a>) o los cambios por fila; hoy dominan los dos últimos, porque la sentencia repetida puede dar resultados distintos (<code>NOW()</code> o <code>RANDOM()</code>).</p><p>La decisión central es <b>cuándo contesta OK el líder</b>:</p><ul><li><b>Replicación síncrona</b> (<i>synchronous replication</i>): el líder espera la confirmación del seguidor antes de responder. Si el líder se cae, el dato confirmado ya está en otra máquina. El costo es la latencia (la escritura tarda lo que tarde el seguidor) y la disponibilidad: si el seguidor no contesta, el líder no puede confirmar nada.</li><li><b>Replicación asíncrona</b> (<i>asynchronous replication</i>): el líder responde en cuanto aplica la escritura y envía la copia después. Es rápida y no depende de los seguidores, pero un OK no garantiza que el dato esté en otra máquina: si el líder se cae antes de enviarla, la escritura confirmada se pierde.</li></ul></div><figure class="fig fig-flujo" id="05-diagrama-1"><div class="lienzo"><svg viewBox="0 0 880 458" style="min-width:760px" role="img" aria-label="Replicación con un líder y dos seguidores, en dos versiones, con la escritura de carrito:15. Arriba, asíncrona: el cliente c1 manda el put al líder n1, que lo aplica y contesta OK enseguida y recién después replica a n2 y a n3; si otro cliente, c2, lee en n3 antes de que llegue la copia, recibe el valor viejo. Abajo, síncrona: n1 manda la copia a n2 y a n3, espera sus dos confirmaciones y solo entonces contesta OK a c1, de modo que la escritura tarda lo que tarde el seguidor más lento." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b51-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b51-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b51-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b51-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b51-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b51-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b51-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">ASÍNCRONA: EL LÍDER CONFIRMA SIN ESPERAR A LOS SEGUIDORES</text>
+<rect x="14" y="37" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="54" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="120" y1="50" x2="860" y2="50" class="vida"/>
+<rect x="14" y="73" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="90" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="120" y1="86" x2="860" y2="86" class="vida"/>
+<rect x="14" y="109" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="126" class="t t-s t-b" text-anchor="middle">n2</text>
+<line x1="120" y1="122" x2="860" y2="122" class="vida"/>
+<rect x="14" y="145" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="162" class="t t-s t-b" text-anchor="middle">n3</text>
+<line x1="120" y1="158" x2="860" y2="158" class="vida"/>
+<rect x="14" y="181" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="198" class="t t-s t-b" text-anchor="middle">c2</text>
+<line x1="120" y1="194" x2="860" y2="194" class="vida"/>
+<line x1="150" y1="50" x2="210" y2="86" class="ln" marker-end="url(#b51-e)"/>
+<text x="186" y="62" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">put</text>
+<circle cx="210" cy="86" r="5" class="c-enl"/>
+<text x="202" y="105" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aplica</text>
+<line x1="218" y1="86" x2="278" y2="50" class="ln" marker-end="url(#b51-e)"/>
+<text x="242" y="56" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">OK</text>
+<line x1="240" y1="86" x2="330" y2="122" class="ln" marker-end="url(#b51-t)"/>
+<text x="277" y="116" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">replicar</text>
+<circle cx="330" cy="122" r="5" class="c-enl"/>
+<text x="330" y="141" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aplica</text>
+<line x1="250" y1="86" x2="560" y2="158" class="ln ln-d" marker-end="url(#b51-t)"/>
+<text x="504" y="135.6" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">replicar</text>
+<circle cx="560" cy="158" r="5" class="c-enl"/>
+<text x="560" y="177" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aplica</text>
+<line x1="340" y1="194" x2="390" y2="158" class="ln" marker-end="url(#b51-m)"/>
+<text x="359" y="170" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">get</text>
+<line x1="392" y1="158" x2="450" y2="194" class="ln" marker-end="url(#b51-f)" style="stroke:var(--warm);stroke-width:2"/>
+<text x="427" y="170" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">valor viejo</text>
+<circle cx="455" cy="194" r="5" class="c-fis"/>
+<text x="449" y="213" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">lee {3: 1}</text>
+<text x="620" y="64" class="t t-s t-m" text-anchor="start">c1 ya tiene su OK, pero la copia</text>
+<text x="620" y="80" class="t t-s t-m" text-anchor="start">tarda en llegar a n2 y a n3.</text>
+<text x="620" y="102" class="t t-s t-b" text-anchor="start" style="fill:var(--warm)">Si n1 se cae ahora, el put se pierde.</text>
+<text x="20" y="262" class="t t-xs t-b t-m" text-anchor="start">SÍNCRONA: EL LÍDER ESPERA LAS CONFIRMACIONES ANTES DE CONTESTAR</text>
+<rect x="14" y="277" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="294" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="120" y1="290" x2="860" y2="290" class="vida"/>
+<rect x="14" y="313" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="330" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="120" y1="326" x2="860" y2="326" class="vida"/>
+<rect x="14" y="349" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="366" class="t t-s t-b" text-anchor="middle">n2</text>
+<line x1="120" y1="362" x2="860" y2="362" class="vida"/>
+<rect x="14" y="385" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="402" class="t t-s t-b" text-anchor="middle">n3</text>
+<line x1="120" y1="398" x2="860" y2="398" class="vida"/>
+<line x1="150" y1="290" x2="210" y2="326" class="ln" marker-end="url(#b51-e)"/>
+<text x="186" y="302" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">put</text>
+<line x1="222" y1="326" x2="262" y2="362" class="ln" marker-end="url(#b51-t)"/>
+<text x="234" y="348" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">copiar</text>
+<line x1="228" y1="326" x2="372" y2="398" class="ln" marker-end="url(#b51-t)"/>
+<text x="333.2" y="391.6" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">copiar</text>
+<line x1="268" y1="362" x2="308" y2="326" class="ln" marker-end="url(#b51-t)"/>
+<text x="296" y="342" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">ack</text>
+<line x1="378" y1="398" x2="436" y2="326" class="ln" marker-end="url(#b51-t)"/>
+<text x="415" y="368" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">ack</text>
+<circle cx="435" cy="326" r="5" class="c-enl"/>
+<text x="443" y="345" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">tiene los dos ack</text>
+<line x1="440" y1="326" x2="510" y2="290" class="ln" marker-end="url(#b51-e)"/>
+<text x="469" y="296" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">OK</text>
+<text x="620" y="304" class="t t-s t-m" text-anchor="start">La escritura tarda lo que el seguidor más lento:</text>
+<text x="620" y="320" class="t t-s t-m" text-anchor="start">0,5 ms si todos están en Nube Ejemplo,</text>
+<text x="620" y="336" class="t t-s t-m" text-anchor="start">45 ms si n3 está en la región Sur.</text>
+<text x="620" y="358" class="t t-s t-b" text-anchor="start" style="fill:var(--warm)">Si n3 se cae, las escrituras se detienen.</text>
+<text x="20" y="430" class="t t-s t-m" text-anchor="start">Elegir es elegir entre latencia y durabilidad: confirmar rápido o confirmar con todas las copias.</text>
+<text x="20" y="448" class="t t-s t-m" text-anchor="start">ack (acknowledgment): confirmación de recibo que un seguidor envía al líder.</text>
+</svg></div><figcaption><b>El mismo put de <code>carrito:15</code> con replicación asíncrona y síncrona.</b> Una línea de tiempo por proceso: el cliente <code>c1</code>, el líder <code>n1</code>, los seguidores <code>n2</code> y <code>n3</code> y, arriba, un lector <code>c2</code>. Arriba, asíncrona: <code>n1</code> aplica el put y contesta OK a <code>c1</code> casi de inmediato; las copias a <code>n2</code> y <code>n3</code> salen después y <code>n3</code> tarda más. Un <code>get</code> de <code>c2</code> en <code>n3</code> antes de que llegue la copia devuelve el valor viejo, <code>{3: 1}</code>. Abajo, síncrona: <code>n1</code> envía la copia a <code>n2</code> y <code>n3</code>, espera los dos <code>ack</code> (<i>acknowledgment</i>, confirmación de recibo) y solo entonces contesta OK; la escritura tarda lo que el seguidor más lento (0,5 ms con todos en Nube Ejemplo, 45 ms si uno está en la región Sur).</figcaption></figure><div class="prose"><p>En la práctica casi nadie usa ninguno de los dos extremos puros. La <b>replicación semisíncrona</b> (<i>semi-synchronous</i>) exige la confirmación de <i>un</i> seguidor y deja a los demás asíncronos: así siempre hay al menos otra copia, y que un seguidor se caiga no frena al líder, porque otro toma su lugar como el síncrono. PostgreSQL lo permite con <code>synchronous_standby_names</code>, y MySQL tiene un complemento de replicación semisíncrona. Otras topologías mueven la carga de otra manera: en la <b>replicación en cadena</b> (<i>chain replication</i>) cada nodo reenvía al siguiente y solo el último contesta.</p><p>Con seguidores asíncronos aparece el <b>retraso de réplica</b> (<i>replication lag</i>): el tiempo que tarda una escritura en llegar a un seguidor. Con la red de Nube Ejemplo son décimas de milisegundo, pero bajo carga, en un seguidor lento o a través de regiones puede llegar a segundos. Y causa anomalías que el usuario nota:</p><ul><li><b>Leer lo que escribí</b> (<i>read-your-writes</i>): el cliente agrega un Croissant al carrito, la app recarga, la lectura cae en un seguidor atrasado y el Croissant «desaparece».</li><li><b>Lecturas monótonas</b> (<i>monotonic reads</i>): la primera lectura cae en un seguidor al día y ve el Croissant; la segunda cae en uno atrasado y ya no está: el tiempo parece ir hacia atrás.</li><li><b>Prefijo consistente</b> (<i>consistent prefix</i>): un seguidor aplica dos escrituras en un orden que nunca ocurrió.</li></ul><p>Las soluciones son prácticas: leer del líder lo que el propio usuario acaba de escribir, fijar a cada sesión un seguidor, o acompañar cada lectura con la posición del registro que el cliente ya vio y esperar a que el seguidor la alcance. Estas garantías de sesión se definen con precisión en el <a href="07-modelos-de-consistencia.html">capítulo 7</a>.</p></div></section>
+<section><h2>Conmutación por error y el cerebro dividido</h2><div class="prose"><p>Si el líder se cae, alguien tiene que ocupar su lugar. La <b>conmutación por error</b> (<i>failover</i>) tiene tres pasos, y los tres pueden salir mal:</p><ol class="steps"><li><span><b>Detectar la falla.</b> Se usa un detector de latidos como el del <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a>: latido cada 100 ms y tiempo de espera de 300 ms. Si el tiempo es demasiado corto, una pausa del recolector de basura o un pico de carga provoca una conmutación innecesaria, que a su vez aumenta la carga; si es demasiado largo, el servicio está caído mientras tanto.</span></li><li><span><b>Elegir un líder nuevo.</b> El candidato natural es el seguidor más al día, para perder lo menos posible. Elegirlo de manera segura es un problema de <b>consenso</b> (<i>consensus</i>), que se resuelve con un algoritmo como Raft (capítulos 8 y 9) o delegándolo en un servicio de coordinación: Patroni, que administra PostgreSQL, guarda en etcd o ZooKeeper quién tiene la llave del líder.</span></li><li><span><b>Reconfigurar.</b> Los clientes y los seguidores deben empezar a hablar con el líder nuevo, y el líder viejo, si vuelve, debe aceptar que ya no manda.</span></li></ol><p>Con replicación asíncrona hay un costo adicional: el líder nuevo puede no tener las últimas escrituras del viejo. Si el viejo regresa con escrituras que nadie más tiene, hay que descartarlas (en PostgreSQL, <code>pg_rewind</code> rebobina al líder viejo hasta el punto donde se separó), y las escrituras ya confirmadas a clientes desaparecen. Peor es cuando esas escrituras ya tocaron a otros sistemas: un identificador reutilizado, un correo enviado.</p><p>El caso peligroso es el <b>cerebro dividido</b> (<i>split brain</i>): dos nodos creen ser el líder a la vez. Ocurre cuando el <b>detector de fallas</b> (<i>failure detector</i>) se equivoca: el líder no estaba caído, estaba aislado por una <b>partición de red</b> (<i>network partition</i>), y los demás eligieron otro. Los dos aceptan escrituras y los datos divergen.</p></div><figure class="fig fig-flujo" id="05-diagrama-2"><div class="lienzo"><svg viewBox="0 0 880 330" style="min-width:760px" role="img" aria-label="Cerebro dividido con tres réplicas. Una partición de red deja a n1, el líder de la época 1, separado de n2 y n3. Sus latidos se pierden; tras 300 ms sin latidos, n2 y n3 declaran caído a n1 y n2 se vuelve líder de la época 2. Mientras tanto la app c1, que sigue conectada a n1, escribe un Croissant y recibe OK, y la caja c2 escribe en n2 que quita el Capuchino: hay dos líderes y dos escrituras que chocan. Al repararse la red, n1 se entera de la época 2 y descarta su escritura, aunque c1 ya había recibido su OK." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b52-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b52-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b52-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b52-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b52-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b52-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b52-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">EL LÍDER VIEJO NO SABE QUE YA NO LO ES</text>
+<rect x="14" y="51" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="68" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="120" y1="64" x2="860" y2="64" class="vida"/>
+<rect x="14" y="99" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="116" class="t t-s t-b" text-anchor="middle">n1 · época 1</text>
+<line x1="120" y1="112" x2="860" y2="112" class="vida"/>
+<rect x="14" y="147" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="164" class="t t-s t-b" text-anchor="middle">n3</text>
+<line x1="120" y1="160" x2="860" y2="160" class="vida"/>
+<rect x="14" y="195" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="212" class="t t-s t-b" text-anchor="middle">n2 · época 2</text>
+<line x1="120" y1="208" x2="860" y2="208" class="vida"/>
+<rect x="14" y="243" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="260" class="t t-s t-b" text-anchor="middle">c2</text>
+<line x1="120" y1="256" x2="860" y2="256" class="vida"/>
+<rect x="250" y="38" width="390" height="252" rx="4" class="caja" style="fill:var(--warm-soft);opacity:.55;stroke:none"/>
+<text x="445" y="54" class="t t-xs t-b" text-anchor="middle" style="fill:var(--warm)">PARTICIÓN DE RED: n1 queda aislada</text>
+<line x1="150" y1="112" x2="215" y2="160" class="ln" marker-end="url(#b52-m)"/>
+<text x="188.5" y="130" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">latido</text>
+<line x1="262" y1="112" x2="326.9" y2="164.8" class="ln"/>
+<line x1="320.9" y1="158.8" x2="332.9" y2="170.8" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<line x1="320.9" y1="170.8" x2="332.9" y2="158.8" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<text x="336.9" y="180.8" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">latido perdido</text>
+<circle cx="380" cy="208" r="5" class="c-fis"/>
+<text x="374" y="227" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">300 ms sin latidos: n1 caído</text>
+<line x1="392" y1="208" x2="440" y2="160" class="ln" marker-end="url(#b52-r)"/>
+<text x="424" y="178" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">soy líder, época 2</text>
+<line x1="300" y1="64" x2="350" y2="112" class="ln" marker-end="url(#b52-e)"/>
+<text x="319" y="82" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">put +Croissant</text>
+<circle cx="352" cy="112" r="5" class="c-apl"/>
+<text x="360" y="102" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aplica</text>
+<line x1="358" y1="112" x2="410" y2="64" class="ln" marker-end="url(#b52-e)"/>
+<text x="390" y="82" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">OK</text>
+<line x1="470" y1="256" x2="520" y2="208" class="ln" marker-end="url(#b52-e)"/>
+<text x="489" y="226" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">put −Capuchino</text>
+<circle cx="522" cy="208" r="5" class="c-enl"/>
+<text x="522" y="227" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aplica</text>
+<line x1="530" y1="208" x2="585" y2="160" class="ln" marker-end="url(#b52-t)"/>
+<text x="565.5" y="178" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">replicar</text>
+<line x1="545" y1="208" x2="605" y2="256" class="ln" marker-end="url(#b52-e)"/>
+<text x="581" y="246" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">OK</text>
+<line x1="675" y1="208" x2="735" y2="112" class="ln" marker-end="url(#b52-r)"/>
+<text x="713" y="154" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">época 2</text>
+<circle cx="738" cy="112" r="5" class="c-fis"/>
+<text x="738" y="102" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">descarta el Croissant</text>
+<text x="20" y="318" class="t t-s t-m" text-anchor="start">c1 recibió OK por una escritura que se perdió: un OK de un líder aislado no vale nada si nadie más lo vio.</text>
+</svg></div><figcaption><b>Cerebro dividido con tres réplicas.</b> Cinco líneas de tiempo: <code>c1</code>, <code>n1</code> (época 1), <code>n3</code>, <code>n2</code> (época 2) y <code>c2</code>. Una franja rosada marca la partición de red que deja a <code>n1</code> aislada. El latido de <code>n1</code> a <code>n2</code> se pierde (✕). Tras 300 ms sin latidos, <code>n2</code> declara caído a <code>n1</code> y se hace líder de la época 2 con el voto de <code>n3</code>. Mientras tanto <code>c1</code> escribe «agregar Croissant» en <code>n1</code>, que lo aplica y contesta OK; <code>c2</code> escribe «quitar Capuchino» en <code>n2</code>, que lo replica a <code>n3</code> y contesta OK. Al reparar la red, <code>n2</code> informa de la época 2 y <code>n1</code> descarta su Croissant, aunque <code>c1</code> ya había recibido el OK.</figcaption></figure><div class="prose"><p>La defensa es dar a cada líder un <b>número de época</b> (<i>epoch</i> o <i>term</i>) que crece con cada elección y exigir que cualquier mensaje de un líder lleve el suyo: quien ve una época mayor sabe que su líder está obsoleto y lo rechaza. El mismo principio, aplicado al almacenamiento, son los <i>fencing tokens</i> de los capítulos 9 y 14. Hay otra defensa más general, que es exigir que un líder confirme cada escritura con una <b>mayoría</b> (<i>majority</i>) de las réplicas: un líder aislado en minoría no reúne mayoría y no puede confirmar, y así no hay dos líderes que confirmen a la vez, porque dos mayorías se cruzan. Eso es lo que hace Raft. En sistemas más viejos se recurre al <b>cercado</b> (<i>fencing</i>) por la fuerza: apagar de forma remota al nodo dudoso (STONITH, <i>shoot the other node in the head</i>) antes de promover al otro.</p></div><div class="lab" id="05-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Cerebro dividido: corta la red entre el líder y los seguidores, deja que se elija otro y mira las dos escrituras que chocan</h3></div><p class="hint">Avanza paso a paso. Con los valores por omisión, n1 confirma sola: c1 ve su OK y la escritura se pierde al reparar la red. Cambia «¿Con quién confirma n1?» a «con un seguidor» o «con una mayoría» y repite: n1 ya no puede confirmar, c1 recibe un error y no hay nada que perder. Después vuelve a «confirma sola» y cambia la reconciliación a «se unen los carritos»: se conserva el Croissant, pero el Capuchino que la caja quitó reaparece.</p><style>
+[id="05-lab-2"] .c5l2-lienzo{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
+[id="05-lab-2"] .c5l2-lienzo svg{display:block;width:100%;min-width:560px;height:auto;font-family:var(--f-display)}
+[id="05-lab-2"] .c5l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:2px 0 4px}
+[id="05-lab-2"] .c5l2-guion{list-style:none;margin:0;padding:0;display:grid;gap:3px;font:500 .84rem var(--f-display)}
+[id="05-lab-2"] .c5l2-guion li{display:flex;gap:8px;align-items:baseline;padding:3px 8px;border-radius:6px;border:1px solid transparent;color:var(--muted)}
+[id="05-lab-2"] .c5l2-guion li b{font:700 .72rem var(--f-mono);min-width:1.6em}
+[id="05-lab-2"] .c5l2-guion li.hecho{color:var(--ink)}
+[id="05-lab-2"] .c5l2-guion li.sig{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+</style>
+<div class="opciones">
+  <label>¿Con quién confirma n1 cada escritura?
+    <select id="c5l2-conf">
+      <option value="solo" selected>Con nadie (asíncrona)</option>
+      <option value="uno">Con un seguidor (síncrona)</option>
+      <option value="mayoria">Con una mayoría (2 de 3)</option>
+    </select>
+  </label>
+  <label>Al reparar la red, ¿cómo se reconcilian?
+    <select id="c5l2-res">
+      <option value="epoca" selected>Manda el líder de la época mayor</option>
+      <option value="union">Se unen los carritos</option>
+    </select>
+  </label>
+</div>
+<span class="c5l2-rot">El guion</span>
+<ol class="c5l2-guion" id="c5l2-guion" aria-label="Pasos del guion"></ol>
+<div class="btns" role="group" aria-label="Control de la simulación">
+  <button type="button" class="primary" id="c5l2-paso">Paso</button>
+  <button type="button" id="c5l2-rs">Reiniciar</button>
+</div>
+<div class="c5l2-lienzo"><svg id="c5l2-svg" viewBox="0 0 760 320" role="img" aria-label="Tres réplicas n1, n2 y n3 con su época, su papel y el contenido de carrito:15, y la red que las une"></svg></div>
+<div class="readout texto" id="c5l2-out" aria-live="polite"><span>Pulsa «Paso» para cortar la red.</span></div>
+<p class="hint">Simulador en JavaScript con reloj simulado. n1 empieza de líder en la época 1; el detector de fallas es el del capítulo 2 (latido cada 100 ms, tiempo de espera de 300 ms). La app (c1) escribe un Croissant (producto 13) en n1; la caja (c2) quita el Capuchino (producto 3) en n2, como en el capítulo 3. «Confirmar con una mayoría» es lo que hace Raft (capítulo 9): un líder aislado en minoría no puede confirmar nada. Con «se unen los carritos» se ve lo que un almacén sin época ni marcas de borrado hace con una eliminación.</p></div><div class="caso"><b>Un caso real</b><p>En octubre de 2018, GitHub perdió durante 43 segundos la conectividad entre su centro de datos principal de la costa este de EE. UU. y el nodo de red que lo une con el resto. Orchestrator, la herramienta que administra la topología de sus bases MySQL, vio a los líderes de esa costa como inalcanzables y promovió líderes en el centro de datos de la costa oeste. Cuando la conectividad volvió, ya había escrituras en los dos lados que no estaban en el otro, y el servicio funcionó degradado 24 horas y 11 minutos mientras se reconciliaban los datos. La lección de su análisis es la de esta sección: una conmutación automática hecha con replicación asíncrona puede crear dos historias, y reunirlas es trabajo humano.</p></div></section>
+<section><h2>Varios líderes: conflictos de escritura y cómo resolverlos</h2><div class="prose"><p>Un solo líder es un cuello de botella y un punto lejano: si los clientes están en tres regiones, dos de ellas deben cruzar el océano para cada escritura. La <b>replicación multilíder</b> (<i>multi-leader</i>) permite que haya un líder por región (o por dispositivo): cada líder acepta escrituras locales, contesta OK enseguida y las replica de forma asíncrona a los demás. Lo usan las bases con varios centros de datos, CouchDB, y cualquier aplicación que funcione sin conexión: el teléfono con una copia local de los datos es, en el fondo, un líder más.</p><p>La ganancia es latencia y tolerancia a la caída de una región. El precio es que <b>dos líderes pueden aceptar escrituras concurrentes sobre el mismo dato</b>, y ninguno se entera hasta que le llega la del otro. Lo vimos en el <a href="03-tiempo-y-relojes.html">capítulo 3</a>: la app agrega un Croissant al <code>carrito:15</code> por <code>n1</code> y, casi a la vez, la caja quita el Capuchino por <code>n2</code>.</p></div><figure class="fig fig-esquema" id="05-diagrama-3"><div class="lienzo"><svg viewBox="0 0 880 470" style="min-width:760px" role="img" aria-label="Replicación con varios líderes, uno por región: n1 en Norte, n2 en Ciudad Ejemplo y n3 en Sur, con tiempos de ida y vuelta de 20 ms entre Norte y Ciudad Ejemplo, 30 ms entre Ciudad Ejemplo y Sur y 45 ms entre Norte y Sur. El carrito:15 vale {3: 1}, un Capuchino. La app agrega un Croissant en n1 y a la vez la caja quita el Capuchino en n2; cada líder confirma sin esperar a los demás y los dos cambios se cruzan. Abajo, tres formas de resolver el conflicto: el último gana, que pierde un cambio; unir los carritos, que hace reaparecer el Capuchino; y conservar las dos versiones para que la aplicación decida." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b53-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b53-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b53-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b53-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b53-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b53-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b53-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CADA REGIÓN ACEPTA ESCRITURAS Y LAS REPLICA A LAS DEMÁS DESPUÉS</text>
+<rect x="365" y="40" width="150" height="62" rx="6" class="c-enl"/>
+<text x="440" y="67.5" class="t t-s t-b" text-anchor="middle">n1 · Norte</text>
+<text x="440" y="82.5" class="t t-s t-m" text-anchor="middle">carrito:15 = {3: 1, 13: 1}</text>
+<rect x="100" y="200" width="150" height="62" rx="6" class="c-enl"/>
+<text x="175" y="227.5" class="t t-s t-b" text-anchor="middle">n2 · Ciudad Ejemplo</text>
+<text x="175" y="242.5" class="t t-s t-m" text-anchor="middle">carrito:15 = {}</text>
+<rect x="630" y="200" width="150" height="62" rx="6" class="c-enl"/>
+<text x="705" y="227.5" class="t t-s t-b" text-anchor="middle">n3 · Sur</text>
+<text x="705" y="242.5" class="t t-s t-m" text-anchor="middle">carrito:15 = {3: 1}</text>
+<line x1="365" y1="90" x2="250" y2="215" class="ln ln-d" marker-end="url(#b53-m)"/>
+<line x1="250" y1="235" x2="365" y2="105" class="ln ln-d" marker-end="url(#b53-m)"/>
+<line x1="515" y1="90" x2="630" y2="215" class="ln ln-d" marker-end="url(#b53-m)"/>
+<line x1="280" y1="232" x2="630" y2="232" class="ln ln-d" marker-end="url(#b53-m)"/>
+<text x="290" y="132" class="t t-s t-m" text-anchor="end">20 ms</text>
+<text x="582" y="132" class="t t-s t-m" text-anchor="start">45 ms</text>
+<text x="440" y="224" class="t t-s t-m" text-anchor="middle">30 ms</text>
+<rect x="110" y="36" width="150" height="44" rx="6" class="caja"/>
+<text x="185" y="54.5" class="t t-s t-b" text-anchor="middle">la app</text>
+<text x="185" y="69.5" class="t t-s t-m" text-anchor="middle">agrega un Croissant</text>
+<line x1="262" y1="58" x2="363" y2="62" class="ln" marker-end="url(#b53-e)"/>
+<rect x="110" y="318" width="150" height="44" rx="6" class="caja"/>
+<text x="185" y="336.5" class="t t-s t-b" text-anchor="middle">la caja</text>
+<text x="185" y="351.5" class="t t-s t-m" text-anchor="middle">quita el Capuchino</text>
+<line x1="185" y1="316" x2="185" y2="264" class="ln" marker-end="url(#b53-e)"/>
+<text x="740" y="120" class="t t-s t-m" text-anchor="start">cada líder contesta OK a su cliente</text>
+<text x="740" y="136" class="t t-s t-m" text-anchor="start">sin esperar a los otros dos</text>
+<text x="560" y="300" class="t t-s t-m" text-anchor="middle">los cambios cruzan la red</text>
+<text x="560" y="316" class="t t-s t-m" text-anchor="middle">y cada líder recibe el del otro</text>
+<rect x="20" y="372" width="270" height="84" rx="6" class="c-fis"/>
+<text x="155" y="403" class="t t-s t-b" text-anchor="middle">① El último gana</text>
+<text x="155" y="418" class="t t-s t-m" text-anchor="middle">por marca de tiempo</text>
+<text x="155" y="433" class="t t-s t-m" text-anchor="middle">pierde un cambio sin avisar</text>
+<rect x="305" y="372" width="270" height="84" rx="6" class="c-apl"/>
+<text x="440" y="403" class="t t-s t-b" text-anchor="middle">② Unir los dos carritos</text>
+<text x="440" y="418" class="t t-s t-m" text-anchor="middle">resultado {3: 1, 13: 1}</text>
+<text x="440" y="433" class="t t-s t-m" text-anchor="middle">el Capuchino quitado reaparece</text>
+<rect x="590" y="372" width="270" height="84" rx="6" class="c-enl"/>
+<text x="725" y="403" class="t t-s t-b" text-anchor="middle">③ Conservar las dos versiones</text>
+<text x="725" y="418" class="t t-s t-m" text-anchor="middle">(hermanas, siblings)</text>
+<text x="725" y="433" class="t t-s t-m" text-anchor="middle">la aplicación o un CRDT decide</text>
+</svg></div><figcaption><b>Tres regiones, un líder por región.</b> <code>n1</code> en Norte, <code>n2</code> en Ciudad Ejemplo y <code>n3</code> en Sur, unidos por enlaces punteados con su tiempo de ida y vuelta: 20 ms (Norte–Ciudad Ejemplo), 30 ms (Ciudad Ejemplo–Sur) y 45 ms (Norte–Sur). <code>carrito:15</code> empezó en <code>{3: 1}</code>. La app escribe un Croissant en <code>n1</code> y la caja quita el Capuchino en <code>n2</code>; cada líder confirma a su cliente sin esperar a los demás. Abajo, tres maneras de reconciliar: ① el último gana, que pierde un cambio; ② unir los dos carritos, que hace reaparecer el Capuchino; ③ conservar las dos versiones para que la aplicación o un <b>CRDT</b> (<i>Conflict-free Replicated Data Type</i>, tipo de datos replicado sin conflicto) decidan.</figcaption></figure><div class="prose"><p>Hay tres estrategias, de la mejor a la menos mala:</p><ol class="steps"><li><span><b>Evitar el conflicto.</b> Si todas las escrituras de un mismo carrito pasan siempre por el mismo líder (el de la región «de casa» del cliente), dos escrituras del mismo dato nunca son concurrentes. Es la solución más simple y la más usada; falla si el cliente viaja o cae la región.</span></li><li><span><b>Converger de manera determinista.</b> Todas las réplicas deben aplicar la misma regla y llegar al mismo estado. La regla más simple es «el último que escribe gana» (<i>last write wins</i>, LWW) con una marca de tiempo; ya sabemos que con relojes de pared descarta cambios sin avisar. Otra regla es unir los valores: fácil para un conjunto que solo crece, pero la unión de <code>{3: 1, 13: 1}</code> y <code>{}</code> devuelve el Capuchino que alguien quitó a propósito, el defecto que Dynamo conoce con su carrito de compras.</span></li><li><span><b>Guardar todas las versiones concurrentes y dejar que alguien las resuelva.</b> El almacén conserva las <b>versiones hermanas</b> (<i>siblings</i>), detectadas con relojes vectoriales (<a href="03-tiempo-y-relojes.html">capítulo 3</a>), y la lectura las devuelve juntas; la aplicación las mezcla, o se usa un tipo de datos diseñado para que la mezcla siempre salga bien: los CRDT del <a href="12-crdt.html">capítulo 12</a>.</span></li></ol><p>Otro problema del multilíder es la <b>topología</b> por la que viajan los cambios (en anillo, en estrella o todos con todos): con todos con todos, una actualización puede llegar a una réplica antes que la escritura que la causó, y hace falta ordenarlas con la causalidad, otra vez con vectores.</p></div></section>
+<section><h2>Sin líder: quórums con R + W &gt; N y por qué no basta para la linealizabilidad</h2><div class="prose"><p>El tercer diseño elimina al líder. Es el de <b>Dynamo</b>, el almacén de Amazon descrito por DeCandia y otros en 2007, y de sus descendientes: Cassandra, Riak y Voldemort. Cualquier réplica acepta lecturas y escrituras. Para escribir, el cliente (o un nodo que hace de <b>coordinador</b>, <i>coordinator</i>) envía la escritura a las <span class="math">N</span> réplicas del dato y da la operación por buena cuando responden <span class="math">W</span>; para leer, consulta a <span class="math">R</span> réplicas y se queda con la respuesta de <b>versión más reciente</b>. Si una réplica está caída, no pasa nada mientras queden suficientes: no hay conmutación ni elección.</p></div><div class="enunciado enunciado-definicion" id="c5-quorum"><p class="enunciado-t"><b>Definición 5.1</b> <span class="nombre">(quórum de lectura y de escritura)</span></p><p>Un almacén con <span class="math">N</span> réplicas por dato usa el <b>quórum</b> (<i>quorum</i>) <b>de escritura</b> <span class="math">W</span> (cuántas réplicas deben confirmar para que una escritura cuente como hecha) y el <b>quórum de lectura</b> <span class="math">R</span> (a cuántas se consulta). Una <b>configuración de quórum</b> (<i>quorum configuration</i>) es una tripleta <span class="math">(N, R, W)</span>. La configuración común en las instancias de Dynamo (DeCandia y otros, 2007) es <span class="math">(3, 2, 2)</span>.</p></div><div class="enunciado enunciado-teorema" id="c5-interseccion"><p class="enunciado-t"><b>Teorema 5.2</b> <span class="nombre">(intersección de quórums)</span></p><p>Si <span class="math">R + W &gt; N</span>, todo conjunto de <span class="math">W</span> réplicas que confirmaron una escritura y todo conjunto de <span class="math">R</span> réplicas que responden una lectura tienen al menos una réplica en común.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c5-interseccion">Teorema 5.2</a></summary><p>Sean <span class="math">Q_w</span> el conjunto de escritura, con <span class="math">|Q_w| = W</span>, y <span class="math">Q_r</span> el de lectura, con <span class="math">|Q_r| = R</span>. Los dos son subconjuntos de las <span class="math">N</span> réplicas, así que <span class="math">|Q_w \cup Q_r| \le N</span>. Por inclusión y exclusión,</p><div class="math-display">|Q_w \cap Q_r| = |Q_w| + |Q_r| - |Q_w \cup Q_r| \ge W + R - N \ge 1. \qquad \blacksquare</div><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>La consecuencia práctica: <b>la lectura siempre toca una réplica que tiene la última escritura terminada</b>, y si cada valor lleva un número de versión, quedarse con el mayor devuelve esa escritura (o una más nueva). Con <span class="math">(3, 2, 2)</span> se tolera una réplica caída tanto para leer como para escribir, porque <span class="math">N - W = N - R = 1</span>. Las otras configuraciones sacrifican algo: <span class="math">(3, 1, 3)</span> hace lecturas baratas y escrituras que se detienen con una sola caída; <span class="math">(3, 3, 1)</span> es lo contrario; <span class="math">(5, 3, 3)</span> tolera dos. El mismo cálculo explica por qué las mayorías son el quórum natural del consenso (capítulo 8): con <span class="math">W = R = \lfloor N/2 \rfloor + 1</span>, dos mayorías siempre se cruzan.</p></div><figure class="fig fig-flujo" id="05-diagrama-4"><div class="lienzo"><svg viewBox="0 0 880 358" style="min-width:760px" role="img" aria-label="Escritura y lectura con quórum, con tres réplicas, W = 2 y R = 2. El cliente c1 escribe la versión 2 de carrito:15 en las tres réplicas; n1 y n2 confirman y c1 recibe OK con esas dos confirmaciones, mientras la copia a n3 tarda. Después c2 lee de n2 y de n3: n2 devuelve la versión 2 y n3 todavía la versión 1; c2 se queda con la versión mayor y repara a n3 enviándole la versión 2. El conjunto de escritura {n1, n2} y el de lectura {n2, n3} comparten n2." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b54-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b54-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b54-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b54-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b54-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b54-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b54-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">W = 2 Y R = 2: LA LECTURA SIEMPRE TOCA UNA RÉPLICA QUE TIENE LA ESCRITURA</text>
+<rect x="14" y="45" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="62" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="120" y1="58" x2="860" y2="58" class="vida"/>
+<rect x="14" y="91" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="108" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="120" y1="104" x2="860" y2="104" class="vida"/>
+<rect x="14" y="137" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="154" class="t t-s t-b" text-anchor="middle">n2</text>
+<line x1="120" y1="150" x2="860" y2="150" class="vida"/>
+<rect x="14" y="183" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="200" class="t t-s t-b" text-anchor="middle">n3</text>
+<line x1="120" y1="196" x2="860" y2="196" class="vida"/>
+<rect x="14" y="229" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="246" class="t t-s t-b" text-anchor="middle">c2</text>
+<line x1="120" y1="242" x2="860" y2="242" class="vida"/>
+<line x1="140" y1="58" x2="200" y2="104" class="ln" marker-end="url(#b54-e)"/>
+<text x="154" y="65.8" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">put v2</text>
+<line x1="150" y1="58" x2="225" y2="150" class="ln" marker-end="url(#b54-e)"/>
+<line x1="160" y1="58" x2="640" y2="196" class="ln ln-d" marker-end="url(#b54-e)"/>
+<text x="528" y="155.5" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">put v2 (tarda)</text>
+<line x1="204" y1="104" x2="262" y2="58" class="ln" marker-end="url(#b54-t)"/>
+<text x="223.2" y="81.6" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">ack</text>
+<line x1="229" y1="150" x2="280" y2="58" class="ln" marker-end="url(#b54-t)"/>
+<text x="267.05" y="99.4" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">ack</text>
+<circle cx="288" cy="58" r="5" class="c-enl"/>
+<text x="296" y="48" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">2 ack = W: OK</text>
+<line x1="340" y1="242" x2="395" y2="150" class="ln" marker-end="url(#b54-m)"/>
+<text x="353.25" y="203.8" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">get</text>
+<line x1="348" y1="242" x2="405" y2="196" class="ln" marker-end="url(#b54-m)"/>
+<line x1="398" y1="150" x2="455" y2="242" class="ln" marker-end="url(#b54-t)"/>
+<text x="411.7" y="155.2" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">v2</text>
+<line x1="408" y1="196" x2="462" y2="242" class="ln" marker-end="url(#b54-f)" style="stroke:var(--warm);stroke-width:2"/>
+<text x="426" y="222" class="t t-xs" text-anchor="end" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">v1</text>
+<circle cx="466" cy="242" r="5" class="c-enl"/>
+<text x="458" y="261" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">devuelve v2</text>
+<line x1="530" y1="242" x2="590" y2="196" class="ln" marker-end="url(#b54-e)"/>
+<text x="562" y="262" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">reparar: put v2</text>
+<circle cx="592" cy="196" r="5" class="c-enl"/>
+<text x="604" y="214" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">aplica v2</text>
+<rect x="660" y="44" width="200" height="84" rx="8" class="caja"/>
+<text x="760" y="66" class="t t-s" text-anchor="middle">W = {n1, n2}</text>
+<text x="760" y="83" class="t t-s" text-anchor="middle">R = {n2, n3}</text>
+<text x="760" y="100" class="t t-s" text-anchor="middle">se cruzan en n2</text>
+<text x="20" y="326" class="t t-s t-m" text-anchor="start">Si c2 hubiera leído de n3 solo (R = 1), habría devuelto el carrito viejo: R + W &gt; N lo evita.</text>
+<text x="20" y="346" class="t t-s t-m" text-anchor="start">ack (acknowledgment): confirmación de recibo que una réplica envía a quien le escribió.</text>
+</svg></div><figcaption><b>Escritura y lectura con quórum, W = 2 y R = 2.</b> <code>c1</code> escribe la versión 2 de <code>carrito:15</code> en las tres réplicas; <code>n1</code> y <code>n2</code> confirman, <code>c1</code> cuenta dos <code>ack</code> (<i>acknowledgment</i>, confirmación de recibo) y recibe OK, mientras la copia a <code>n3</code> (línea punteada) tarda. Después <code>c2</code> lee de <code>n2</code> y <code>n3</code>: <code>n2</code> devuelve v2 y <code>n3</code> todavía v1, así que <code>c2</code> devuelve v2, la versión mayor, y repara a <code>n3</code> enviándole el put de v2. Una caja resume que el conjunto de escritura <code>{n1, n2}</code> y el de lectura <code>{n2, n3}</code> se cruzan en <code>n2</code>.</figcaption></figure><div class="prose"><p>Pruébalo: el laboratorio manda una escritura con <span class="math">W</span> confirmaciones, deja las demás copias «en camino» y cuenta, entre todas las combinaciones de <span class="math">R</span> réplicas que una lectura podría consultar, cuántas devuelven el valor viejo.</p></div><div class="lab" id="05-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Quórums: cambia N, R y W, apaga réplicas y mira qué lecturas devuelven el valor viejo</h3></div><p class="hint">Empieza con N = 3, R = 2, W = 2 y pulsa «Escribir»: ninguna de las 3 combinaciones de lectura devuelve el valor viejo. Baja R a 1 (R + W = 3, no mayor que N) y mira cuáles lecturas fallan. Vuelve a R = 2, apaga n2 y escribe: con solo n1 y n3 vivas, W = 2 todavía se cumple. Apaga también n3 y escribe: la escritura se rechaza, pero n1 la guarda. Para ver esa versión que nunca se confirmó, enciende n2 (que sigue en v1) y lee, o baja R a 1 y lee: con solo n1 viva y R = 2 la lectura es imposible. Prueba N = 5 con R = 3 y W = 3.</p><style>
+[id="05-lab-1"] .c5l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:2px 0 4px}
+[id="05-lab-1"] .c5l1-lienzo{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
+[id="05-lab-1"] .c5l1-lienzo svg{display:block;width:100%;min-width:560px;height:auto;font-family:var(--f-display)}
+[id="05-lab-1"] .c5l1-tg{display:flex;flex-wrap:wrap;gap:6px}
+[id="05-lab-1"] .c5l1-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+[id="05-lab-1"] .c5l1-chip{font:600 .74rem var(--f-mono);padding:2px 7px;border-radius:999px;border:1.5px solid var(--good);background:var(--good-soft);color:var(--ink)}
+[id="05-lab-1"] .c5l1-chip.viejo{border-color:var(--warm);background:var(--warm-soft)}
+[id="05-lab-1"] .c5l1-chip.fantasma{border-color:var(--accent);background:var(--accent-soft)}
+[id="05-lab-1"] .c5l1-ley{display:flex;flex-wrap:wrap;gap:10px;font:500 .78rem var(--f-display);color:var(--muted)}
+[id="05-lab-1"] .c5l1-ley i{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid;vertical-align:-2px;margin-right:4px}
+</style>
+<div class="ctls">
+  <div class="ctl"><label for="c5l1-n">Réplicas (N)</label><output id="c5l1-n-o"></output><input type="range" id="c5l1-n" min="1" max="7" step="1" value="3"></div>
+  <div class="ctl"><label for="c5l1-w">Confirmaciones de escritura (W)</label><output id="c5l1-w-o"></output><input type="range" id="c5l1-w" min="1" max="3" step="1" value="2"></div>
+  <div class="ctl"><label for="c5l1-r">Respuestas de lectura (R)</label><output id="c5l1-r-o"></output><input type="range" id="c5l1-r" min="1" max="3" step="1" value="2"></div>
+</div>
+<span class="c5l1-rot">Apaga o enciende réplicas</span>
+<div class="c5l1-tg" id="c5l1-tg" role="group" aria-label="Réplicas encendidas o apagadas"></div>
+<div class="btns" role="group" aria-label="Acciones">
+  <button type="button" class="primary" id="c5l1-esc">Escribir una versión nueva</button>
+  <button type="button" id="c5l1-ent">Entregar lo que va en camino</button>
+  <button type="button" id="c5l1-rep">Reparar las réplicas vivas</button>
+  <button type="button" id="c5l1-rs">Reiniciar</button>
+</div>
+<div class="c5l1-lienzo"><svg id="c5l1-svg" viewBox="0 0 760 170" role="img" aria-label="Las réplicas del almacén con la versión de carrito:15 que guarda cada una"></svg></div>
+<div class="c5l1-ley"><span><i style="border-color:var(--good);background:var(--good-soft)"></i>tiene la última confirmada</span><span><i style="border-color:var(--warm);background:var(--warm-soft)"></i>valor viejo</span><span><i style="border-color:var(--accent);background:var(--accent-soft)"></i>versión no confirmada</span><span><i style="border-color:var(--muted);border-style:dashed;background:var(--paper)"></i>apagada</span></div>
+<div class="readout texto" id="c5l1-out" aria-live="polite"><span>Pulsa «Escribir una versión nueva».</span></div>
+<p class="hint">Cada escritura se manda a todas las réplicas vivas, pero el líder del cliente cuenta como hecha la escritura cuando responden las W primeras (n1, n2… en ese orden); las demás reciben la copia después («en camino»). La lectura consulta R réplicas vivas y se queda con la versión mayor. El laboratorio enumera todas las parejas, ternas… de réplicas que una lectura podría consultar. Las versiones son enteros que lleva un solo escritor: en un almacén real las decide un reloj lógico o vectorial (capítulo 3). Una escritura rechazada no se deshace: las réplicas que la recibieron la conservan.</p></div><div class="prose"><p>Entonces, ¿un quórum con <span class="math">R + W &gt; N</span> da un almacén <b>linealizable</b> (<i>linearizable</i>: que se comporte como si hubiera una sola copia y cada operación ocurriera en un instante entre su inicio y su fin, <a href="07-modelos-de-consistencia.html">capítulo 7</a>)? <b>No</b>, aunque parezca que sí. Hay varios huecos:</p><ul><li><b>Escrituras en curso.</b> El teorema habla de escrituras <i>terminadas</i>. Mientras una escritura avanza, unas réplicas ya la tienen y otras no, y dos lecturas seguidas pueden ver el valor nuevo y luego el viejo (diagrama de abajo).</li><li><b>Escrituras fallidas.</b> Una escritura que no reunió <span class="math">W</span> respuestas no se deshace en las réplicas que la recibieron, y una lectura puede devolverla aunque el cliente haya recibido un error.</li><li><b>Quórum relajado</b> (<i>sloppy quorum</i>). Si algunas de las <span class="math">N</span> réplicas «de casa» están caídas, Dynamo y Cassandra aceptan que otros nodos reciban la escritura en su nombre y la <b>entreguen con aviso</b> (<i>hinted handoff</i>) cuando la réplica vuelva. Mejora la disponibilidad de escritura, pero entonces los <span class="math">W</span> nodos que confirmaron pueden no ser ninguno de los <span class="math">R</span> que se consultan después.</li><li><b>Relojes y conflictos.</b> Si dos escrituras concurrentes se resuelven por marca de tiempo (LWW) y los relojes no coinciden, la «última» puede no serlo.</li></ul></div><figure class="fig fig-flujo" id="05-diagrama-5"><div class="lienzo"><svg viewBox="0 0 880 410" style="min-width:760px" role="img" aria-label="Contraejemplo de linealizabilidad con quórum de lectura y escritura que se solapan (N = 3, R = 2, W = 2). El cliente c1 escribe la versión 2; la copia llega a n1 pronto y a n2 muy tarde, y la escritura no termina hasta que n2 confirma. Mientras dura, el cliente c2 lee de n1 y n3 y ve la versión 2. Cuando c2 ya terminó, el cliente c3 empieza a leer de n2 y n3, que todavía tienen la versión 1, y devuelve la versión 1. Un valor nuevo seguido por uno viejo, con la segunda lectura empezando después de que terminó la primera, no tiene ninguna ordenación con una sola copia: no es linealizable." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b55-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b55-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b55-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b55-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b55-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b55-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b55-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">R + W &gt; N NO ALCANZA PARA LA LINEALIZABILIDAD: UNA ESCRITURA A MEDIAS</text>
+<rect x="14" y="43" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="60" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="120" y1="56" x2="860" y2="56" class="vida"/>
+<rect x="14" y="87" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="104" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="120" y1="100" x2="860" y2="100" class="vida"/>
+<rect x="14" y="131" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="148" class="t t-s t-b" text-anchor="middle">n2</text>
+<line x1="120" y1="144" x2="860" y2="144" class="vida"/>
+<rect x="14" y="175" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="192" class="t t-s t-b" text-anchor="middle">n3</text>
+<line x1="120" y1="188" x2="860" y2="188" class="vida"/>
+<rect x="14" y="219" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="236" class="t t-s t-b" text-anchor="middle">c2</text>
+<line x1="120" y1="232" x2="860" y2="232" class="vida"/>
+<rect x="14" y="263" width="88" height="26" rx="13" class="caja"/>
+<text x="58" y="280" class="t t-s t-b" text-anchor="middle">c3</text>
+<line x1="120" y1="276" x2="860" y2="276" class="vida"/>
+<rect x="150" y="46" width="560" height="20" rx="10" class="c-enl" style="opacity:.5"/>
+<text x="430" y="60" class="t t-xs t-b" text-anchor="middle">put(carrito:15, v2) en curso</text>
+<line x1="160" y1="56" x2="215" y2="100" class="ln" marker-end="url(#b55-e)"/>
+<circle cx="218" cy="100" r="5" class="c-enl"/>
+<text x="226" y="119" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">v2</text>
+<line x1="165" y1="56" x2="640" y2="144" class="ln ln-d" marker-end="url(#b55-e)"/>
+<text x="507" y="109.36" class="t t-xs" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">tarda mucho en llegar a n2</text>
+<circle cx="642" cy="144" r="5" class="c-enl"/>
+<text x="650" y="163" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">v2</text>
+<line x1="648" y1="144" x2="706" y2="56" class="ln" marker-end="url(#b55-t)"/>
+<text x="685" y="100" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">ack</text>
+<rect x="280" y="222" width="120" height="20" rx="10" class="c-tra" style="opacity:.6"/>
+<text x="340" y="236" class="t t-xs t-b" text-anchor="middle">lee c2</text>
+<line x1="292" y1="232" x2="330" y2="100" class="ln" marker-end="url(#b55-m)"/>
+<line x1="334" y1="100" x2="372" y2="232" class="ln" marker-end="url(#b55-t)"/>
+<text x="347.7" y="123.8" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">v2</text>
+<line x1="300" y1="232" x2="340" y2="188" class="ln" marker-end="url(#b55-m)"/>
+<line x1="344" y1="188" x2="384" y2="232" class="ln" marker-end="url(#b55-f)"/>
+<text x="372" y="210" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">v1</text>
+<circle cx="404" cy="232" r="5" class="c-enl"/>
+<text x="396" y="251" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">devuelve v2</text>
+<rect x="440" y="266" width="130" height="20" rx="10" class="c-tra" style="opacity:.6"/>
+<text x="505" y="280" class="t t-xs t-b" text-anchor="middle">lee c3</text>
+<line x1="452" y1="276" x2="490" y2="144" class="ln" marker-end="url(#b55-m)"/>
+<line x1="494" y1="144" x2="532" y2="276" class="ln" marker-end="url(#b55-f)"/>
+<text x="509.6" y="176.4" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">v1</text>
+<line x1="462" y1="276" x2="502" y2="188" class="ln" marker-end="url(#b55-m)"/>
+<line x1="506" y1="188" x2="548" y2="276" class="ln" marker-end="url(#b55-f)"/>
+<text x="535" y="232" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">v1</text>
+<circle cx="582" cy="276" r="5" class="c-fis"/>
+<text x="574" y="295" class="t t-xs" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round">devuelve v1</text>
+<text x="20" y="346" class="t t-s t-b" text-anchor="start">c2 vio v2 y, después de que terminó, c3 vio v1: con una sola copia eso es imposible.</text>
+<text x="20" y="366" class="t t-s t-m" text-anchor="start">El solapamiento de R y W garantiza ver las escrituras terminadas, no las que siguen en curso.</text>
+<text x="20" y="386" class="t t-s t-m" text-anchor="start">Salidas: que el lector reescriba lo leído antes de devolverlo (Attiya, Bar-Noy y Dolev) o usar consenso (capítulos 8 y 9).</text>
+</svg></div><figcaption><b>Con R + W &gt; N, una lectura puede ver un valor nuevo y la siguiente uno viejo.</b> Seis líneas de tiempo. <code>c1</code> escribe la versión 2; la copia llega pronto a <code>n1</code> y muy tarde a <code>n2</code> (línea punteada), y el <code>put</code> solo termina cuando <code>n2</code> confirma. Mientras dura, <code>c2</code> lee de <code>n1</code> y <code>n3</code>: <code>n1</code> responde v2, <code>n3</code> responde v1, y <code>c2</code> devuelve v2. Cuando <code>c2</code> ya terminó, <code>c3</code> empieza una lectura de <code>n2</code> y <code>n3</code>, que responden v1, y devuelve v1. Una lectura que empieza después de que otra terminó devuelve algo más viejo: con una sola copia sería imposible.</figcaption></figure><div class="prose"><p>Un quórum da lecturas «casi frescas», no linealizables. Para serlo, hace falta que la lectura <b>reescriba</b> lo que leyó en un quórum antes de devolverlo (el protocolo de Attiya, Bar-Noy y Dolev, 1995, conocido por sus iniciales, ABD) o recurrir al consenso. Cassandra ofrece operaciones condicionales («si no existe, inserta») con Paxos para los casos en que importa. En el almacén del curso, que necesita los dos mundos, esa es la razón de que el capítulo 9 lo reemplace por Raft.</p></div></section>
+<section><h2>Reparación en lectura, antientropía y árboles de Merkle</h2><div class="prose"><p>Si una réplica estuvo caída o recibió tarde la escritura, queda con datos viejos: está <b>desincronizada</b>. Los sistemas sin líder la ponen al día de dos maneras que se complementan:</p><ul><li><b>Reparación en lectura</b> (<i>read repair</i>): cuando una lectura consulta varias réplicas y ve que una trae una versión menor, el coordinador le envía la versión mayor. Es lo que <code>c2</code> hace con <code>n3</code> en el diagrama anterior. Repara lo que se <i>lee</i>, pero un dato que nadie lee puede quedar viejo mucho tiempo.</li><li><b>Antientropía</b> (<i>anti-entropy</i>): un proceso en segundo plano compara las réplicas completas y copia las diferencias. El problema es comparar millones de claves sin enviarlas todas por la red.</li></ul><p>La solución es el <b>árbol de Merkle</b> (<i>Merkle tree</i>, propuesto por Ralph Merkle a fines de los años setenta). Cada réplica calcula el <i>hash</i> (huella o resumen de longitud fija) de cada hoja (la clave con su valor), y cada nodo interior guarda el <i>hash</i> de la concatenación de los de sus dos hijos; la raíz resume todo el conjunto. Dos réplicas intercambian solo las raíces: si coinciden, son idénticas y se terminó con un solo <i>hash</i>. Si no, comparan los hijos, bajan por el que difiere y llegan a las hojas distintas. Con <span class="math">n</span> claves se comparan del orden de <span class="math">\log_2 n</span> <i>hashes</i> por cada diferencia en lugar de <span class="math">n</span> claves. Dynamo lo usa para sincronizar réplicas, y Cassandra lo usa en <code>nodetool repair</code>.</p></div><figure class="fig fig-esquema" id="05-diagrama-6"><div class="lienzo"><svg viewBox="0 0 880 488" style="min-width:760px" role="img" aria-label="Árbol de Merkle de ocho claves, puntos:1 a puntos:8, para comparar dos réplicas con pocos hashes. Cada hoja guarda el hash de su clave y su valor; cada nodo guarda el hash de la concatenación de los de sus dos hijos; la raíz resume todo. La réplica A tiene raíz e62c y la B, 4761: difieren. Se baja siempre por el hijo cuyo hash difiere: el nodo izquierdo del segundo nivel (5fb9 contra 44a2), su hijo izquierdo (db55 contra 370f) y de sus dos hojas se compara puntos:1, igual, y puntos:2 (e959 contra 3fd9), distinta, donde A tiene 354 y B tiene 254. Con una sola diferencia se compararon 5 hashes en lugar de 8 claves." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b56-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b56-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b56-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b56-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b56-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b56-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="b56-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">DOS RÉPLICAS COMPARAN LA RAÍZ Y BAJAN SOLO POR LO QUE DIFIERE</text>
+<line x1="73" y1="350" x2="126.5" y2="300" class="ln"/>
+<line x1="180" y1="350" x2="126.5" y2="300" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<line x1="287" y1="350" x2="340.5" y2="300" class="ln"/>
+<line x1="394" y1="350" x2="340.5" y2="300" class="ln"/>
+<line x1="501" y1="350" x2="554.5" y2="300" class="ln"/>
+<line x1="608" y1="350" x2="554.5" y2="300" class="ln"/>
+<line x1="715" y1="350" x2="768.5" y2="300" class="ln"/>
+<line x1="822" y1="350" x2="768.5" y2="300" class="ln"/>
+<line x1="126.5" y1="250" x2="233.5" y2="200" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<line x1="340.5" y1="250" x2="233.5" y2="200" class="ln"/>
+<line x1="554.5" y1="250" x2="661.5" y2="200" class="ln"/>
+<line x1="768.5" y1="250" x2="661.5" y2="200" class="ln"/>
+<line x1="233.5" y1="150" x2="447.5" y2="100" class="ln" style="stroke:var(--warm);stroke-width:2"/>
+<line x1="661.5" y1="150" x2="447.5" y2="100" class="ln"/>
+<rect x="398.5" y="50" width="98" height="50" rx="6" class="c-fis" style="stroke:var(--warm);stroke-width:2"/>
+<text x="447.5" y="66" class="t t-xs t-m" text-anchor="middle">raíz</text>
+<text x="447.5" y="84" class="t t-s t-b t-mono" text-anchor="middle">A e62c</text>
+<text x="447.5" y="97" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">B 4761</text>
+<rect x="184.5" y="150" width="98" height="50" rx="6" class="c-fis" style="stroke:var(--warm);stroke-width:2"/>
+<text x="233.5" y="166" class="t t-xs t-m" text-anchor="middle">nivel 2</text>
+<text x="233.5" y="184" class="t t-s t-b t-mono" text-anchor="middle">A 5fb9</text>
+<text x="233.5" y="197" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">B 44a2</text>
+<rect x="612.5" y="150" width="98" height="50" rx="6" class="caja"/>
+<text x="661.5" y="166" class="t t-xs t-m" text-anchor="middle">nivel 2</text>
+<text x="661.5" y="186" class="t t-s t-b t-mono" text-anchor="middle">3c7b</text>
+<rect x="77.5" y="250" width="98" height="50" rx="6" class="c-fis" style="stroke:var(--warm);stroke-width:2"/>
+<text x="126.5" y="266" class="t t-xs t-m" text-anchor="middle">nivel 1</text>
+<text x="126.5" y="284" class="t t-s t-b t-mono" text-anchor="middle">A db55</text>
+<text x="126.5" y="297" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">B 370f</text>
+<rect x="291.5" y="250" width="98" height="50" rx="6" class="caja"/>
+<text x="340.5" y="266" class="t t-xs t-m" text-anchor="middle">nivel 1</text>
+<text x="340.5" y="286" class="t t-s t-b t-mono" text-anchor="middle">5767</text>
+<rect x="505.5" y="250" width="98" height="50" rx="6" class="caja"/>
+<text x="554.5" y="266" class="t t-xs t-m" text-anchor="middle">nivel 1</text>
+<text x="554.5" y="286" class="t t-s t-b t-mono" text-anchor="middle">4bd9</text>
+<rect x="719.5" y="250" width="98" height="50" rx="6" class="caja"/>
+<text x="768.5" y="266" class="t t-xs t-m" text-anchor="middle">nivel 1</text>
+<text x="768.5" y="286" class="t t-s t-b t-mono" text-anchor="middle">d793</text>
+<rect x="24" y="350" width="98" height="50" rx="6" class="caja"/>
+<text x="73" y="366" class="t t-xs t-m" text-anchor="middle">puntos:1</text>
+<text x="73" y="386" class="t t-s t-b t-mono" text-anchor="middle">2392</text>
+<rect x="131" y="350" width="98" height="50" rx="6" class="c-fis" style="stroke:var(--warm);stroke-width:2"/>
+<text x="180" y="366" class="t t-xs t-m" text-anchor="middle">puntos:2</text>
+<text x="180" y="384" class="t t-s t-b t-mono" text-anchor="middle">A e959</text>
+<text x="180" y="397" class="t t-s t-b t-mono" text-anchor="middle" style="fill:var(--warm)">B 3fd9</text>
+<rect x="238" y="350" width="98" height="50" rx="6" class="caja"/>
+<text x="287" y="366" class="t t-xs t-m" text-anchor="middle">puntos:3</text>
+<text x="287" y="386" class="t t-s t-b t-mono" text-anchor="middle">638f</text>
+<rect x="345" y="350" width="98" height="50" rx="6" class="caja"/>
+<text x="394" y="366" class="t t-xs t-m" text-anchor="middle">puntos:4</text>
+<text x="394" y="386" class="t t-s t-b t-mono" text-anchor="middle">7fda</text>
+<rect x="452" y="350" width="98" height="50" rx="6" class="caja"/>
+<text x="501" y="366" class="t t-xs t-m" text-anchor="middle">puntos:5</text>
+<text x="501" y="386" class="t t-s t-b t-mono" text-anchor="middle">8aad</text>
+<rect x="559" y="350" width="98" height="50" rx="6" class="caja"/>
+<text x="608" y="366" class="t t-xs t-m" text-anchor="middle">puntos:6</text>
+<text x="608" y="386" class="t t-s t-b t-mono" text-anchor="middle">64be</text>
+<rect x="666" y="350" width="98" height="50" rx="6" class="caja"/>
+<text x="715" y="366" class="t t-xs t-m" text-anchor="middle">puntos:7</text>
+<text x="715" y="386" class="t t-s t-b t-mono" text-anchor="middle">24c9</text>
+<rect x="773" y="350" width="98" height="50" rx="6" class="caja"/>
+<text x="822" y="366" class="t t-xs t-m" text-anchor="middle">puntos:8</text>
+<text x="822" y="386" class="t t-s t-b t-mono" text-anchor="middle">b44c</text>
+<text x="557.5" y="70" class="t t-s t-b" text-anchor="start">① raíces distintas</text>
+<text x="289.5" y="168" class="t t-s t-b" text-anchor="start">② baja por la izquierda</text>
+<text x="182.5" y="268" class="t t-s t-b" text-anchor="start">③ otra vez a la izquierda</text>
+<text x="181" y="424" class="t t-s t-b" text-anchor="middle">④ puntos:1 igual, puntos:2 distinta</text>
+<text x="20" y="454" class="t t-s t-m" text-anchor="start">A tiene puntos:2 = 354 y B tiene 254. Con una sola diferencia son 5 hashes comparados (la raíz, un nodo por nivel y las dos hojas)</text>
+<text x="20" y="472" class="t t-s t-m" text-anchor="start">en lugar de ocho claves; con n claves, del orden de log₂ n. Hash: huella o resumen de longitud fija.</text>
+</svg></div><figcaption><b>Un árbol de Merkle de ocho claves.</b> Ocho hojas, de <code>puntos:1</code> a <code>puntos:8</code>, con el <i>hash</i> de cada una (cuatro cifras hexadecimales de SHA-256, <i>Secure Hash Algorithm</i>, algoritmo de resumen seguro de 256 bits); cuatro nodos de nivel 1, dos de nivel 2 y la raíz. Las réplicas A y B difieren en <code>puntos:2</code> (354 contra 254). Se marca en naranja el camino: ① las raíces difieren (<code>e62c</code> contra <code>4761</code>); ② se baja por el hijo izquierdo (<code>5fb9</code> contra <code>44a2</code>); ③ otra vez por la izquierda (<code>db55</code> contra <code>370f</code>); ④ de las dos hojas se compara primero <code>puntos:1</code> (igual) y después <code>puntos:2</code>, la distinta (<code>e959</code> contra <code>3fd9</code>). Con una sola diferencia son 5 <i>hashes</i> comparados (la raíz, un nodo por nivel y las dos hojas) en lugar de 8 claves.</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un árbol de Merkle de ocho claves: encuentra la clave distinta con cinco comparaciones</h3></div><p>Vas a construir los árboles de dos réplicas de <code>puntos:1</code> a <code>puntos:8</code> y a buscar dónde difieren, igual que la figura. Los valores son de ejemplo, salvo <code>puntos:2</code>, que vale 354 en la réplica A y 254 en la B (la transferencia a medias del <a href="https://aaramirez.github.io/bases-de-datos/11-transacciones-y-recuperacion.html" target="_blank" rel="noopener">capítulo 11 de Bases de datos</a>). Solo necesitas Python 3. Crea la carpeta de práctica del curso y su entorno virtual:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>mkdir $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>mkdir ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda el programa como <code>merkle.py</code> en la carpeta <code>distribuidos</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import hashlib</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def h(texto):</span>
+<span class="ln">    return hashlib.sha256(texto.encode()).hexdigest()[:4]       # 4 hexadecimales, para leer</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def arbol(datos):</span>
+<span class="ln">    """Devuelve los niveles del árbol de Merkle: hojas primero, raíz al final."""</span>
+<span class="ln">    claves = sorted(datos)</span>
+<span class="ln">    nivel = [h(f"{k}={datos[k]}") for k in claves]</span>
+<span class="ln">    niveles = [nivel]</span>
+<span class="ln">    while len(nivel) &gt; 1:</span>
+<span class="ln">        nivel = [h(nivel[i] + nivel[i + 1]) for i in range(0, len(nivel), 2)]</span>
+<span class="ln">        niveles.append(nivel)</span>
+<span class="ln">    return claves, niveles</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def comparar(a, b):</span>
+<span class="ln">    claves, na = arbol(a)</span>
+<span class="ln">    _, nb = arbol(b)</span>
+<span class="ln">    comparaciones, i = 1, 0                      # i: posición del nodo dentro de su nivel</span>
+<span class="ln">    print("raíces:", na[-1][0], nb[-1][0], "-&gt; " + ("iguales" if na[-1] == nb[-1] else "distintas"))</span>
+<span class="ln">    if na[-1] == nb[-1]:</span>
+<span class="ln">        return</span>
+<span class="ln">    for nivel in range(len(na) - 2, -1, -1):     # baja un nivel a la vez</span>
+<span class="ln">        for hijo in (2 * i, 2 * i + 1):</span>
+<span class="ln">            comparaciones += 1</span>
+<span class="ln">            if na[nivel][hijo] != nb[nivel][hijo]:</span>
+<span class="ln">                i = hijo</span>
+<span class="ln">                print(f"nivel {nivel}: el nodo {hijo} difiere ({na[nivel][hijo]} contra {nb[nivel][hijo]})")</span>
+<span class="ln">                break</span>
+<span class="ln">    print(f"clave distinta: {claves[i]}   hashes comparados: {comparaciones}   (comparar clave por clave: {len(claves)})")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">A = {f"puntos:{i}": 100 + 17 * i for i in range(1, 9)}     # valores de ejemplo</span>
+<span class="ln">A["puntos:2"] = 354</span>
+<span class="ln">B = dict(A)</span>
+<span class="ln">B["puntos:2"] = 254                                         # la réplica B quedó con el valor de antes de la transferencia</span>
+<span class="ln">comparar(A, B)</span>
+<span class="ln">print("--- sin diferencias")</span>
+<span class="ln">comparar(A, dict(A))</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 42 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.venv\Scripts\python merkle.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 merkle.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Cambia <code>B["puntos:2"] = 254</code> por <code>B["puntos:7"] = 1</code> y mira por qué rama baja ahora.</span></li><li><span>Cambia <code>range(1, 9)</code> por <code>range(1, 17)</code> (en los dos lugares donde aparece) y cuenta cuántos <i>hashes</i> se comparan con 16 claves.</span></li></ol><p><b>Qué observar:</b> que las raíces difieren (<code>e62c</code> contra <code>4761</code>) y que el programa baja por el hijo izquierdo dos veces y, en la última pareja, la hoja distinta es <code>puntos:2</code>, con <b>5 hashes comparados</b> frente a 8 claves (la raíz, un nodo por nivel y las dos hojas de la pareja: la cuenta supone una sola diferencia y mirar primero la rama izquierda); que con réplicas idénticas basta una comparación; y que con 16 claves el costo sube solo en uno o dos (el orden de <span class="math">\log_2 n</span>), no al doble. Los hashes de ejemplo se acortan a cuatro cifras para leerlos: un sistema real usa 128 o 256 bits.</p></div></section>
+<section><h2>El almacén clave-valor, versión 2: tres réplicas con quórum</h2><div class="prose"><p>La versión 1 del <a href="01-que-es-un-sistema-distribuido.html">capítulo 1</a> era un nodo, <code>n1</code>, con <code>get</code> y <code>put</code>. La <b>versión 2</b> guarda cada clave en tres réplicas, <code>n1</code>, <code>n2</code> y <code>n3</code>, sin líder, con <span class="math">N = 3</span>, <span class="math">R = 2</span> y <span class="math">W = 2</span>. Cada réplica guarda para cada clave un par <code>(versión, valor)</code>; un <code>put</code> lleva una versión nueva y la réplica solo la acepta si es mayor que la que tiene; un <code>get</code> pide el par a las réplicas y devuelve el de versión mayor. Con las claves del curso, <code>carrito:15</code> empieza en <code>{3: 1}</code> (un Capuchino).</p><p>Qué tolera y qué no, comparado con la <b>variante con líder</b> (<code>n1</code> líder, replicación semisíncrona con un seguidor):</p><div class="tbl"><table><thead><tr><th></th><th>Sin líder, (3, 2, 2)</th><th>Con líder, un seguidor síncrono</th></tr></thead><tbody><tr><td>Una réplica caída</td><td>Todo sigue igual</td><td>Si cae un seguidor, otro pasa a ser el síncrono</td></tr><tr><td>El líder caído</td><td>No existe ese caso</td><td>Conmutación: detectar, elegir, reconfigurar</td></tr><tr><td>Dato confirmado</td><td>Está en 2 de 3 réplicas</td><td>Está en el líder y un seguidor</td></tr><tr><td>Escrituras concurrentes</td><td>Hay que reconciliar (versiones)</td><td>El líder las ordena</td></tr><tr><td>Lecturas</td><td><span class="math">R = 2</span> réplicas</td><td>Al líder (o a seguidores, con retraso)</td></tr><tr><td>Fallo más peligroso</td><td>Escrituras en curso y quórums relajados</td><td>Cerebro dividido</td></tr></tbody></table></div><p>Lo que la versión 2 <b>no</b> tiene: elección de líder, orden global de las escrituras y linealizabilidad (el diagrama de la escritura a medias). Para la app de Café Ejemplo esto es aceptable con el carrito, que tolera un dato levemente viejo, pero no con el último pastel de Mirador (<code>stock:3:14</code>) ni con los puntos de fidelidad: para esos hará falta consenso (capítulos 8 y 9).</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>El almacén versión 2: tres réplicas en tu computador, una se cae y la lectura sigue</h3></div><p>Vas a ejecutar tres réplicas (tres procesos de Python con puertos 9001, 9002 y 9003 en <code>localhost</code>) y un cliente que escribe con <span class="math">W = 2</span> y lee con <span class="math">R = 2</span>. El programa hace la prueba solo: escribe, apaga la réplica <code>n3</code>, la vuelve a encender atrasada, lee con y sin reparación en lectura, y al final apaga dos réplicas para que se acabe el quórum. Usa la carpeta <code>distribuidos</code> de la práctica anterior (créala con los comandos de arriba si no la tienes). Guarda el programa como <code>almacen_v2.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">import json</span>
+<span class="ln">import multiprocessing as mp</span>
+<span class="ln">import os</span>
+<span class="ln">import time</span>
+<span class="ln"></span>
+<span class="ln">PUERTOS = {"n1": 9001, "n2": 9002, "n3": 9003}</span>
+<span class="ln">N, R, W = 3, 2, 2</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def atender(lector, escritor, almacen, archivo):</span>
+<span class="ln">    """Una réplica: guarda clave -&gt; [versión, valor] y contesta una línea JSON por petición."""</span>
+<span class="ln">    while linea := await lector.readline():</span>
+<span class="ln">        pet = json.loads(linea)</span>
+<span class="ln">        if pet["op"] == "put":</span>
+<span class="ln">            actual = almacen.get(pet["clave"], [0, None])</span>
+<span class="ln">            if pet["version"] &gt; actual[0]:          # solo avanza, nunca retrocede</span>
+<span class="ln">                almacen[pet["clave"]] = [pet["version"], pet["valor"]]</span>
+<span class="ln">                with open(archivo, "w") as f:</span>
+<span class="ln">                    json.dump(almacen, f)</span>
+<span class="ln">            resp = {"ok": True}</span>
+<span class="ln">        else:</span>
+<span class="ln">            resp = {"ok": True, "dato": almacen.get(pet["clave"], [0, None])}</span>
+<span class="ln">        escritor.write((json.dumps(resp) + "\n").encode())</span>
+<span class="ln">        await escritor.drain()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def replica(nombre):</span>
+<span class="ln">    archivo = f"{nombre}.json"</span>
+<span class="ln">    almacen = json.load(open(archivo)) if os.path.exists(archivo) else {}</span>
+<span class="ln"></span>
+<span class="ln">    async def principal():</span>
+<span class="ln">        srv = await asyncio.start_server(</span>
+<span class="ln">            lambda l, e: atender(l, e, almacen, archivo), "127.0.0.1", PUERTOS[nombre])</span>
+<span class="ln">        async with srv:</span>
+<span class="ln">            await srv.serve_forever()</span>
+<span class="ln"></span>
+<span class="ln">    asyncio.run(principal())</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def preguntar(nombre, pet, espera=0.5):</span>
+<span class="ln">    """Manda una petición a una réplica; devuelve None si no contesta a tiempo."""</span>
+<span class="ln">    try:</span>
+<span class="ln">        l, e = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", PUERTOS[nombre]), espera)</span>
+<span class="ln">        e.write((json.dumps(pet) + "\n").encode())</span>
+<span class="ln">        await e.drain()</span>
+<span class="ln">        resp = json.loads(await asyncio.wait_for(l.readline(), espera))</span>
+<span class="ln">        e.close()</span>
+<span class="ln">        return resp</span>
+<span class="ln">    except (OSError, asyncio.TimeoutError, json.JSONDecodeError):</span>
+<span class="ln">        return None</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">version = 0                                         # un solo cliente: él lleva la cuenta</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def put(clave, valor):</span>
+<span class="ln">    global version</span>
+<span class="ln">    version += 1</span>
+<span class="ln">    resp = await asyncio.gather(*(preguntar(n, {"op": "put", "clave": clave, "version": version, "valor": valor})</span>
+<span class="ln">                                  for n in PUERTOS))</span>
+<span class="ln">    acks = sum(1 for r in resp if r)</span>
+<span class="ln">    print(f"put {clave}={valor} v{version}: {acks} respuestas de {N} -&gt; " + ("CONFIRMADO" if acks &gt;= W else "RECHAZADO (sin quórum de escritura)"))</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def get(clave, nodos, reparar=False):</span>
+<span class="ln">    resp = await asyncio.gather(*(preguntar(n, {"op": "get", "clave": clave}) for n in nodos))</span>
+<span class="ln">    vistas = {n: r["dato"] for n, r in zip(nodos, resp) if r}</span>
+<span class="ln">    if len(vistas) &lt; min(R, len(nodos)):</span>
+<span class="ln">        print(f"get {clave} en {nodos}: sin quórum de lectura ({len(vistas)} respuestas)")</span>
+<span class="ln">        return</span>
+<span class="ln">    mejor = max(vistas.values(), key=lambda d: d[0])</span>
+<span class="ln">    print(f"get {clave} en {nodos}: {vistas} -&gt; devuelve v{mejor[0]} {mejor[1]}")</span>
+<span class="ln">    if reparar:</span>
+<span class="ln">        for n, d in vistas.items():</span>
+<span class="ln">            if d[0] &lt; mejor[0]:</span>
+<span class="ln">                await preguntar(n, {"op": "put", "clave": clave, "version": mejor[0], "valor": mejor[1]})</span>
+<span class="ln">                print(f"   reparación en lectura: {n} estaba en v{d[0]} y ahora tiene v{mejor[0]}")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def arrancar(n):</span>
+<span class="ln">    p = mp.Process(target=replica, args=(n,), daemon=True)</span>
+<span class="ln">    p.start()</span>
+<span class="ln">    time.sleep(0.6)</span>
+<span class="ln">    return p</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def guion(proc):</span>
+<span class="ln">    C = "carrito:15"</span>
+<span class="ln">    print("-- 1. las tres réplicas arriba")</span>
+<span class="ln">    await put(C, {"3": 1})</span>
+<span class="ln">    print("-- 2. se cae n3 y la app agrega un Croissant")</span>
+<span class="ln">    proc["n3"].terminate(); proc["n3"].join(); time.sleep(0.3)</span>
+<span class="ln">    await put(C, {"3": 1, "13": 1})</span>
+<span class="ln">    await get(C, ["n1", "n2"])</span>
+<span class="ln">    print("-- 3. n3 vuelve, con lo que tenía al caerse")</span>
+<span class="ln">    proc["n3"] = arrancar("n3")</span>
+<span class="ln">    await get(C, ["n1", "n3"])</span>
+<span class="ln">    await get(C, ["n3"])</span>
+<span class="ln">    print("-- 4. leer de las tres y reparar en lectura")</span>
+<span class="ln">    await get(C, ["n1", "n2", "n3"], reparar=True)</span>
+<span class="ln">    await get(C, ["n3"])</span>
+<span class="ln">    print("-- 5. se caen n2 y n3: queda una sola réplica")</span>
+<span class="ln">    for n in ("n2", "n3"):</span>
+<span class="ln">        proc[n].terminate(); proc[n].join()</span>
+<span class="ln">    time.sleep(0.3)</span>
+<span class="ln">    await put(C, {"3": 1, "13": 1, "5": 1})</span>
+<span class="ln">    await get(C, ["n1", "n2", "n3"])</span>
+<span class="ln">    await get(C, ["n1"])</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == "__main__":</span>
+<span class="ln">    for n in PUERTOS:</span>
+<span class="ln">        if os.path.exists(f"{n}.json"):</span>
+<span class="ln">            os.remove(f"{n}.json")</span>
+<span class="ln">    proc = {n: arrancar(n) for n in PUERTOS}</span>
+<span class="ln">    try:</span>
+<span class="ln">        asyncio.run(guion(proc))</span>
+<span class="ln">    finally:</span>
+<span class="ln">        for p in proc.values():</span>
+<span class="ln">            p.terminate()</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 121 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.venv\Scripts\python almacen_v2.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 almacen_v2.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee la salida paso a paso y compárala con los pasos del programa (<code>guion</code>).</span></li><li><span>Cambia <code>W = 2</code> por <code>W = 3</code> y vuelve a correrlo: ¿qué pasa en el paso 2?</span></li><li><span>Cambia <code>await get(C, ["n3"])</code> del paso 3 por una lectura de <code>["n3", "n2"]</code> y mira qué devuelve.</span></li></ol><p><b>Qué observar:</b> que el <code>put</code> del paso 2 se confirma con 2 respuestas de 3 aunque <code>n3</code> esté caída (W = 2); que la lectura de <code>n1</code> y <code>n2</code> devuelve la v2, pero la de <code>n3</code> sola (R = 1) devuelve la v1, el carrito viejo, sin ningún error; que la lectura con reparación detecta a <code>n3</code> en v1 y le envía la v2; que con una sola réplica viva el <code>put</code> se <b>rechaza</b> (1 respuesta de 3) pero la última línea muestra que <code>n1</code> <b>sí guardó</b> la v3: una escritura rechazada deja rastro. Cada réplica guarda su estado en un archivo <code>n1.json</code>, <code>n2.json</code> y <code>n3.json</code> en la carpeta, para sobrevivir a la caída (el programa los borra al empezar). Con <span class="math">W = 3</span> el paso 2 ya se rechaza: una réplica caída detiene las escrituras.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Replicar es guardar el mismo dato en varias máquinas para tolerar fallas, ganar durabilidad y leer más cerca del usuario, y el precio es que las copias no pueden estar siempre idénticas. Con <b>un líder</b>, el orden de las escrituras lo fija un nodo; elegir entre replicación síncrona y asíncrona es elegir entre latencia y durabilidad, y la conmutación por error exige detectar, elegir y cercar al líder viejo para que no haya <b>cerebro dividido</b>. Con <b>varios líderes</b> se gana latencia y tolerancia a una región caída, pero hay escrituras concurrentes que reconciliar. <b>Sin líder</b>, un quórum con <span class="math">R + W &gt; N</span> garantiza que toda lectura toque una réplica con la última escritura terminada, porque dos conjuntos de esos tamaños se cruzan; pero eso no basta para la linealizabilidad, por las escrituras en curso, las fallidas y los quórums relajados. La reparación en lectura y la antientropía con árboles de Merkle mantienen las réplicas al día.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>Con N = 5, R = 3 y W = 3, ¿cuántas réplicas caídas tolera cada operación, y por qué se cruzan siempre los quórums?</summary><p>Dos para leer y dos para escribir, porque <span class="math">N - R = N - W = 2</span>. Se cruzan porque <span class="math">R + W = 6 &gt; 5</span>: dos conjuntos de 3 elegidos entre 5 réplicas no pueden ser disjuntos, ya que necesitarían 6.</p></details><details><summary>¿Por qué un OK de un líder con replicación asíncrona no garantiza que el dato sobreviva a la caída de ese líder?</summary><p>Porque el líder contesta antes de enviar la copia. Si se cae después de contestar y antes de replicar, el dato está solo en su disco, y el líder nuevo, elegido entre los seguidores, no lo tiene.</p></details><details><summary>¿Qué hace que un líder aislado por una partición de red siga aceptando escrituras, y qué lo detendría?</summary><p>No sabe que fue reemplazado (su detector solo ve silencio) y confirma sin consultar a nadie. Lo detienen una época que los demás rechazan por vieja, o la regla de confirmar cada escritura con una mayoría, que un líder en minoría no reúne.</p></details><details><summary>En el multilíder, ¿qué pasa con el Capuchino si se unen los carritos <code>{3: 1, 13: 1}</code> y <code>{}</code> de dos réplicas?</summary><p>Reaparece: la unión es <code>{3: 1, 13: 1}</code>, que contiene el Capuchino. La unión no distingue un producto que nunca se agregó de uno que alguien quitó, y por eso hacen falta marcas de borrado o un CRDT (capítulo 12).</p></details><details><summary>¿Por qué <span class="math">R + W &gt; N</span> no hace linealizable al almacén del diagrama de la escritura a medias?</summary><p>Porque la escritura de <code>c1</code> aún no terminó: unas réplicas tienen la v2 y otras no. <code>c2</code> consulta réplicas que ya la tienen y devuelve v2; después <code>c3</code> consulta réplicas que no la tienen y devuelve v1, que es más viejo aunque su lectura empezó después de que terminó la de <code>c2</code>.</p></details><details><summary>Dos réplicas con 1.000.000 de claves difieren en una. ¿Cuántos <i>hashes</i> compara un árbol de Merkle binario, aproximadamente?</summary><p>Del orden de <span class="math">\log_2 10^6 \approx 20</span> niveles, con una o dos comparaciones por nivel: unas 40 como máximo, contra un millón de claves.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>En la <b>replicación en cadena</b> (<i>chain replication</i>, van Renesse y Schneider, 2004), ¿por qué las lecturas van a la cola y no a la cabeza, y qué ventaja da eso sobre un líder con seguidores?<small>Pista: busca «chain replication van Renesse Schneider».</small></li><li>¿Cómo hace <code>pg_rewind</code> para que un líder viejo de PostgreSQL pueda volver como seguidor sin copiar toda la base?<small>Pista: busca «pg_rewind PostgreSQL timeline».</small></li><li>¿Qué es el formato mixto (<code>MIXED</code>) de la replicación de MySQL y cuándo cambia solo entre sentencias y filas?<small>Pista: busca «MySQL binlog_format MIXED switch row-based».</small></li><li>¿Cuánto cuesta el protocolo ABD (Attiya, Bar-Noy y Dolev, 1995) en viajes de ida y vuelta por lectura, y qué cambia cuando hay varios escritores?<small>Pista: busca «ABD register multi-writer quorum write-back».</small></li><li>¿Qué diferencia hay entre <code>nodetool repair</code> completo e incremental en Cassandra, y por qué se recomienda correrlo antes de que venza el plazo de los marcadores de borrado?<small>Pista: busca «Cassandra repair gc_grace_seconds».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf" target="_blank" rel="noopener">Dynamo: el almacén clave-valor de alta disponibilidad de Amazon <small>el artículo de DeCandia y otros (2007) con quórums, hinted handoff y árboles de Merkle, en inglés</small></a><a class="vid" href="https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html" target="_blank" rel="noopener">Cassandra: Dynamo <small>cómo aplica Cassandra el anillo, los quórums, la reparación y los avisos, en inglés</small></a><a class="vid" href="https://www.postgresql.org/docs/current/high-availability.html" target="_blank" rel="noopener">PostgreSQL: alta disponibilidad, balanceo de carga y replicación <small>las opciones de servidores en espera, con la configuración síncrona, en inglés</small></a><a class="vid" href="https://patroni.readthedocs.io/en/latest/" target="_blank" rel="noopener">Patroni <small>una plantilla de alta disponibilidad para PostgreSQL que usa etcd, Consul o ZooKeeper para elegir líder, en inglés</small></a><a class="vid" href="https://github.blog/news-insights/company-news/oct21-post-incident-analysis/" target="_blank" rel="noopener">GitHub: análisis posterior al incidente del 21 de octubre de 2018 <small>una conmutación automática y dos historias de datos, en inglés</small></a><a class="vid" href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann, <i>Designing Data-Intensive Applications</i> <small>el capítulo 5 (replicación) y el 9 (consistencia) tratan todo esto con más detalle, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="05-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const NS='http://www.w3.org/2000/svg';
+const GUION=['Se corta la red entre n1 y los otros dos','Pasan 300 ms sin latidos: n2 y n3 eligen a n2 (época 2)','La app (c1) agrega un Croissant en n1','La caja (c2) quita el Capuchino en n2','Se repara la red'];
+let E;
+function nuevo(){
+  return {p:0,red:true,epoca:{n1:1,n2:1,n3:1},lider:{n1:true,n2:false,n3:false},cart:{n1:{3:1},n2:{3:1},n3:{3:1}},
+    okC1:false,rechC1:false,perdidas:0,reapar:false,msg:'Las tres réplicas guardan carrito:15 = {3: 1} (un Capuchino). n1 es el líder de la época 1. Pulsa «Paso» para cortar la red.',fin:false,retry:false};
+}
+function txt(c){const k=Object.keys(c).sort((a,b)=>a-b);return '{'+k.map(x=>x+': '+c[x]).join(', ')+'}';}
+function pasos(){const g=GUION.slice();if(E.rechC1)g.push('c1 recibió un error y reintenta su escritura en el líder nuevo');return g;}
+function avanza(){
+  const conf=$('#c5l2-conf').value,res=$('#c5l2-res').value;
+  if(E.fin)return;
+  const p=E.p;
+  if(p===0){E.red=false;E.msg='Se corta la red: n1 queda aislada de n2 y de n3, pero sigue encendida y se sigue creyendo líder de la época 1.';}
+  else if(p===1){E.epoca.n2=2;E.epoca.n3=2;E.lider.n2=true;
+    E.msg='Pasan 300 ms sin latidos (el detector de fallas del capítulo 2). n2 y n3 declaran caído a n1 y eligen líder a n2 en la época 2. n1 no se entera: sigue creyéndose líder de la época 1. Ya hay dos líderes.';}
+  else if(p===2){
+    if(conf==='solo'){E.cart.n1={3:1,13:1};E.okC1=true;E.msg='c1 manda «agregar Croissant» a n1. n1 lo aplica y contesta OK de inmediato, sin consultar a nadie. Para c1, la escritura quedó confirmada.';}
+    else{E.rechC1=true;E.msg='c1 manda «agregar Croissant» a n1. n1 necesita '+(conf==='uno'?'la confirmación de un seguidor':'la de una mayoría')+' y no alcanza a ninguno: vence el tiempo de espera y c1 recibe un error. n1 no confirmó nada, así que no hay escritura que se pueda perder.';}}
+  else if(p===3){E.cart.n2={};E.cart.n3={};E.msg='La caja (c2) manda «quitar Capuchino» a n2. n2 la replica a n3 (con n3 forma una mayoría: 2 de 3) y contesta OK. carrito:15 = {} en n2 y n3.';}
+  else if(p===4){
+    E.red=true;E.epoca.n1=2;E.lider.n1=false;
+    if(E.okC1){
+      if(res==='epoca'){E.cart.n1={};E.perdidas=1;E.msg='Se repara la red. n1 ve la época 2, deja de ser líder y adopta el estado de n2: descarta su Croissant. carrito:15 = {} en las tres. <b class="warn">Se perdió una escritura que c1 había visto confirmada.</b>';}
+      else{const u=Object.assign({},E.cart.n1,E.cart.n2);E.cart.n1=u;E.cart.n2=Object.assign({},u);E.cart.n3=Object.assign({},u);E.reapar=true;E.msg='Se repara la red y las réplicas unen sus carritos: {3: 1, 13: 1} ∪ {} = {3: 1, 13: 1}. El Croissant se conservó, pero <b class="warn">el Capuchino que la caja quitó reapareció</b>: la unión no distingue «nunca estuvo» de «lo quitaron».';}
+      E.fin=true;
+    }else{
+      E.cart.n1=Object.assign({},E.cart.n2);
+      if(E.rechC1){E.msg='Se repara la red. n1 ve la época 2, deja de ser líder y copia el estado de n2: carrito:15 = {} en las tres. Nada confirmado se perdió. c1 todavía no logró agregar su Croissant.';}
+    }
+  }
+  else if(p===5&&E.rechC1){E.cart={n1:{13:1},n2:{13:1},n3:{13:1}};E.msg='c1 reintenta en n2 (el líder vigente): carrito:15 = {13: 1} en las tres. El reintento funciona porque nunca se confirmó el intento anterior (con una operación idempotente, como la del capítulo 1, repetirla es seguro).';E.fin=true;E.retry=true;}
+  E.p++;
+  if(E.p>=5&&!E.rechC1)E.fin=true;
+}
+function el(t,a,txt){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;$('#c5l2-svg').appendChild(e);return e;}
+function pinta(){
+  const g=$('#c5l2-guion');g.textContent='';
+  pasos().forEach((t,i)=>{const li=document.createElement('li');li.className=i<E.p?'hecho':(i===E.p&&!E.fin?'sig':'');const b=document.createElement('b');b.textContent=(i+1)+'.';li.appendChild(b);li.appendChild(document.createTextNode(t));g.appendChild(li);});
+  const s=$('#c5l2-svg');s.textContent='';
+  const P={n1:[380,56],n2:[200,236],n3:[560,236]};
+  // enlaces
+  [['n1','n2'],['n1','n3'],['n2','n3']].forEach(([a,b])=>{
+    const cortado=!E.red&&(a==='n1');
+    el('line',{x1:P[a][0],y1:P[a][1],x2:P[b][0],y2:P[b][1],stroke:cortado?'var(--muted)':'var(--line)','stroke-width':cortado?1.5:3,'stroke-dasharray':cortado?'4 5':'',opacity:cortado?.8:1});
+  });
+  if(!E.red){
+    el('line',{x1:90,y1:178,x2:670,y2:178,stroke:'var(--warm)','stroke-width':2.5,'stroke-dasharray':'7 6'});
+    el('text',{x:675,y:182,'font-size':11,'font-weight':700,fill:'var(--warm)'},'partición de red');
+  }
+  // clientes
+  el('rect',{x:80,y:39,width:72,height:34,rx:17,fill:'var(--card)',stroke:'var(--line)','stroke-width':1.5});
+  el('text',{x:116,y:60,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'var(--ink)'},'c1 · app');
+  el('line',{x1:152,y1:56,x2:344,y2:56,stroke:'var(--muted)','stroke-width':1.5,'stroke-dasharray':'3 4'});
+  el('rect',{x:14,y:219,width:78,height:34,rx:17,fill:'var(--card)',stroke:'var(--line)','stroke-width':1.5});
+  el('text',{x:53,y:240,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'var(--ink)'},'c2 · caja');
+  el('line',{x1:92,y1:236,x2:162,y2:236,stroke:'var(--muted)','stroke-width':1.5,'stroke-dasharray':'3 4'});
+  ['n1','n2','n3'].forEach(n=>{
+    const [x,y]=P[n],lid=E.lider[n];
+    const viejoLider=(n==='n1'&&lid&&E.epoca.n2===2);
+    el('circle',{cx:x,cy:y,r:34,fill:'var(--card)',stroke:viejoLider?'var(--warm)':(lid?'var(--accent)':'var(--line)'),'stroke-width':lid?5:2});
+    el('text',{x:x,y:y+5,'text-anchor':'middle','font-size':18,'font-weight':700,fill:'var(--ink)'},n);
+    const papel=lid?(viejoLider?'cree ser líder':'líder'):'seguidor';
+    el('text',{x:x,y:y+56,'text-anchor':'middle','font-size':12,fill:viejoLider?'var(--warm)':'var(--muted)','font-weight':viejoLider?700:400},'época '+E.epoca[n]+' · '+papel);
+    el('text',{x:x,y:y+72,'text-anchor':'middle','font-size':13,'font-family':'var(--f-mono)',fill:'var(--ink)'},'carrito:15 = '+txt(E.cart[n]));
+  });
+  let r=E.msg;
+  if(E.fin){
+    const fin=(E.cart.n1&&txt(E.cart.n1)===txt(E.cart.n2)&&txt(E.cart.n2)===txt(E.cart.n3))?'las tres réplicas coinciden en '+txt(E.cart.n1):'las réplicas no coinciden';
+    r+='<br>Resultado: '+fin+'. Escrituras confirmadas al cliente que se perdieron: '+E.perdidas+(E.reapar?'. Dato quitado que reapareció: 1':'')+'.';
+  }
+  $('#c5l2-out').innerHTML='<span>'+r+'</span>';
+  $('#c5l2-paso').disabled=E.fin;
+}
+function reinicia(){E=nuevo();pinta();}
+$('#c5l2-paso').addEventListener('click',()=>{avanza();pinta();});
+$('#c5l2-rs').addEventListener('click',reinicia);
+$('#c5l2-conf').addEventListener('change',reinicia);
+$('#c5l2-res').addEventListener('change',reinicia);
+reinicia();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="05-lab-1"]');
+const $=s=>raiz.querySelector(s);
+let N=3,R=2,W=2,rep,ultima,conf,msg;
+function nuevo(){rep=[];for(let i=0;i<N;i++)rep.push({v:1,up:true,pend:false});ultima=1;conf=1;msg='Las '+N+' réplicas tienen la versión 1 de carrito:15 ({3: 1}, un Capuchino). Pulsa «Escribir una versión nueva».';}
+function combos(a,k){const r=[];(function f(i,c){if(c.length===k){r.push(c.slice());return;}for(let j=i;j<a.length;j++){c.push(a[j]);f(j+1,c);c.pop();}})(0,[]);return r;}
+function ajusta(){
+  $('#c5l1-w').max=N;$('#c5l1-r').max=N;
+  if(W>N)W=N;if(R>N)R=N;
+  $('#c5l1-w').value=W;$('#c5l1-r').value=R;
+  $('#c5l1-n-o').textContent=N;$('#c5l1-w-o').textContent=W;$('#c5l1-r-o').textContent=R;
+}
+function botones(){
+  const tg=$('#c5l1-tg');tg.textContent='';
+  rep.forEach((x,i)=>{const b=document.createElement('button');b.type='button';b.textContent='n'+(i+1)+(x.up?' · viva':' · apagada');b.setAttribute('aria-pressed',x.up?'false':'true');
+    b.addEventListener('click',()=>{x.up=!x.up;msg='n'+(i+1)+(x.up?' se encendió; conserva lo que tenía al apagarse.':' se apagó: no contesta ni recibe nada.');pinta();});tg.appendChild(b);});
+}
+function svg(){
+  const s=$('#c5l1-svg'),ns='http://www.w3.org/2000/svg';s.textContent='';
+  const w=760,paso=w/N;
+  function el(t,a,txt){const e=document.createElementNS(ns,t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;s.appendChild(e);return e;}
+  rep.forEach((x,i)=>{
+    const cx=paso*(i+.5),cy=78;
+    let fill='var(--good-soft)',st='var(--good)',da='',nota='al día';
+    if(!x.up){fill='var(--paper)';st='var(--muted)';da='4 4';nota='apagada';}
+    else if(x.v>conf){fill='var(--accent-soft)';st='var(--accent)';nota='no confirmada';}
+    else if(x.v<conf){fill='var(--warm-soft)';st='var(--warm)';nota='viejo';}
+    if(x.up&&x.pend&&x.v<ultima){da='5 4';nota='copia en camino';}
+    el('circle',{cx:cx,cy:cy,r:32,fill:fill,stroke:st,'stroke-width':2.5,'stroke-dasharray':da});
+    el('text',{x:cx,y:cy-4,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'var(--ink)'},'n'+(i+1));
+    el('text',{x:cx,y:cy+16,'text-anchor':'middle','font-size':13,fill:'var(--ink)','font-family':'var(--f-mono)'},'v'+x.v);
+    el('text',{x:cx,y:cy+56,'text-anchor':'middle','font-size':11,fill:x.up&&x.v<conf?'var(--warm)':'var(--muted)'},nota);
+    if(!x.up){el('line',{x1:cx-24,y1:cy-24,x2:cx+24,y2:cy+24,stroke:'var(--warm)','stroke-width':2});el('line',{x1:cx-24,y1:cy+24,x2:cx+24,y2:cy-24,stroke:'var(--warm)','stroke-width':2});}
+  });
+  el('text',{x:8,y:18,'font-size':11,fill:'var(--muted)'},'carrito:15 en cada réplica');
+  el('text',{x:752,y:18,'text-anchor':'end','font-size':11,fill:'var(--muted)'},'última confirmada: v'+conf+(ultima>conf?' (hay una v'+ultima+' sin confirmar)':''));
+}
+function lectura(){
+  const vivas=[];rep.forEach((x,i)=>{if(x.up)vivas.push(i);});
+  if(vivas.length<R)return '<b class="warn">Lectura imposible:</b> hay '+vivas.length+' réplicas vivas y R vale '+R+'.';
+  const cs=combos(vivas,R);let viejo=0,fant=0,chips='';
+  cs.forEach(c=>{
+    const mx=Math.max.apply(null,c.map(i=>rep[i].v));
+    const cls=mx<conf?'viejo':(mx>conf?'fantasma':'');
+    if(mx<conf)viejo++;else if(mx>conf)fant++;
+    chips+='<span class="c5l1-chip '+cls+'" title="devuelve v'+mx+'">'+c.map(i=>'n'+(i+1)).join(' ')+' → v'+mx+'</span>';
+  });
+  let t='Una lectura puede consultar cualquiera de las '+cs.length+' combinaciones de '+R+(R===1?' réplica viva: ':' réplicas vivas: ');
+  t+=viejo?'<b class="warn">'+viejo+' devuelven un valor viejo</b>':'<b class="ok">ninguna devuelve un valor viejo</b>';
+  if(fant)t+=', y '+fant+' devuelven una versión que nunca se confirmó';
+  return t+'.<div class="c5l1-chips">'+chips+'</div>';
+}
+function pinta(){
+  ajusta();botones();svg();
+  const cond='R + W = '+(R+W)+(R+W>N?' > ':' ≤ ')+'N = '+N+(R+W>N?': toda lectura toca al menos una réplica que confirmó la última escritura.':': una lectura puede consultar solo réplicas que no vieron la escritura.');
+  const pl=k=>k+(k===1?' réplica caída':' réplicas caídas');const tol='Tolera '+pl(N-W)+' para escribir y '+(N-R)+' para leer.';
+  $('#c5l1-out').innerHTML='<span>'+msg+'<br>'+cond+' '+tol+'<br>'+lectura()+'</span>';
+}
+function escribir(){
+  const vivas=[];rep.forEach((x,i)=>{if(x.up)vivas.push(i);});
+  ultima++;const v=ultima;
+  if(vivas.length>=W){
+    vivas.forEach((i,k)=>{if(k<W){rep[i].v=v;rep[i].pend=false;}else{rep[i].pend=true;}});
+    conf=v;
+    const rap=vivas.slice(0,W).map(i=>'n'+(i+1)).join(', '),lentas=vivas.slice(W).map(i=>'n'+(i+1)).join(', ');
+    msg='Escritura v'+v+' confirmada: respondieron '+W+' réplicas ('+rap+'). '+(lentas?lentas+' todavía '+(vivas.length-W>1?'tienen':'tiene')+' la copia en camino.':'')+(vivas.length<N?' Las apagadas no la recibieron.':'');
+  }else{
+    vivas.forEach(i=>{rep[i].v=v;rep[i].pend=false;});
+    msg='<b class="warn">Escritura v'+v+' rechazada:</b> solo '+vivas.length+' réplicas vivas y W vale '+W+'. El cliente recibe un error, pero '+(vivas.length?vivas.map(i=>'n'+(i+1)).join(', ')+' ya la guardó (no se deshace).':'ninguna réplica viva la guardó.');
+  }
+  pinta();
+}
+$('#c5l1-esc').addEventListener('click',escribir);
+$('#c5l1-ent').addEventListener('click',()=>{let k=0;rep.forEach(x=>{if(x.up&&x.pend){x.v=Math.max(x.v,conf);x.pend=false;k++;}});msg=k?'La copia en camino llegó a '+k+' réplica'+(k>1?'s':'')+'.':'No había nada en camino.';pinta();});
+$('#c5l1-rep').addEventListener('click',()=>{const vivas=rep.filter(x=>x.up);if(!vivas.length){msg='No hay réplicas vivas.';pinta();return;}const mx=Math.max.apply(null,vivas.map(x=>x.v));vivas.forEach(x=>{x.v=mx;x.pend=false;});msg='Reparación: las réplicas vivas copiaron la versión mayor que había entre ellas (v'+mx+'). Las apagadas siguen como estaban.';pinta();});
+$('#c5l1-rs').addEventListener('click',()=>{N=3;R=2;W=2;nuevo();pinta();});
+$('#c5l1-n').addEventListener('input',e=>{N=+e.target.value;nuevo();pinta();});
+$('#c5l1-w').addEventListener('input',e=>{W=+e.target.value;msg='W vale '+W+'. Escribe de nuevo para ver el efecto.';pinta();});
+$('#c5l1-r').addEventListener('input',e=>{R=+e.target.value;msg='R vale '+R+'.';pinta();});
+nuevo();pinta();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Modelos y fallas · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="modelos-de-sistema-y-fallas">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 02 DE 14</span><h1>Modelos de sistema: tiempo, fallas e imposibilidades</h1><p class="lede">Un algoritmo distribuido no es correcto «en general»: lo es en un modelo, es decir, bajo unas suposiciones sobre qué puede fallar y qué se sabe del tiempo. Este capítulo fija los modelos de tiempo y de falla con los que trabaja todo el curso, define con precisión qué significa que un sistema sea seguro y que sea vivo, y demuestra los dos resultados que marcan el límite de lo posible: no hay certeza con mensajes que se pierden (los dos generales) y no hay consenso determinista en un sistema asíncrono que puede perder un nodo (FLP). Entre medio, los detectores de fallas, la herramienta con que los sistemas reales rodean el problema.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Modelos de tiempo: síncrono, asíncrono y parcialmente síncrono (Dwork, Lynch y Stockmeyer)</h2><div class="prose"><p>El <a href="01-que-es-un-sistema-distribuido.html">capítulo 1</a> terminó con una frase: desde afuera, un nodo caído y uno lento se ven igual. Para razonar con rigor sobre esa frase hay que decir <b>cuánto</b> puede tardar un mensaje y <b>cuánto</b> un nodo en dar un paso. A esas suposiciones se las llama el <b>modelo de sistema</b> (<i>system model</i>), y un algoritmo solo es correcto respecto de un modelo: cambia el modelo y lo que es posible cambia con él.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en esperar a un amigo que llega en tren. Si los trenes fueran siempre puntuales, con diez minutos de diferencia como máximo, bastaría esperar diez minutos más: si no llegó, no viene. Si no tuvieran horario ni cota alguna, nunca podrías concluir que no viene: podría llegar en cinco minutos o en cinco días. La realidad está en medio: casi siempre puntuales, con un retraso gordo de vez en cuando, y sin saber cuánto puede durar el peor.</p></div><div class="prose"><p>Los tres modelos de tiempo de la literatura son esos tres trenes. Los define el artículo de Cynthia Dwork, Nancy Lynch y Larry Stockmeyer de 1988, <i>Consensus in the Presence of Partial Synchrony</i>, que introdujo el tercero.</p></div><div class="enunciado enunciado-definicion" id="c2-sinc"><p class="enunciado-t"><b>Definición 2.1</b> <span class="nombre">(sistema síncrono)</span></p><p>En un <b>sistema síncrono</b> (<i>synchronous system</i>) existen tres cotas <b>conocidas</b>: un retardo máximo <span class="math">\Delta</span> para entregar un mensaje, un tiempo máximo <span class="math">\Phi</span> en que un nodo da cada paso de su programa y un límite a la deriva de sus relojes. Un mensaje que no llegó tras <span class="math">\Delta</span> se perdió, y un nodo que no contesta tras <span class="math">2\Delta + \Phi</span> está caído.</p></div><div class="enunciado enunciado-definicion" id="c2-asinc"><p class="enunciado-t"><b>Definición 2.2</b> <span class="nombre">(sistema asíncrono)</span></p><p>En un <b>sistema asíncrono</b> (<i>asynchronous system</i>) no hay cota alguna: un mensaje llega después de un tiempo finito pero arbitrario, y un nodo puede tardar lo que sea en dar un paso. Los nodos no tienen reloj útil. Un nodo muy lento es indistinguible de uno caído.</p></div><div class="enunciado enunciado-definicion" id="c2-parc"><p class="enunciado-t"><b>Definición 2.3</b> <span class="nombre">(sistema parcialmente síncrono)</span></p><p>En un <b>sistema parcialmente síncrono</b> (<i>partially synchronous system</i>) las cotas existen pero no se pueden usar de la manera ingenua. Hay dos variantes equivalentes para los fines del curso: las cotas existen pero los nodos <b>no las conocen</b>, o las cotas son conocidas pero solo valen <b>a partir de un instante desconocido</b>, el <b>tiempo de estabilización global</b> (<i>global stabilization time</i>, GST). Antes de él, la red puede portarse como un sistema asíncrono; después, como uno síncrono.</p></div><figure class="fig fig-esquema" id="02-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:700px" role="img" aria-label="Tres modelos de tiempo. En el síncrono existe una cota Δ conocida para el retardo de los mensajes y para el tiempo de cada paso, y un tiempo de espera de Δ detecta una caída con certeza. En el asíncrono no hay cota alguna y no se puede distinguir un nodo caído de uno muy lento. En el parcialmente síncrono existe una cota Δ pero no se conoce, o solo vale a partir de un instante desconocido llamado GST; es el modelo de las redes reales y el de Paxos y Raft. Cada panel muestra los retardos observados de varios mensajes como puntos." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c02d1-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c02d1-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c02d1-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c02d1-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c02d1-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">TRES MODELOS DE TIEMPO: LO QUE SE SABE DEL RETARDO DE LOS MENSAJES</text>
+<rect x="15" y="36" width="285" height="380" rx="10" class="caja" />
+<text x="157" y="62" class="t t-b" text-anchor="middle">Síncrono</text>
+<text x="157" y="80" class="t t-xs t-m" text-anchor="middle">cota conocida</text>
+<line x1="51" y1="214" x2="285" y2="214" class="ln"/>
+<line x1="51" y1="214" x2="51" y2="96" class="ln"/>
+<text x="38" y="155" class="t t-xs t-m" text-anchor="middle" transform="rotate(-90 38 155)">retardo</text>
+<text x="285" y="230" class="t t-xs t-m" text-anchor="end">mensajes enviados, en orden</text>
+<circle cx="65" cy="181" r="4" class="c-red"/>
+<circle cx="84.0909" cy="159" r="4" class="c-red"/>
+<circle cx="103.182" cy="175.5" r="4" class="c-red"/>
+<circle cx="122.273" cy="148" r="4" class="c-red"/>
+<circle cx="141.364" cy="170" r="4" class="c-red"/>
+<circle cx="160.455" cy="153.5" r="4" class="c-red"/>
+<circle cx="179.545" cy="181" r="4" class="c-red"/>
+<circle cx="198.636" cy="164.5" r="4" class="c-red"/>
+<circle cx="217.727" cy="159" r="4" class="c-red"/>
+<circle cx="236.818" cy="175.5" r="4" class="c-red"/>
+<circle cx="255.909" cy="148" r="4" class="c-red"/>
+<circle cx="275" cy="170" r="4" class="c-red"/>
+<line x1="51" y1="134.8" x2="285" y2="134.8" class="ln s-enl ln-d"/>
+<text x="285" y="129.8" class="t t-s t-b" text-anchor="end">Δ</text>
+<text x="31" y="262" class="t t-s" text-anchor="start">Hay una cota Δ conocida para el</text>
+<text x="31" y="282" class="t t-s" text-anchor="start">retardo de cada mensaje y para el</text>
+<text x="31" y="302" class="t t-s" text-anchor="start">tiempo de cada paso.</text>
+<text x="31" y="322" class="t t-s" text-anchor="start">Un tiempo de espera de Δ detecta</text>
+<text x="31" y="342" class="t t-s" text-anchor="start">una caída con certeza.</text>
+<text x="157" y="390" class="t t-xs t-m" text-anchor="middle">Ejemplo: un chip o un sistema de tiempo real</text>
+<rect x="310" y="36" width="285" height="380" rx="10" class="caja" />
+<text x="452" y="62" class="t t-b" text-anchor="middle">Asíncrono</text>
+<text x="452" y="80" class="t t-xs t-m" text-anchor="middle">sin cota</text>
+<line x1="346" y1="214" x2="580" y2="214" class="ln"/>
+<line x1="346" y1="214" x2="346" y2="96" class="ln"/>
+<text x="333" y="155" class="t t-xs t-m" text-anchor="middle" transform="rotate(-90 333 155)">retardo</text>
+<text x="580" y="230" class="t t-xs t-m" text-anchor="end">mensajes enviados, en orden</text>
+<circle cx="360" cy="181" r="4" class="c-red"/>
+<circle cx="379.091" cy="115" r="4" class="c-red"/>
+<circle cx="398.182" cy="170" r="4" class="c-red"/>
+<line x1="417.273" y1="106" x2="417.273" y2="92" class="ln s-warm" marker-end="url(#c02d1-warm)"/>
+<circle cx="436.364" cy="159" r="4" class="c-red"/>
+<line x1="455.455" y1="106" x2="455.455" y2="92" class="ln s-warm" marker-end="url(#c02d1-warm)"/>
+<circle cx="474.545" cy="175.5" r="4" class="c-red"/>
+<circle cx="493.636" cy="126" r="4" class="c-red"/>
+<circle cx="512.727" cy="164.5" r="4" class="c-red"/>
+<line x1="531.818" y1="106" x2="531.818" y2="92" class="ln s-warm" marker-end="url(#c02d1-warm)"/>
+<circle cx="550.909" cy="181" r="4" class="c-red"/>
+<circle cx="570" cy="148" r="4" class="c-red"/>
+<text x="326" y="262" class="t t-s" text-anchor="start">No hay cota alguna: un mensaje</text>
+<text x="326" y="282" class="t t-s" text-anchor="start">puede tardar lo que sea.</text>
+<text x="326" y="302" class="t t-s" text-anchor="start">No hay forma de distinguir un nodo</text>
+<text x="326" y="322" class="t t-s" text-anchor="start">caído de uno muy lento.</text>
+<text x="326" y="342" class="t t-s" text-anchor="start">Es el modelo más débil.</text>
+<text x="452" y="390" class="t t-xs t-m" text-anchor="middle">Ejemplo: el modelo más cauto</text>
+<rect x="605" y="36" width="285" height="380" rx="10" class="caja" />
+<text x="747" y="62" class="t t-b" text-anchor="middle">Parcialmente síncrono</text>
+<text x="747" y="80" class="t t-xs t-m" text-anchor="middle">cota desconocida o tras un instante</text>
+<line x1="641" y1="214" x2="875" y2="214" class="ln"/>
+<line x1="641" y1="214" x2="641" y2="96" class="ln"/>
+<text x="628" y="155" class="t t-xs t-m" text-anchor="middle" transform="rotate(-90 628 155)">retardo</text>
+<text x="875" y="230" class="t t-xs t-m" text-anchor="end">mensajes enviados, en orden</text>
+<circle cx="655" cy="170" r="4" class="c-red"/>
+<line x1="674.091" y1="106" x2="674.091" y2="92" class="ln s-warm" marker-end="url(#c02d1-warm)"/>
+<circle cx="693.182" cy="126" r="4" class="c-red"/>
+<circle cx="712.273" cy="109.5" r="4" class="c-red"/>
+<circle cx="731.364" cy="181" r="4" class="c-red"/>
+<line x1="750.455" y1="106" x2="750.455" y2="92" class="ln s-warm" marker-end="url(#c02d1-warm)"/>
+<circle cx="769.545" cy="115" r="4" class="c-red"/>
+<circle cx="788.636" cy="175.5" r="4" class="c-red"/>
+<circle cx="807.727" cy="159" r="4" class="c-red"/>
+<circle cx="826.818" cy="170" r="4" class="c-red"/>
+<circle cx="845.909" cy="153.5" r="4" class="c-red"/>
+<circle cx="865" cy="164.5" r="4" class="c-red"/>
+<line x1="779.091" y1="90" x2="779.091" y2="214" class="ln ln-d"/>
+<text x="785" y="104" class="t t-xs t-b" text-anchor="start">GST</text>
+<line x1="779.091" y1="134.8" x2="875" y2="134.8" class="ln s-enl ln-d"/>
+<text x="875" y="129.8" class="t t-xs t-b" text-anchor="end">Δ (no se conoce)</text>
+<text x="621" y="262" class="t t-s" text-anchor="start">Existe una cota Δ, pero no se</text>
+<text x="621" y="282" class="t t-s" text-anchor="start">conoce, o solo vale tras un</text>
+<text x="621" y="302" class="t t-s" text-anchor="start">instante desconocido (GST).</text>
+<text x="621" y="322" class="t t-s" text-anchor="start">Es el modelo de las redes reales</text>
+<text x="621" y="342" class="t t-s" text-anchor="start">y el de Paxos y Raft.</text>
+<text x="747" y="390" class="t t-xs t-m" text-anchor="middle">Ejemplo: Internet y un centro de datos</text>
+</svg></div><figcaption><b>Tres modelos de tiempo.</b> Cada panel dibuja el retardo de doce mensajes sucesivos como puntos. Síncrono: todos quedan por debajo de una línea Δ que los nodos conocen. Asíncrono: algunos se salen del cuadro (flechas hacia arriba) y no hay línea que valga. Parcialmente síncrono: antes de la línea GST los retardos son erráticos; después, quedan bajo una cota Δ que nadie conoce de antemano.</figcaption></figure><div class="prose"><div class="tbl"><table><thead><tr><th>Modelo</th><th>Qué se sabe del retardo</th><th>Qué permite</th><th>Dónde se ve</th></tr></thead><tbody><tr><td>Síncrono</td><td>una cota <span class="math">\Delta</span> conocida</td><td>detectar una caída con certeza esperando <span class="math">\Delta</span></td><td>sistemas de tiempo real, buses dentro de un equipo</td></tr><tr><td>Asíncrono</td><td>nada</td><td>nada que dependa del tiempo; es el modelo más cauto</td><td>el peor caso de cualquier red</td></tr><tr><td>Parcialmente síncrono</td><td>una cota que existe, pero tras un GST o sin conocerse</td><td>funcionar bien cuando la red se porta y seguir siendo correcto cuando no</td><td>Internet y un centro de datos; Paxos y Raft (consenso, capítulos 8 y 9)</td></tr></tbody></table></div><p>El modelo parcialmente síncrono describe bien lo que ocurre de verdad. En una red de un centro de datos, un mensaje y su respuesta tardan 0,5 ms casi siempre, y de vez en cuando uno tarda cientos de milisegundos porque un proceso se pausó (la recolección de basura de la memoria, <i>garbage collection</i>), el sistema operativo lo sacó de turno, un conmutador se saturó o <b>TCP</b> (<i>Transmission Control Protocol</i>, protocolo de control de transmisión) retransmitió (<a href="https://aaramirez.github.io/redes-de-computadoras/08-tcp.html" target="_blank" rel="noopener">Redes de computadoras</a> explica sus tiempos de espera). Esas pausas no se pueden acotar para siempre, pero tampoco duran para siempre. De ahí sale la regla de diseño que sigue el curso, y que Paxos y Raft cumplen al pie de la letra: <b>seguridad siempre, vivacidad cuando la red se porta bien</b>. Lo que <i>nunca</i> debe ocurrir se cumple aunque el sistema sea asíncrono; lo que <i>alguna vez</i> debe ocurrir puede exigir un periodo estable. Aquí «tiempo» son retardos y duración de pasos, no horas de reloj (<a href="03-tiempo-y-relojes.html">capítulo 3</a>).</p></div></section>
+<section><h2>Modelos de falla: caída, caída con recuperación, omisión y bizantina</h2><div class="prose"><p>Un modelo de falla dice <b>cómo</b> puede fallar un nodo (o un enlace). Van de menos a más difíciles de tolerar, y cada uno contiene al anterior.</p><div class="tbl"><table><thead><tr><th>Modelo</th><th>Qué hace el nodo defectuoso</th><th>Ejemplo real</th></tr></thead><tbody><tr><td><b>Caída</b> (<i>crash-stop</i>)</td><td>se detiene para siempre; hasta ese momento hizo todo bien</td><td>un proceso muere y no se reinicia</td></tr><tr><td><b>Caída con recuperación</b> (<i>crash-recovery</i>)</td><td>se detiene y puede volver; recuerda lo que guardó en disco y olvida lo que tenía en memoria</td><td>un servicio se reinicia tras un corte de luz</td></tr><tr><td><b>Omisión</b> (<i>omission</i>)</td><td>funciona, pero no envía o no recibe algunos mensajes</td><td>una cola de red llena que descarta paquetes</td></tr><tr><td><b>Bizantina</b> (<i>Byzantine</i>)</td><td>hace cualquier cosa, incluso contradecirse con distintos nodos</td><td>un error de programación, memoria dañada o un nodo comprometido por un atacante</td></tr></tbody></table></div></div><figure class="fig fig-esquema" id="02-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 420" style="min-width:700px" role="img" aria-label="Jerarquía de los modelos de falla de un nodo, de menos a más difíciles de tolerar, cada uno dentro del siguiente. Caída (crash-stop): el nodo se detiene para siempre. Caída con recuperación (crash-recovery): se detiene y puede volver, recordando lo que guardó en disco. Omisión: el nodo omite enviar o recibir algunos mensajes. Bizantina: el nodo se comporta de cualquier manera, por error o por ataque. Para el consenso con f fallas hacen falta n mayor o igual a 2f más 1 nodos si son caídas y n mayor o igual a 3f más 1 si son bizantinas. También se muestran tres tipos de canal: perfecto, de pérdida justa y obstinado." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c02d2-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c02d2-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c02d2-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c02d2-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c02d2-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">MODELOS DE FALLA: CADA UNO CONTIENE AL ANTERIOR</text>
+<rect x="15" y="36" width="580" height="372" rx="12" class="c-apl" />
+<text x="29" y="58" class="t t-s t-b" text-anchor="start">Bizantina (arbitraria)</text>
+<text x="29" y="74" class="t t-xs t-m" text-anchor="start">cualquier comportamiento: error, corrupción o ataque</text>
+<rect x="50" y="92" width="510" height="296" rx="12" class="c-fis" />
+<text x="64" y="114" class="t t-s t-b" text-anchor="start">Omisión</text>
+<text x="64" y="130" class="t t-xs t-m" text-anchor="start">omite enviar o recibir algunos mensajes</text>
+<rect x="85" y="148" width="440" height="220" rx="12" class="c-tra" />
+<text x="99" y="170" class="t t-s t-b" text-anchor="start">Caída con recuperación (crash-recovery)</text>
+<text x="99" y="186" class="t t-xs t-m" text-anchor="start">se detiene y puede volver; recuerda lo que guardó</text>
+<rect x="120" y="204" width="370" height="140" rx="12" class="c-red" />
+<text x="134" y="226" class="t t-s t-b" text-anchor="start">Caída (crash-stop)</text>
+<text x="134" y="242" class="t t-xs t-m" text-anchor="start">se detiene para siempre, sin hacer nada más</text>
+<text x="305" y="300" class="t t-s" text-anchor="middle">n1 funciona, o deja de funcionar</text>
+<text x="305" y="318" class="t t-xs t-m" text-anchor="middle">(lo más fácil: un nodo caído no miente)</text>
+<rect x="615" y="36" width="270" height="190" rx="10" class="caja" />
+<text x="750" y="60" class="t t-s t-b" text-anchor="middle">Nodos para tolerar f fallas</text>
+<text x="750" y="78" class="t t-xs t-m" text-anchor="middle">(consenso, red parcialmente síncrona)</text>
+<text x="630" y="108" class="t t-s t-b" text-anchor="start">caídas:</text>
+<text x="690" y="108" class="t t-s" text-anchor="start">n ≥ 2f + 1</text>
+<text x="630" y="128" class="t t-s t-b" text-anchor="start">bizantinas:</text>
+<text x="710" y="128" class="t t-s" text-anchor="start">n ≥ 3f + 1</text>
+<text x="750" y="160" class="t t-s" text-anchor="middle">con f = 1: 3 nodos frente a 4</text>
+<text x="750" y="180" class="t t-s" text-anchor="middle">con f = 2: 5 nodos frente a 7</text>
+<text x="750" y="210" class="t t-xs t-m" text-anchor="middle">caps. 8, 9 y 10</text>
+<rect x="615" y="240" width="270" height="168" rx="10" class="caja" />
+<text x="750" y="264" class="t t-s t-b" text-anchor="middle">Tres tipos de canal</text>
+<text x="630" y="292" class="t t-s t-b" text-anchor="start">Perfecto:</text>
+<text x="630" y="308" class="t t-xs t-m" text-anchor="start">entrega cada mensaje, una vez</text>
+<text x="630" y="328" class="t t-s t-b" text-anchor="start">Pérdida justa:</text>
+<text x="630" y="344" class="t t-xs t-m" text-anchor="start">si reenvías sin parar, llega alguno</text>
+<text x="630" y="364" class="t t-s t-b" text-anchor="start">Obstinado:</text>
+<text x="630" y="380" class="t t-xs t-m" text-anchor="start">reenvía siempre; llega muchas veces</text>
+</svg></div><figcaption><b>Modelos de falla, uno dentro de otro.</b> Cuatro recuadros anidados, del más pequeño al más grande: caída (se detiene para siempre), caída con recuperación (puede volver, recordando lo que guardó), omisión (pierde algunos mensajes) y bizantina (cualquier comportamiento). A la derecha, cuántos nodos hacen falta para tolerar f fallas: n ≥ 2f + 1 con caídas y n ≥ 3f + 1 con fallas bizantinas, y los tres tipos de canal que se describen más abajo.</figcaption></figure><div class="prose"><p>La caída simple es la más cómoda para razonar, pero casi ningún nodo real se comporta así: los procesos se reinician. Por eso el modelo habitual de los sistemas del curso es la <b>caída con recuperación</b>, que exige guardar en disco, antes de contestar, lo que no se puede olvidar: el diario de escritura anticipada de <a href="https://aaramirez.github.io/bases-de-datos/11-transacciones-y-recuperacion.html" target="_blank" rel="noopener">Bases de datos</a>, ahora como requisito de corrección. Un nodo <i>fail-stop</i> (Schlichting y Schneider, 1983) es una caída que los demás pueden <b>detectar con certeza</b>, suposición que el modelo asíncrono no permite.</p><p>El modelo <b>bizantino</b> lo bautizaron Leslie Lamport, Robert Shostak y Marshall Pease en 1982 con la historia de unos generales bizantinos, algunos de los cuales son traidores y mienten diferente a cada compañero. Es el más caro: con <span class="math">f</span> nodos bizantinos hacen falta al menos <span class="math">3f+1</span> nodos, frente a <span class="math">2f+1</span> si solo caen. Se usa si los nodos desconfían entre sí (cadenas de bloques) o un error cuesta muchísimo (aviónica); es el <a href="10-tolerancia-bizantina.html">capítulo 10</a>.</p><p>Los <b>enlaces</b> también se modelan. Cachin, Guerraoui y Rodrigues, en su libro de programación distribuida confiable, escalonan tres canales:</p><ul><li>el <b>canal de pérdida justa</b> (<i>fair-loss link</i>): puede perder mensajes, pero si se reenvía el mismo mensaje infinitas veces, llega infinitas veces; es lo que ofrece una red real, como <b>IP</b> (<i>Internet Protocol</i>, protocolo de internet) o <b>UDP</b> (<i>User Datagram Protocol</i>, protocolo de datagramas de usuario);</li><li>el <b>canal obstinado</b> (<i>stubborn link</i>): se construye sobre el anterior reenviando cada mensaje sin parar; llega, pero repetido;</li><li>el <b>canal perfecto</b> (<i>perfect link</i>): mientras los dos extremos no fallen, entrega cada mensaje exactamente una vez, y se construye sobre el obstinado <b>filtrando duplicados</b>. Es lo que ofrece TCP y la receta del capítulo 1 (reintentar más reconocer duplicados), pero entrega el mensaje <i>al proceso</i>, no garantiza su efecto en la aplicación, que puede caerse antes de procesarlo.</li></ul><p>Una <b>partición de red</b> (<i>network partition</i>) es una omisión de enlaces: cada lado ve al otro como caído aunque siga vivo, y de ahí vienen el <b>cerebro dividido</b> (<i>split-brain</i>) del capítulo 5 y el teorema <b>CAP</b> (<i>consistency, availability, partition tolerance</i>: consistencia, disponibilidad y tolerancia a particiones) del capítulo 7.</p></div></section>
+<section><h2>Seguridad y vivacidad: lo que nunca debe pasar y lo que alguna vez debe pasar</h2><div class="prose"><p>Para decir que un algoritmo distribuido es correcto hay que decir qué debe cumplir. Casi toda propiedad de interés es de una de dos clases, que Leslie Lamport distinguió en 1977 y que Bowen Alpern y Fred Schneider formalizaron en 1985: la <b>seguridad</b> y la <b>vivacidad</b>.</p></div><div class="enunciado enunciado-definicion" id="c2-seg"><p class="enunciado-t"><b>Definición 2.4</b> <span class="nombre">(propiedad de seguridad)</span></p><p>Una propiedad de <b>seguridad</b> (<i>safety</i>) dice que <b>algo malo nunca ocurre</b>. Si se viola, la violación ocurre en un instante concreto de la ejecución y ya no se puede arreglar: basta mirar un tramo finito del pasado para ver que se rompió.</p></div><div class="enunciado enunciado-definicion" id="c2-viv"><p class="enunciado-t"><b>Definición 2.5</b> <span class="nombre">(propiedad de vivacidad)</span></p><p>Una propiedad de <b>vivacidad</b> (<i>liveness</i>) dice que <b>algo bueno ocurre alguna vez</b>. Ningún tramo finito de la ejecución la viola, porque siempre cabe esperar que lo bueno ocurra después: solo se viola en una ejecución infinita en la que lo bueno nunca llega.</p></div><div class="prose"><div class="tbl"><table><thead><tr><th>Propiedad del almacén o del consenso</th><th>Clase</th></tr></thead><tbody><tr><td>una lectura nunca devuelve un valor que nadie escribió</td><td>seguridad</td></tr><tr><td>dos nodos nunca deciden valores distintos (acuerdo)</td><td>seguridad</td></tr><tr><td>nunca hay dos líderes en un mismo término (en Raft, un <b>término</b> es un periodo con a lo sumo un líder)</td><td>seguridad</td></tr><tr><td>toda petición recibe respuesta alguna vez</td><td>vivacidad</td></tr><tr><td>todo mensaje enviado llega alguna vez</td><td>vivacidad</td></tr><tr><td>alguna vez se elige un líder (terminación)</td><td>vivacidad</td></tr></tbody></table></div><p>Las dos son necesarias: un sistema que <b>nunca responde</b> cumple toda la seguridad (nunca devuelve un valor equivocado), y uno que <b>siempre responde cualquier cosa</b> cumple toda la vivacidad. Lo valioso es cumplir ambas. Alpern y Schneider demostraron además que <b>toda propiedad es la intersección de una de seguridad y una de vivacidad</b>.</p><p>La distinción manda sobre el diseño porque se rompen de maneras distintas. Una falla de seguridad es un daño permanente (se cobró dos veces, dos nodos creyeron ser líder); una de vivacidad es una espera sin fin, sin corrupción. Por eso los algoritmos de consenso del curso garantizan la seguridad <b>incondicionalmente</b>, aunque la red sea asíncrona y se caigan nodos, y la vivacidad <b>solo cuando el sistema se estabiliza</b>. La lógica temporal y <b>TLA+</b> (<i>Temporal Logic of Actions</i>, lógica temporal de acciones) escriben estas propiedades con precisión (<a href="https://aaramirez.github.io/logica-simbolica/11-modal-y-temporal.html" target="_blank" rel="noopener">Lógica simbólica</a>) y se verifican en un modelo finito (<a href="https://aaramirez.github.io/logica-simbolica/12-verificacion-de-modelos.html" target="_blank" rel="noopener">verificación de modelos</a>).</p></div></section>
+<section><h2>El problema de los dos generales y su demostración de imposibilidad</h2><div class="prose"><p>Dos divisiones del mismo ejército acampan en colinas opuestas de un valle donde espera el enemigo. Solo vencerán si atacan <b>juntas</b>: si ataca una sola, es derrotada. Se comunican por mensajeros que deben cruzar el valle, donde pueden ser capturados. El general A propone atacar al amanecer. ¿Puede haber un protocolo con el que ambos estén seguros de atacar a la vez?</p><p>Lo planteó Akkoyunlu, Ekanadham y Huber en 1975 y Jim Gray lo llamó «paradoja de los dos generales» en 1978. Es la pregunta práctica de una transacción que confirma en dos sitios: ¿cómo saben ambos que el otro también confirmó?</p><p>El intento natural es pedir acuses. A envía «atacamos al amanecer»; B contesta «de acuerdo»; pero B no sabe si su respuesta llegó, así que A responde «recibí tu acuse»; y entonces A no sabe si ese llegó. Siempre <b>el último mensaje queda sin confirmar</b>: añadir otro solo mueve la duda al mensaje nuevo.</p></div><div class="enunciado enunciado-definicion" id="c2-dg"><p class="enunciado-t"><b>Definición 2.6</b> <span class="nombre">(problema de los dos generales)</span></p><p>Dos procesos A y B se comunican por un canal en el que <b>cualquier mensaje puede perderse</b>. A empieza proponiendo «atacar» o no. Cada proceso debe decidir «atacar» o «no atacar» tras un número finito de mensajes. Un protocolo es correcto si cumple:</p><ul><li><b>Acuerdo</b>: A y B nunca deciden distinto.</li><li><b>Validez</b>: si A no propone atacar, nadie ataca; si A propone atacar y <b>todos los mensajes llegan</b>, ambos atacan.</li></ul></div><div class="enunciado enunciado-teorema" id="c2-dg-t"><p class="enunciado-t"><b>Teorema 2.7</b> <span class="nombre">(imposibilidad de los dos generales)</span></p><p>Ningún protocolo determinista resuelve el problema de los dos generales.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c2-dg-t">Teorema 2.7</a></summary><p>La idea es quitar mensajes de uno en uno sin que el acuerdo se rompa, hasta quedarse sin ninguno. Supón que existe un protocolo correcto. Dado que es determinista, lo que decide un proceso depende solo de lo que ha visto: su propuesta inicial y los mensajes que recibió.</p><p>Sea <span class="math">E_k</span> la ejecución en la que A propone atacar y llegan exactamente los mensajes necesarios para que el protocolo termine, <span class="math">k</span> en total y ninguno perdido. Por validez, en <span class="math">E_k</span> ambos atacan. Se prueba por inducción descendente que, para todo <span class="math">j</span> de <span class="math">k</span> a <span class="math">0</span>, existe una ejecución <span class="math">E_j</span> con <span class="math">j</span> mensajes entregados (los demás se pierden), en la que A propone atacar y <b>ambos atacan</b>.</p><p>Para <span class="math">j = k</span>, es la validez. Paso de <span class="math">j</span> a <span class="math">j-1</span>: sea <span class="math">m</span> el último mensaje entregado de <span class="math">E_j</span>, enviado por <span class="math">X</span> a <span class="math">Y</span>. Sea <span class="math">E_{j-1}</span> la ejecución igual a <span class="math">E_j</span> salvo que <span class="math">m</span> se pierde (y también lo que <span class="math">Y</span> envíe después, que de todos modos no llega). Todo lo que <span class="math">X</span> observa es lo mismo en <span class="math">E_{j-1}</span> y en <span class="math">E_j</span>, porque <span class="math">X</span> nunca se entera de si <span class="math">m</span> llegó. Como el protocolo es determinista, <span class="math">X</span> decide en <span class="math">E_{j-1}</span> lo mismo que en <span class="math">E_j</span>: atacar. Por acuerdo, <span class="math">Y</span> también ataca en <span class="math">E_{j-1}</span>.</p><p>En <span class="math">E_0</span> no se entrega ningún mensaje y A propuso atacar, y ambos atacan. Sea <span class="math">F</span> la ejecución sin mensajes en la que A <b>no</b> propone atacar. B no ve diferencia entre <span class="math">E_0</span> y <span class="math">F</span>: arranca igual y no recibe nada. Así que B ataca en <span class="math">F</span>, y eso viola la validez, que exige que nadie ataque cuando A no lo propone. Contradicción. ∎</p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>La imposibilidad no prohíbe acuerdos <i>probables</i>: el desacuerdo se puede bajar tanto como se quiera, pero no a cero. Es lo que muestra el laboratorio.</p></div><figure class="fig fig-flujo" id="02-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:700px" role="img" aria-label="Los dos generales. Arriba, la ejecución E: el general A envía el mensaje m1 «atacamos al amanecer», B responde m2 «de acuerdo», A responde m3 «recibí tu acuse», y todos llegan. Abajo, la ejecución E prima, igual pero con m3 perdido (marcado con una equis). A ve exactamente lo mismo en las dos ejecuciones, porque nunca sabe si su último mensaje llegó, así que debe decidir igual en ambas. Por acuerdo, B debe decidir igual que A; quitando el último mensaje una y otra vez se llega a una ejecución sin mensajes, que lleva a una contradicción." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c02d3-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c02d3-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c02d3-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c02d3-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c02d3-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LOS DOS GENERALES: A NO PUEDE SABER SI SU ÚLTIMO MENSAJE LLEGÓ</text>
+<rect x="15" y="36" width="870" height="180" rx="10" class="caja" />
+<text x="30" y="58" class="t t-s t-b" text-anchor="start">Ejecución E: llegan los tres mensajes</text>
+<rect x="60" y="102" width="34" height="24" rx="12" class="d-casa" />
+<text x="77" y="118" class="t t-s t-b" text-anchor="middle">A</text>
+<line x1="100" y1="114" x2="560" y2="114" class="ln"/>
+<rect x="60" y="166" width="34" height="24" rx="12" class="c-red" />
+<text x="77" y="182" class="t t-s t-b" text-anchor="middle">B</text>
+<line x1="100" y1="178" x2="560" y2="178" class="ln"/>
+<circle cx="150" cy="114" r="4.5" class="d-casa"/>
+<text x="150" y="102" class="t t-s t-b" text-anchor="middle">m1 · atacamos</text>
+<line x1="150" y1="114" x2="240" y2="178" class="ln s-red" marker-end="url(#c02d3-red)"/>
+<circle cx="240" cy="178" r="4.5" class="c-red"/>
+<circle cx="270" cy="178" r="4.5" class="c-red"/>
+<text x="270" y="198" class="t t-s t-b" text-anchor="middle">m2 · de acuerdo</text>
+<line x1="270" y1="178" x2="360" y2="114" class="ln s-enl" marker-end="url(#c02d3-enl)"/>
+<circle cx="360" cy="114" r="4.5" class="d-casa"/>
+<circle cx="390" cy="114" r="4.5" class="d-casa"/>
+<text x="390" y="102" class="t t-s t-b" text-anchor="start">m3 · recibí tu acuse</text>
+<line x1="390" y1="114" x2="480" y2="178" class="ln s-red" marker-end="url(#c02d3-red)"/>
+<circle cx="480" cy="178" r="4.5" class="c-red"/>
+<text x="590" y="106" class="t t-s t-b" text-anchor="start">A ve lo mismo en E y en E′:</text>
+<text x="590" y="124" class="t t-s" text-anchor="start">envió m3 y no sabe si llegó.</text>
+<text x="590" y="154" class="t t-s" text-anchor="start">Con todo entregado, ambos</text>
+<text x="590" y="170" class="t t-s" text-anchor="start">atacan (así lo exige la validez).</text>
+<rect x="15" y="226" width="870" height="180" rx="10" class="caja" />
+<text x="30" y="248" class="t t-s t-b" text-anchor="start">Ejecución E′: el último mensaje se pierde</text>
+<rect x="60" y="292" width="34" height="24" rx="12" class="d-casa" />
+<text x="77" y="308" class="t t-s t-b" text-anchor="middle">A</text>
+<line x1="100" y1="304" x2="560" y2="304" class="ln"/>
+<rect x="60" y="356" width="34" height="24" rx="12" class="c-red" />
+<text x="77" y="372" class="t t-s t-b" text-anchor="middle">B</text>
+<line x1="100" y1="368" x2="560" y2="368" class="ln"/>
+<circle cx="150" cy="304" r="4.5" class="d-casa"/>
+<text x="150" y="292" class="t t-s t-b" text-anchor="middle">m1 · atacamos</text>
+<line x1="150" y1="304" x2="240" y2="368" class="ln s-red" marker-end="url(#c02d3-red)"/>
+<circle cx="240" cy="368" r="4.5" class="c-red"/>
+<circle cx="270" cy="368" r="4.5" class="c-red"/>
+<text x="270" y="388" class="t t-s t-b" text-anchor="middle">m2 · de acuerdo</text>
+<line x1="270" y1="368" x2="360" y2="304" class="ln s-enl" marker-end="url(#c02d3-enl)"/>
+<circle cx="360" cy="304" r="4.5" class="d-casa"/>
+<circle cx="390" cy="304" r="4.5" class="d-casa"/>
+<text x="390" y="292" class="t t-s t-b" text-anchor="start">m3 · recibí tu acuse</text>
+<line x1="390" y1="304" x2="439.5" y2="339.2" class="ln s-red"/>
+<line x1="434.5" y1="334.2" x2="444.5" y2="344.2" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="434.5" y1="344.2" x2="444.5" y2="334.2" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="470" y="332" class="t t-s t-m" text-anchor="start">se pierde</text>
+<text x="590" y="296" class="t t-s t-b" text-anchor="start">A ve lo mismo en E y en E′:</text>
+<text x="590" y="314" class="t t-s" text-anchor="start">envió m3 y no sabe si llegó.</text>
+<text x="590" y="344" class="t t-s" text-anchor="start">B nunca recibió m3, pero B</text>
+<text x="590" y="360" class="t t-s" text-anchor="start">debe decidir igual que A.</text>
+<rect x="15" y="416" width="870" height="76" rx="10" class="c-red" />
+<text x="30" y="438" class="t t-s t-b" text-anchor="start">La inducción: se quita el último mensaje; su emisor no nota diferencia y decide igual; por acuerdo el otro también.</text>
+<text x="30" y="458" class="t t-s" text-anchor="start">Se repite hasta una ejecución sin mensajes en la que ambos atacan aunque A no lo haya propuesto, y eso contradice la validez.</text>
+<text x="30" y="478" class="t t-s" text-anchor="start">Con canales que pierden, ningún protocolo determinista con un número finito de mensajes logra el acuerdo.</text>
+</svg></div><figcaption><b>Los dos generales: el último mensaje.</b> Dos ejecuciones en diagrama espacio-tiempo, con los generales A y B. Arriba, la ejecución E: A envía m1 («atacamos»), B responde m2 («de acuerdo»), A responde m3 («recibí tu acuse») y los tres llegan. Abajo, E′: igual, pero m3 se pierde (✕). A ve lo mismo en las dos y por eso debe decidir lo mismo. En la franja inferior, el resumen de la inducción: quitar el último mensaje no cambia la decisión de su emisor, y por acuerdo tampoco la del otro, hasta llegar a cero mensajes.</figcaption></figure><div class="lab" id="02-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Los dos generales: envía mensajeros por un valle donde algunos se pierden y comprueba que ningún número de acuses da certeza</h3></div><p class="hint">Con L = 3 mensajes y 30 % de pérdida, la probabilidad de que solo uno ataque es 14,7 %, la de que ambos ataquen, 34,3 %, y la de que nadie ataque, 51,0 %. Sube L: el desacuerdo baja (L = 8 da 2,5 %), pero la probabilidad de que haya batalla también baja a 5,8 %, y nunca llega a cero. Avanza una ejecución con «Paso» y busca una en que se pierda el último mensaje: el general que lo envió ataca solo. Pulsa «Simular 1.000 veces» y compara con la columna exacta. Pon la pérdida en 0 %: sin pérdidas todo funciona, y eso es justo lo que una red real no garantiza.</p><style>
+[id="02-lab-1"] .c02l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="02-lab-1"] .c02l1-fig{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="02-lab-1"] .c02l1-fig svg{display:block;width:100%;min-width:620px;height:auto;font-family:var(--f-display)}
+[id="02-lab-1"] .c02l1-fig .t{fill:var(--ink);font-size:12px}
+[id="02-lab-1"] .c02l1-fig .tb{font-weight:700}
+[id="02-lab-1"] .c02l1-fig .tm{fill:var(--muted);font-size:11px}
+[id="02-lab-1"] .c02l1-fig .eje{stroke:var(--line);stroke-width:1.4}
+[id="02-lab-1"] .c02l1-fig .ma{stroke:var(--accent);stroke-width:2;fill:none}
+[id="02-lab-1"] .c02l1-fig .mb{stroke:var(--good);stroke-width:2;fill:none}
+[id="02-lab-1"] .c02l1-fig .vuelo{stroke-dasharray:4 4}
+[id="02-lab-1"] .c02l1-fig .perd{stroke:var(--warm);stroke-width:2.6;fill:none}
+[id="02-lab-1"] .c02l1-fig .nom{fill:var(--accent-soft);stroke:var(--accent)}
+[id="02-lab-1"] .c02l1-fig .pto{fill:var(--ink)}
+[id="02-lab-1"] .c02l1-fig .s-amb{fill:var(--good)}
+[id="02-lab-1"] .c02l1-fig .s-nin{fill:var(--line)}
+[id="02-lab-1"] .c02l1-fig .s-des{fill:var(--warm)}
+[id="02-lab-1"] .c02l1-fig .selb{stroke:var(--ink);stroke-width:2;fill:none}
+[id="02-lab-1"] .c02l1-tab{width:100%;border-collapse:collapse;font:500 .86rem var(--f-mono)}
+[id="02-lab-1"] .c02l1-tab th,[id="02-lab-1"] .c02l1-tab td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:right}
+[id="02-lab-1"] .c02l1-tab th:first-child,[id="02-lab-1"] .c02l1-tab td:first-child{text-align:left}
+[id="02-lab-1"] .c02l1-tab th{font:700 .7rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+[id="02-lab-1"] .c02l1-tab tr.des td{color:var(--warm);font-weight:700}
+[id="02-lab-1"] .c02l1-ley{display:flex;gap:14px;flex-wrap:wrap;font:600 .78rem var(--f-display);color:var(--muted)}
+[id="02-lab-1"] .c02l1-ley i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+</style>
+<div class="ctls">
+  <label class="ctl">Mensajes de la cadena de acuses (L)
+    <output id="c02l1-L-o">3</output>
+    <input type="range" id="c02l1-L" min="1" max="8" step="1" value="3" aria-label="Número de mensajes de la cadena">
+  </label>
+  <label class="ctl">Probabilidad de que un mensajero se pierda
+    <output id="c02l1-p-o">30 %</output>
+    <input type="range" id="c02l1-p" min="0" max="90" step="5" value="30" aria-label="Probabilidad de pérdida en porcentaje">
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Control de la simulación">
+  <button type="button" class="primary" id="c02l1-paso">Paso</button>
+  <button type="button" id="c02l1-todo">Hasta el final</button>
+  <button type="button" id="c02l1-rs">Reiniciar</button>
+  <button type="button" id="c02l1-sem">Otra semilla</button>
+  <button type="button" id="c02l1-mil">Simular 1.000 veces</button>
+</div>
+<span class="c02l1-rot">Una ejecución: el general A en la colina oeste, el general B en la colina este</span>
+<div class="c02l1-fig"><svg id="c02l1-svg" viewBox="0 0 780 214" role="img" aria-label="Diagrama espacio-tiempo de los generales A y B con los mensajeros enviados, entregados o perdidos"></svg></div>
+<span class="c02l1-rot">Cómo termina la batalla según cuántos mensajes tenga la cadena (con la probabilidad de pérdida elegida)</span>
+<div class="c02l1-ley"><span><i style="background:var(--good)"></i>ambos atacan</span><span><i style="background:var(--line)"></i>nadie ataca</span><span><i style="background:var(--warm)"></i>solo uno ataca (derrota)</span></div>
+<div class="c02l1-fig"><svg id="c02l1-bar" viewBox="0 0 780 170" role="img" aria-label="Barras apiladas con la probabilidad exacta de cada desenlace para cadenas de 1 a 8 mensajes"></svg></div>
+<table class="c02l1-tab" aria-label="Probabilidades exactas y simuladas"><thead><tr><th>Desenlace</th><th>Exacto</th><th>Simulado</th></tr></thead><tbody id="c02l1-tb"></tbody></table>
+<div class="readout texto" id="c02l1-out" aria-live="polite"><span></span></div>
+<p class="hint">Regla de los generales: A propone atacar y envía m₁; B, al recibirlo, envía m₂ como acuse; A responde con m₃, y así hasta L mensajes, cada uno solo si llegó el anterior. Cada general ataca si recibió todos los mensajes que le tocaban (A, los pares; B, los impares; A ataca de entrada si L = 1). Se pierde cada mensaje con la probabilidad elegida. La probabilidad exacta de «solo uno ataca» es p(1−p)<sup>L−1</sup>: con más mensajes baja, pero nunca llega a cero mientras p &gt; 0.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Simula cien mil batallas y compara con la fórmula</h3></div><p>Vas a repetir en tu equipo la simulación del laboratorio, con una probabilidad de pérdida de 0,3, para cadenas de uno a ocho mensajes. Usa la carpeta <code>distribuidos</code> del capítulo 1 con su entorno virtual activo (si no la tienes, crea la carpeta y el entorno como en el primer bloque de la práctica de idempotencia). Guarda este programa como <code>generales.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import random</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def batalla(L, p, azar):</span>
+<span class="ln">    """Cadena de L mensajes: cada uno se envía solo si llegó el anterior."""</span>
+<span class="ln">    entregados = 0</span>
+<span class="ln">    for _ in range(L):</span>
+<span class="ln">        if azar.random() &lt; p:</span>
+<span class="ln">            break</span>
+<span class="ln">        entregados += 1</span>
+<span class="ln">    ataca_a = entregados &gt;= (L if L % 2 == 0 else L - 1)  # A recibe los mensajes pares</span>
+<span class="ln">    ataca_b = entregados &gt;= (L if L % 2 == 1 else L - 1)  # B recibe los impares</span>
+<span class="ln">    return ataca_a, ataca_b</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">azar = random.Random(42)</span>
+<span class="ln">p = 0.3</span>
+<span class="ln">print('  L   ambos atacan   nadie ataca   solo uno ataca   (exacto)')</span>
+<span class="ln">for L in range(1, 9):</span>
+<span class="ln">    cuenta = {'ambos': 0, 'nadie': 0, 'uno': 0}</span>
+<span class="ln">    for _ in range(100_000):</span>
+<span class="ln">        a, b = batalla(L, p, azar)</span>
+<span class="ln">        cuenta['ambos' if a and b else 'nadie' if not a and not b else 'uno'] += 1</span>
+<span class="ln">    exacto = p * (1 - p) ** (L - 1)</span>
+<span class="ln">    print(f'  {L}   {cuenta["ambos"] / 1000:9.1f} %   {cuenta["nadie"] / 1000:8.1f} %   {cuenta["uno"] / 1000:11.1f} %   ({exacto * 100:.1f} %)')</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 25 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python generales.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> la columna «solo uno ataca» baja con L (30,0 % con un mensaje, 14,7 % con tres y 2,5 % exacto con ocho: la simulación da 2,4 o 2,5) pero <b>nunca es cero</b>, y coincide con la fórmula <span class="math">p(1-p)^{L-1}</span> de la última columna (con ligeras diferencias por el azar). La columna «ambos atacan» baja a la vez: con ocho mensajes solo hay batalla el 5,8 % exacto de las veces, y casi siempre «nadie ataca», que es el desenlace seguro pero inútil. Cambia <code>p = 0.3</code> por <code>p = 0.01</code>: el desacuerdo se vuelve pequeño, pero sigue ahí. Es la lección del teorema: más acuses compran confianza, no certeza.</p></div><div class="prose"><p>Los protocolos reales administran esa limitación: el saludo de tres pasos de TCP no logra que cada extremo <i>sepa</i> que el otro sabe, solo que, si algo sale mal, uno abandone la conexión tras un tiempo de espera. Las transacciones distribuidas del <a href="11-transacciones-distribuidas.html">capítulo 11</a> conviven con lo mismo: si el coordinador cae entre los dos mensajes de confirmación, un participante queda <b>bloqueado</b>, sin saber qué decidieron los demás.</p></div></section>
+<section><h2>Detectores de fallas: completitud y precisión (Chandra y Toueg)</h2><div class="prose"><p>Si en un sistema asíncrono no se puede saber con certeza que un nodo cayó, queda una sospecha que a veces se equivoca. Tushar Chandra y Sam Toueg (1996, con una versión previa de 1991) hicieron de esa sospecha un objeto matemático: el <b>detector de fallas</b> (<i>failure detector</i>), un módulo que cada nodo consulta y que le devuelve la lista de nodos que <b>sospecha</b> caídos, sin garantía de acertar. Lo que se exige de él se mide con dos propiedades.</p></div><div class="enunciado enunciado-definicion" id="c2-compl"><p class="enunciado-t"><b>Definición 2.8</b> <span class="nombre">(completitud)</span></p><p>Un detector es <b>completo</b> si todo nodo que cae acaba siendo sospechado, de forma permanente, por los demás. Es de <b>completitud fuerte</b> si lo sospecha <b>todo</b> nodo correcto, y de <b>completitud débil</b> si lo sospecha <b>algún</b> nodo correcto. La <b>completitud</b> (<i>completeness</i>) dice que las caídas <b>se detectan</b>.</p></div><div class="enunciado enunciado-definicion" id="c2-exact"><p class="enunciado-t"><b>Definición 2.9</b> <span class="nombre">(exactitud)</span></p><p>La <b>exactitud</b> (<i>accuracy</i>) limita las falsas sospechas: es <b>fuerte</b> si ningún nodo correcto es sospechado jamás, y <b>débil</b> si algún nodo correcto nunca es sospechado. Sus versiones <b>eventuales</b> valen solo desde algún instante en adelante: eventualmente fuerte, desde algún momento ningún correcto es sospechado; eventualmente débil, desde algún momento algún correcto nunca lo es.</p></div><div class="prose"><p>Tiran en direcciones opuestas: un detector que sospecha de todos desde el principio es completo y nada exacto; uno que nunca sospecha es exacto y nada completo. Dos grados de completitud por cuatro de exactitud dan ocho clases (la <span class="math">\Diamond</span> indica «eventualmente»):</p></div><figure class="fig fig-comparacion" id="02-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:700px" role="img" aria-label="Clases de detectores de fallas de Chandra y Toueg. Dos propiedades. Completitud fuerte: todo proceso caído es sospechado por todo proceso correcto, tarde o temprano y para siempre; débil: por algún proceso correcto. Exactitud fuerte: ningún proceso correcto es sospechado; débil: algún proceso correcto nunca es sospechado; eventualmente fuerte o débil: eso se cumple desde algún momento en adelante. Con completitud fuerte las clases son P (perfecto), S, diamante P y diamante S. Con completitud débil son Q, W, diamante Q y diamante W. Diamante S y diamante W son las más débiles que permiten consenso cuando fallan menos de la mitad de los nodos; diamante P es lo que implementan los latidos con espera creciente; Omega, que da a todos un mismo líder correcto, es equivalente a diamante W." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c02d4-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c02d4-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c02d4-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c02d4-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c02d4-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CLASES DE DETECTORES (CHANDRA Y TOUEG, 1996): COMPLETITUD × EXACTITUD</text>
+<rect x="166" y="40" width="173" height="56" rx="8" class="caja" />
+<text x="252" y="62" class="t t-s t-b" text-anchor="middle">Exactitud fuerte</text>
+<text x="252" y="80" class="t t-xs t-m" text-anchor="middle">ningún correcto es sospechado</text>
+<rect x="346" y="40" width="173" height="56" rx="8" class="caja" />
+<text x="432" y="62" class="t t-s t-b" text-anchor="middle">Exactitud débil</text>
+<text x="432" y="80" class="t t-xs t-m" text-anchor="middle">algún correcto nunca lo es</text>
+<rect x="526" y="40" width="173" height="56" rx="8" class="caja" />
+<text x="612" y="62" class="t t-s t-b" text-anchor="middle">Eventualmente fuerte</text>
+<text x="612" y="80" class="t t-xs t-m" text-anchor="middle">desde un momento, ninguno</text>
+<rect x="706" y="40" width="173" height="56" rx="8" class="caja" />
+<text x="792" y="62" class="t t-s t-b" text-anchor="middle">Eventualmente débil</text>
+<text x="792" y="80" class="t t-xs t-m" text-anchor="middle">desde un momento, alguno nunca</text>
+<rect x="15" y="108" width="145" height="90" rx="8" class="caja" />
+<text x="87" y="144" class="t t-s t-b" text-anchor="middle">Completitud fuerte</text>
+<text x="87" y="162" class="t t-xs t-m" text-anchor="middle">todo caído,</text>
+<text x="87" y="176" class="t t-xs t-m" text-anchor="middle">sospechado por todos</text>
+<rect x="166" y="108" width="173" height="90" rx="8" class="caja" />
+<text x="252" y="154" class="t t-b" text-anchor="middle">P</text>
+<text x="252" y="174" class="t t-xs t-m" text-anchor="middle">perfecto</text>
+<rect x="346" y="108" width="173" height="90" rx="8" class="caja" />
+<text x="432" y="154" class="t t-b" text-anchor="middle">S</text>
+<rect x="526" y="108" width="173" height="90" rx="8" class="c-red" />
+<text x="612" y="154" class="t t-b" text-anchor="middle">◇P</text>
+<text x="612" y="174" class="t t-xs t-m" text-anchor="middle">eventualmente perfecto</text>
+<rect x="706" y="108" width="173" height="90" rx="8" class="c-red" />
+<text x="792" y="154" class="t t-b" text-anchor="middle">◇S</text>
+<rect x="15" y="208" width="145" height="90" rx="8" class="caja" />
+<text x="87" y="244" class="t t-s t-b" text-anchor="middle">Completitud débil</text>
+<text x="87" y="262" class="t t-xs t-m" text-anchor="middle">todo caído,</text>
+<text x="87" y="276" class="t t-xs t-m" text-anchor="middle">sospechado por alguien</text>
+<rect x="166" y="208" width="173" height="90" rx="8" class="caja" />
+<text x="252" y="254" class="t t-b" text-anchor="middle">Q</text>
+<rect x="346" y="208" width="173" height="90" rx="8" class="caja" />
+<text x="432" y="254" class="t t-b" text-anchor="middle">W</text>
+<rect x="526" y="208" width="173" height="90" rx="8" class="caja" />
+<text x="612" y="254" class="t t-b" text-anchor="middle">◇Q</text>
+<rect x="706" y="208" width="173" height="90" rx="8" class="c-red" />
+<text x="792" y="254" class="t t-b" text-anchor="middle">◇W</text>
+<text x="252" y="316" class="t t-xs t-m" text-anchor="middle">solo se logra con cotas de tiempo (síncrono)</text>
+<text x="612" y="316" class="t t-xs t-m" text-anchor="middle">con latidos y espera creciente en parcialmente síncrono</text>
+<rect x="15" y="332" width="870" height="96" rx="10" class="caja" />
+<text x="30" y="356" class="t t-s" text-anchor="start">◇S y ◇W (azul): con menos de la mitad de los nodos caídos, bastan para resolver consenso; ◇W es el más débil que lo logra.</text>
+<text x="30" y="378" class="t t-s" text-anchor="start">Ω, un detector que le da a todos el mismo líder correcto, es equivalente a ◇W: es lo que usan Paxos y Raft para elegir líder.</text>
+<text x="30" y="400" class="t t-s t-m" text-anchor="start">Una transformación convierte la completitud débil en fuerte sin cambiar la exactitud: por eso W equivale a S y ◇W a ◇S.</text>
+</svg></div><figcaption><b>Las ocho clases de detectores.</b> Una tabla de dos filas (completitud fuerte y débil) por cuatro columnas (exactitud fuerte, débil, eventualmente fuerte y eventualmente débil). Con completitud fuerte: P (perfecto), S, ◇P (eventualmente perfecto) y ◇S. Con completitud débil: Q, W, ◇Q y ◇W. P solo se logra en un sistema síncrono; ◇P se logra con latidos y espera creciente en uno parcialmente síncrono; ◇S y ◇W (azul) son los más débiles que resuelven el consenso cuando falla menos de la mitad de los nodos.</figcaption></figure><div class="prose"><p>Dos hechos hacen útil la clasificación. Primero, una transformación sencilla convierte la completitud débil en fuerte sin cambiar la exactitud, de modo que <span class="math">W</span> es equivalente a <span class="math">S</span> y <span class="math">\Diamond W</span> a <span class="math">\Diamond S</span>. Segundo, Chandra y Toueg probaron que, si falla menos de la mitad de los nodos, el consenso se resuelve con <span class="math">\Diamond S</span>, y Chandra, Hadzilacos y Toueg (1992 en congreso y 1996 en revista) demostraron que <span class="math">\Diamond W</span> es el detector <b>más débil</b> que lo permite. Una variante equivalente, <span class="math">\Omega</span>, da a todos los nodos el mismo líder correcto, y es lo que en la práctica implementa la elección de líder de Paxos y de Raft. El consenso con detectores es el <a href="08-consenso-y-paxos.html">capítulo 8</a>.</p><p>¿Cómo se construye uno? Con <b>latidos</b> (<i>heartbeats</i>): cada nodo envía a los demás, cada <span class="math">\tau</span> milisegundos, un mensaje corto «estoy vivo»; quien no recibe un latido de <span class="math">q</span> en un plazo <span class="math">T</span> sospecha de <span class="math">q</span>. Con una regla más: si llega un latido de alguien sospechado, se <b>retira la sospecha</b> y se <b>duplica <span class="math">T</span></b>.</p></div><figure class="fig fig-flujo" id="02-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:700px" role="img" aria-label="Detector de fallas por latidos. n2 envía un latido cada 100 ms a n1. n1 sospecha de n2 si pasan 300 ms sin recibir uno. En los instantes 0, 100 y 200 ms llegan latidos. n2 se pausa de 200 a 560 ms sin estar caído. A los 500 ms n1 sospecha de n2: es una falsa alarma. A los 560 ms llega un latido tardío y n1 retira la sospecha. n2 envía latidos a los 660 y 760 ms y se cae a los 800 ms. n1 vuelve a sospechar a los 1060 ms, 300 ms después del último latido, y esta vez la sospecha es correcta." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c02d5-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c02d5-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c02d5-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c02d5-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c02d5-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">DETECTOR POR LATIDOS: LATIDO CADA 100 MS, TIEMPO DE ESPERA DE 300 MS</text>
+<rect x="40" y="88" width="34" height="24" rx="12" class="c-red" />
+<text x="57" y="104" class="t t-s t-b" text-anchor="middle">n2</text>
+<line x1="80" y1="100" x2="850" y2="100" class="ln"/>
+<rect x="40" y="188" width="34" height="24" rx="12" class="d-casa" />
+<text x="57" y="204" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="80" y1="200" x2="850" y2="200" class="ln"/>
+<circle cx="80" cy="100" r="4.5" class="c-red"/>
+<line x1="80" y1="100" x2="88" y2="200" class="ln s-red" marker-end="url(#c02d5-red)"/>
+<circle cx="148" cy="100" r="4.5" class="c-red"/>
+<line x1="148" y1="100" x2="156" y2="200" class="ln s-red" marker-end="url(#c02d5-red)"/>
+<circle cx="216" cy="100" r="4.5" class="c-red"/>
+<line x1="216" y1="100" x2="224" y2="200" class="ln s-red" marker-end="url(#c02d5-red)"/>
+<circle cx="460.8" cy="100" r="4.5" class="c-red"/>
+<line x1="460.8" y1="100" x2="468.8" y2="200" class="ln s-warm" marker-end="url(#c02d5-warm)"/>
+<circle cx="528.8" cy="100" r="4.5" class="c-red"/>
+<line x1="528.8" y1="100" x2="536.8" y2="200" class="ln s-red" marker-end="url(#c02d5-red)"/>
+<circle cx="596.8" cy="100" r="4.5" class="c-red"/>
+<line x1="596.8" y1="100" x2="604.8" y2="200" class="ln s-red" marker-end="url(#c02d5-red)"/>
+<text x="80" y="88" class="t t-s t-b" text-anchor="start">latidos</text>
+<rect x="222" y="54" width="238.8" height="22" rx="6" class="c-fis" />
+<text x="341.4" y="69" class="t t-s t-b" text-anchor="middle">n2 se pausa (no está caído)</text>
+<line x1="216" y1="76" x2="216" y2="96" class="ln ln-d"/>
+<line x1="460.8" y1="76" x2="460.8" y2="96" class="ln ln-d"/>
+<line x1="617" y1="93" x2="631" y2="107" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="617" y1="107" x2="631" y2="93" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="624" y="86" class="t t-s t-b" text-anchor="middle">n2 se cae</text>
+<text x="472.8" y="172" class="t t-s t-b" text-anchor="start">latido tardío</text>
+<line x1="221.44" y1="222" x2="420" y2="222" class="ln s-fis" marker-end="url(#c02d5-m)"/>
+<text x="320.72" y="238" class="t t-xs t-m" text-anchor="middle">300 ms sin latido</text>
+<line x1="602.24" y1="222" x2="800.8" y2="222" class="ln s-fis" marker-end="url(#c02d5-m)"/>
+<text x="701.52" y="238" class="t t-xs t-m" text-anchor="middle">300 ms sin latido</text>
+<text x="30" y="272" class="t t-s t-b" text-anchor="start">¿n1 sospecha de n2?</text>
+<rect x="80" y="282" width="340" height="22" rx="4" class="c-enl" />
+<text x="250" y="297" class="t t-s" text-anchor="middle">confía</text>
+<rect x="420" y="282" width="40.8" height="22" rx="4" class="c-apl" />
+<text x="440.4" y="322" class="t t-s t-b" text-anchor="middle">falsa alarma (60 ms)</text>
+<line x1="440.4" y1="306" x2="440.4" y2="312" class="ln"/>
+<text x="440.4" y="336" class="t t-xs t-m" text-anchor="middle">T = 300 → 600 ms si fuera adaptativo</text>
+<rect x="460.8" y="282" width="340" height="22" rx="4" class="c-enl" />
+<text x="630.8" y="297" class="t t-s" text-anchor="middle">confía otra vez</text>
+<rect x="800.8" y="282" width="49.2" height="22" rx="4" class="c-red" />
+<text x="884" y="322" class="t t-s t-b" text-anchor="end">sospecha correcta</text>
+<line x1="810.8" y1="306" x2="810.8" y2="312" class="ln"/>
+<line x1="80" y1="346" x2="80" y2="352" class="ln"/>
+<text x="80" y="366" class="t t-xs t-m" text-anchor="middle">0</text>
+<line x1="148" y1="346" x2="148" y2="352" class="ln"/>
+<text x="148" y="366" class="t t-xs t-m" text-anchor="middle">100</text>
+<line x1="216" y1="346" x2="216" y2="352" class="ln"/>
+<text x="216" y="366" class="t t-xs t-m" text-anchor="middle">200</text>
+<line x1="284" y1="346" x2="284" y2="352" class="ln"/>
+<text x="284" y="366" class="t t-xs t-m" text-anchor="middle">300</text>
+<line x1="352" y1="346" x2="352" y2="352" class="ln"/>
+<text x="352" y="366" class="t t-xs t-m" text-anchor="middle">400</text>
+<line x1="420" y1="346" x2="420" y2="352" class="ln"/>
+<text x="420" y="366" class="t t-xs t-m" text-anchor="middle">500</text>
+<line x1="488" y1="346" x2="488" y2="352" class="ln"/>
+<text x="488" y="366" class="t t-xs t-m" text-anchor="middle">600</text>
+<line x1="556" y1="346" x2="556" y2="352" class="ln"/>
+<text x="556" y="366" class="t t-xs t-m" text-anchor="middle">700</text>
+<line x1="624" y1="346" x2="624" y2="352" class="ln"/>
+<text x="624" y="366" class="t t-xs t-m" text-anchor="middle">800</text>
+<line x1="692" y1="346" x2="692" y2="352" class="ln"/>
+<text x="692" y="366" class="t t-xs t-m" text-anchor="middle">900</text>
+<line x1="760" y1="346" x2="760" y2="352" class="ln"/>
+<text x="760" y="366" class="t t-xs t-m" text-anchor="middle">1000</text>
+<line x1="828" y1="346" x2="828" y2="352" class="ln"/>
+<text x="828" y="366" class="t t-xs t-m" text-anchor="middle">1100</text>
+<line x1="80" y1="349" x2="828" y2="349" class="ln"/>
+<text x="852" y="366" class="t t-xs t-m" text-anchor="start">ms</text>
+<text x="450" y="392" class="t t-s t-m" text-anchor="middle">Con un plazo más corto la falsa alarma llegaría antes; con uno más largo, la detección correcta tardaría más.</text>
+</svg></div><figcaption><b>Un detector de latidos, instante por instante.</b> <code>n2</code> envía un latido cada 100 ms; <code>n1</code> espera hasta 300 ms. Llegan latidos a los 0, 100 y 200 ms; <code>n2</code> se pausa de 200 a 560 ms sin estar caído. A los 500 ms <code>n1</code> sospecha: es una falsa alarma. A los 560 ms llega un latido tardío y se retira la sospecha. <code>n2</code> envía latidos a los 660 y 760 ms y se cae a los 800. A los 1.060 ms, 300 ms después del último latido, <code>n1</code> vuelve a sospechar, y esta vez acierta. Con la regla adaptativa, la falsa alarma subiría T de 300 a 600 ms (la figura lo anota); aquí T se deja fijo para ver la caída.</figcaption></figure><div class="enunciado enunciado-teorema" id="c2-latidos"><p class="enunciado-t"><b>Teorema 2.10</b> <span class="nombre">(el detector de latidos con plazo creciente es ◇P)</span></p><p>En un sistema parcialmente síncrono, el detector de latidos que duplica su plazo tras cada falsa alarma tiene completitud fuerte y exactitud eventualmente fuerte: es un detector <span class="math">\Diamond P</span>.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c2-latidos">Teorema 2.10</a></summary><p><b>Completitud.</b> Si <span class="math">q</span> cae, deja de enviar latidos. El plazo <span class="math">T</span> solo se duplica cuando llega un latido de un nodo sospechado, así que tras la caída deja de crecer y tiene un valor finito. Pasado ese plazo desde el último latido de <span class="math">q</span>, todo nodo correcto sospecha de <span class="math">q</span>, y como ya no llegan más latidos, la sospecha nunca se retira.</p><p><b>Exactitud eventual.</b> Sea <span class="math">\Delta</span> la cota de retardo que rige tras el GST. Después del GST, entre dos latidos consecutivos de un nodo correcto <span class="math">q</span> pasan, a lo sumo, <span class="math">\tau + \Delta</span> unidades de tiempo (el periodo más el retardo). Cada falsa alarma duplica el plazo, así que tras a lo sumo <span class="math">\lceil \log_2((\tau+\Delta)/T_0) \rceil</span> duplicaciones el plazo supera <span class="math">\tau + \Delta</span>, y desde ese instante ningún nodo correcto es sospechado. El detector <b>no necesita conocer <span class="math">\Delta</span></b>: lo aprende. ∎</p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>El precio es el de siempre: un plazo grande detecta las caídas reales con lentitud. Los sistemas reales afinan el detector: el <b>detector de acumulación <span class="math">\varphi</span></b> (<i>phi accrual</i>, Hayashibara y otros, 2004) devuelve un grado de sospecha según la regularidad de los latidos, y lo usan Cassandra y Akka; el protocolo <b>SWIM</b> reparte la vigilancia entre muchos nodos con rumor y está en las bibliotecas de HashiCorp (Serf, Consul).</p></div><div class="lab" id="02-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un detector de fallas por latidos: cambia el periodo y el tiempo de espera y mira el compromiso entre detectar rápido y acusar en falso</h3></div><p class="hint">Con el periodo de 100 ms y el plazo de 300 ms de partida, n2 tiene 6 pausas y n1 da 3 falsas alarmas, y nota la caída real unos 270 ms después de que ocurre. Con 150 ms hay 6 falsas alarmas; con 500 ms, 1; con 600 ms, ninguna, y la caída real tarda unos 570 ms. Activa el plazo adaptativo con 300 ms: la primera falsa alarma lo duplica a 600 ms, no hay más (queda 1 en total) y la caída real tarda unos 570 ms. Pon las pausas en «Ninguna» y baja el plazo hasta 100 ms: aun sin pausas aparecen falsas alarmas, por la variación en la entrega. Con «Paso (1 s)» recorre la línea de tiempo segundo a segundo.</p><style>
+[id="02-lab-2"] .c02l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="02-lab-2"] .c02l2-fig{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="02-lab-2"] .c02l2-fig svg{display:block;width:100%;min-width:620px;height:auto;font-family:var(--f-display)}
+[id="02-lab-2"] .c02l2-fig .t{fill:var(--ink);font-size:12px}
+[id="02-lab-2"] .c02l2-fig .tb{font-weight:700}
+[id="02-lab-2"] .c02l2-fig .tm{fill:var(--muted);font-size:11px}
+[id="02-lab-2"] .c02l2-fig .eje{stroke:var(--line);stroke-width:1.4}
+[id="02-lab-2"] .c02l2-fig .lat{stroke:var(--accent);stroke-width:1.6}
+[id="02-lab-2"] .c02l2-fig .pau{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1}
+[id="02-lab-2"] .c02l2-fig .fa{fill:var(--warm)}
+[id="02-lab-2"] .c02l2-fig .ok{fill:var(--good-soft)}
+[id="02-lab-2"] .c02l2-fig .co{fill:var(--good)}
+[id="02-lab-2"] .c02l2-fig .nom{fill:var(--accent-soft);stroke:var(--accent)}
+[id="02-lab-2"] .c02l2-fig .caida{stroke:var(--warm);stroke-width:2.6}
+[id="02-lab-2"] .c02l2-cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
+[id="02-lab-2"] .c02l2-cifras div{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--paper);font:500 .9rem var(--f-mono)}
+[id="02-lab-2"] .c02l2-cifras div b{display:block;font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+[id="02-lab-2"] .c02l2-cifras .mal{border-color:var(--warm);background:var(--warm-soft)}
+[id="02-lab-2"] .c02l2-chk{display:flex;gap:8px;align-items:center;font:600 .86rem var(--f-display)}
+</style>
+<div class="ctls">
+  <label class="ctl">Periodo del latido de n2
+    <output id="c02l2-pe-o">100 ms</output>
+    <input type="range" id="c02l2-pe" min="20" max="500" step="10" value="100" aria-label="Periodo del latido en milisegundos">
+  </label>
+  <label class="ctl">Tiempo de espera de n1
+    <output id="c02l2-to-o">300 ms</output>
+    <input type="range" id="c02l2-to" min="50" max="1500" step="10" value="300" aria-label="Tiempo de espera en milisegundos">
+  </label>
+</div>
+<div class="opciones">
+  <label>Pausas de n2 (recolección de basura, disco lento…)
+    <select id="c02l2-pa">
+      <option value="0">Ninguna: n2 siempre puntual</option>
+      <option value="6" selected>6 pausas de 50 a 500 ms</option>
+      <option value="12">12 pausas de 50 a 500 ms</option>
+    </select>
+  </label>
+  <label class="c02l2-chk"><input type="checkbox" id="c02l2-ad"> Plazo adaptativo: se duplica tras cada falsa alarma</label>
+</div>
+<div class="btns" role="group" aria-label="Control de la simulación">
+  <button type="button" class="primary" id="c02l2-paso">Paso (1 s)</button>
+  <button type="button" id="c02l2-todo">Hasta el final</button>
+  <button type="button" id="c02l2-rs">Reiniciar</button>
+  <button type="button" id="c02l2-sem">Otra semilla</button>
+</div>
+<span class="c02l2-rot">Doce segundos: n2 envía latidos a n1, se pausa a veces y se cae de verdad a los 10 s</span>
+<div class="c02l2-fig"><svg id="c02l2-svg" viewBox="0 0 780 240" role="img" aria-label="Línea de tiempo de doce segundos con los latidos de n2, sus pausas, su caída real y los intervalos en que n1 sospecha de n2"></svg></div>
+<div class="c02l2-cifras" aria-live="off">
+  <div id="c02l2-k1"><b>Falsas alarmas</b><span></span></div>
+  <div id="c02l2-k2"><b>Tiempo para detectar la caída real</b><span></span></div>
+  <div id="c02l2-k3"><b>Latidos enviados por segundo</b><span></span></div>
+  <div id="c02l2-k4"><b>Plazo de n1 al final</b><span></span></div>
+</div>
+<div class="readout texto" id="c02l2-out" aria-live="polite"><span></span></div>
+<p class="hint">n2 envía un latido cada periodo (cada mensaje tarda de 0,3 a 2 ms en llegar, como entre dos nodos del mismo centro de datos). n1 sospecha de n2 si pasa el tiempo de espera sin recibir un latido, y retira la sospecha cuando llega uno tarde: eso es una falsa alarma. Las pausas son momentos en que n2 está vivo pero no envía nada. A los 10 s n2 se cae de verdad: n1 lo nota cuando se vence el plazo tras el último latido. Con «Paso» avanza un segundo a la vez.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un detector de latidos con procesos reales y UDP en localhost</h3></div><p>Vas a lanzar, en tu equipo, dos procesos que se hablan por UDP en <code>127.0.0.1</code>: <code>n2</code>, que envía un latido cada 100 ms, se pausa 0,15 s a los 3 s y 0,5 s a los 6 s, y se «cae» a los 9 s; y <code>n1</code>, que vigila con el plazo que le pases. Usa la carpeta <code>distribuidos</code> con su entorno virtual activo. Guarda este programa como <code>latidos.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import multiprocessing as mp</span>
+<span class="ln">import socket</span>
+<span class="ln">import sys</span>
+<span class="ln">import time</span>
+<span class="ln"></span>
+<span class="ln">PERIODO = 0.1</span>
+<span class="ln">PUERTO = 9300</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def emisor():</span>
+<span class="ln">    """n2: envía un latido cada 100 ms, se pausa dos veces y se cae a los 9 s."""</span>
+<span class="ln">    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)</span>
+<span class="ln">    inicio = time.monotonic()</span>
+<span class="ln">    pausas = {3.0: 0.15, 6.0: 0.5}  # a los 3 s una pausa de 0,15 s; a los 6 s, una de 0,5 s</span>
+<span class="ln">    while time.monotonic() - inicio &lt; 9.0:</span>
+<span class="ln">        s.sendto(b'latido', ('127.0.0.1', PUERTO))</span>
+<span class="ln">        time.sleep(PERIODO)</span>
+<span class="ln">        for cuando in list(pausas):</span>
+<span class="ln">            if time.monotonic() - inicio &gt;= cuando:</span>
+<span class="ln">                cuanto = pausas.pop(cuando)</span>
+<span class="ln">                print(f'      (n2 se pausa {cuanto} s, pero sigue vivo)', flush=True)</span>
+<span class="ln">                time.sleep(cuanto)</span>
+<span class="ln">    print('      (n2 se cae)', flush=True)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == '__main__':</span>
+<span class="ln">    espera = float(sys.argv[1]) if len(sys.argv) &gt; 1 else 0.3</span>
+<span class="ln">    r = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)</span>
+<span class="ln">    r.bind(('127.0.0.1', PUERTO))</span>
+<span class="ln">    r.settimeout(0.01)</span>
+<span class="ln">    n2 = mp.Process(target=emisor)</span>
+<span class="ln">    n2.start()</span>
+<span class="ln">    inicio = ultimo = time.monotonic()</span>
+<span class="ln">    sospecha = False</span>
+<span class="ln">    falsas = 0</span>
+<span class="ln">    while time.monotonic() - inicio &lt; 12.0:</span>
+<span class="ln">        try:</span>
+<span class="ln">            r.recvfrom(64)</span>
+<span class="ln">            ahora = time.monotonic()</span>
+<span class="ln">            if sospecha:</span>
+<span class="ln">                falsas += 1</span>
+<span class="ln">                print(f'{ahora - inicio:5.2f} s  n1: llegó un latido, retiro la sospecha: fue una falsa alarma')</span>
+<span class="ln">                sospecha = False</span>
+<span class="ln">            ultimo = ahora</span>
+<span class="ln">        except socket.timeout:</span>
+<span class="ln">            pass</span>
+<span class="ln">        if not sospecha and time.monotonic() - ultimo &gt; espera:</span>
+<span class="ln">            sospecha = True</span>
+<span class="ln">            vivo = 'sigue vivo' if n2.is_alive() else 'ya se cayó'</span>
+<span class="ln">            print(f'{time.monotonic() - inicio:5.2f} s  n1: {espera} s sin latidos, sospecho de n2 (en realidad {vivo})')</span>
+<span class="ln">    n2.join()</span>
+<span class="ln">    print(f'espera de {espera} s: {falsas} falsas alarmas; la sospecha final fue correcta')</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 52 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python latidos.py 0.3</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python latidos.py 0.2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python latidos.py 1.0</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> con 0,3 s, la pausa de 0,15 s pasa inadvertida (entre dos latidos transcurren unos 0,25 s) pero la de 0,5 s provoca <b>una falsa alarma</b>: <code>n1</code> sospecha en el segundo 6, el programa dice «en realidad sigue vivo» y retira la sospecha cuando llega el latido tardío; a los 9 s, la sospecha final es correcta y llega unos 0,3 s después de la caída. Con 0,2 s hay <b>dos</b> falsas alarmas, una por cada pausa, y la caída se nota más rápido. Con 1,0 s no hay ninguna, pero la caída real se detecta un segundo después. Los instantes exactos varían unos milisegundos entre corridas. Observa que <code>n1</code> nunca <i>sabe</i> que <code>n2</code> cayó: solo ve que dejaron de llegar latidos.</p></div></section>
+<section><h2>El teorema FLP (1985): no hay consenso determinista en un sistema asíncrono con una sola caída</h2><div class="prose"><p>El <b>consenso</b> (<i>consensus</i>) es el problema central del curso: varios nodos, cada uno con una propuesta, deben <b>acordar un único valor</b>. Sirve para elegir líder, confirmar transacciones y ordenar las operaciones de un almacén replicado (<a href="08-consenso-y-paxos.html">capítulo 8</a>). En 1985, Michael Fischer, Nancy Lynch y Michael Paterson demostraron que, en el modelo asíncrono, <b>es imposible resolverlo de forma determinista aunque pueda caer un solo nodo</b>. El resultado se conoce por sus iniciales, <b>FLP</b>, y recibió el premio Dijkstra en 2001.</p></div><div class="enunciado enunciado-definicion" id="c2-flp-modelo"><p class="enunciado-t"><b>Definición 2.11</b> <span class="nombre">(el modelo y el problema de FLP)</span></p><p>Hay <span class="math">n \geq 2</span> procesos deterministas. Cada uno empieza con un <b>bit de entrada</b> y tiene un registro de salida donde puede escribir una <b>decisión</b> 0 o 1, y que una vez escrito ya no cambia. Los procesos se comunican con mensajes que se entregan <b>sin perderse</b>, pero con un retardo arbitrario y en cualquier orden. Un <b>paso</b> <span class="math">e = (p, m)</span> consiste en entregar a <span class="math">p</span> el mensaje <span class="math">m</span> (o «nada»), tras lo cual <span class="math">p</span> cambia de estado y envía un número finito de mensajes. Una <b>configuración</b> es el estado de todos los procesos más los mensajes pendientes. Una ejecución es <b>admisible</b> si, a lo sumo, un proceso deja de dar pasos (el que cae) y todo mensaje dirigido a un proceso que no cae acaba entregándose. El consenso exige:</p><ul><li><b>Acuerdo</b>: dos procesos nunca deciden valores distintos.</li><li><b>Validez</b>: existen ejecuciones que deciden 0 y otras que deciden 1 (así se excluye al protocolo que siempre decide 0).</li><li><b>Terminación</b>: en toda ejecución admisible, algún proceso decide.</li></ul></div><div class="enunciado enunciado-teorema" id="c2-flp"><p class="enunciado-t"><b>Teorema 2.12</b> <span class="nombre">(FLP (Fischer, Lynch y Paterson, 1985))</span></p><p>Ningún protocolo determinista resuelve el consenso en el modelo asíncrono si puede caer un proceso.</p></div><div class="prose"><p>La demostración es la más técnica del curso. Su estrategia es la de un <b>adversario</b> que controla solo el orden de entrega: sin que nadie se caiga ni se pierda un mensaje, logra que el sistema <b>nunca llegue a decidir</b>. Una configuración es <b>0-valente</b> (<i>0-valent</i>) si desde ella toda decisión alcanzable es 0, <b>1-valente</b> si es 1 (ambas son <b>univalentes</b>, <i>univalent</i>), y <b>bivalente</b> (<i>bivalent</i>) si desde ella se pueden alcanzar decisiones de ambos valores. Una configuración bivalente es aquella en que el resultado sigue abierto.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c2-flp">Teorema 2.12</a></summary><p><b>Lema 1 (conmutatividad).</b> Si dos secuencias de pasos aplicables a una configuración <span class="math">C</span> involucran conjuntos de procesos <b>disjuntos</b>, se pueden aplicar en cualquier orden y se llega a la misma configuración. Es inmediato: los pasos de procesos distintos no se leen ni se escriben entre sí.</p><p><b>Lema 2 (hay una configuración inicial bivalente).</b> Supón que todas las configuraciones iniciales son univalentes. Por validez hay una 0-valente y una 1-valente. Cambiando las entradas de a una se pasa de la primera a la segunda; en algún punto hay dos configuraciones iniciales <span class="math">C_0</span> (0-valente) y <span class="math">C_1</span> (1-valente) que difieren solo en la entrada de un proceso <span class="math">p</span>. Como el protocolo tolera una caída, existe una ejecución de <span class="math">C_0</span> en la que <span class="math">p</span> no da ningún paso y los demás deciden algún valor <span class="math">v</span>. Esa misma secuencia, aplicada a <span class="math">C_1</span>, produce lo mismo, porque los demás no pueden notar la diferencia: <span class="math">v</span> es alcanzable desde ambas. Como <span class="math">C_0</span> es 0-valente, <span class="math">v = 0</span>; como <span class="math">C_1</span> es 1-valente, <span class="math">v = 1</span>. Contradicción.</p><p><b>Lema 3 (se puede seguir siendo bivalente).</b> Sea <span class="math">C</span> bivalente y <span class="math">e = (p, m)</span> un paso aplicable a <span class="math">C</span>. Sea <span class="math">\mathcal{C}</span> el conjunto de configuraciones alcanzables desde <span class="math">C</span> <b>sin</b> aplicar <span class="math">e</span>, y <span class="math">\mathcal{D} = \{e(E) : E \in \mathcal{C}\}</span>. Entonces <span class="math">\mathcal{D}</span> contiene una configuración bivalente.</p><p>Supón que no: todas las de <span class="math">\mathcal{D}</span> son univalentes. Primero, <span class="math">\mathcal{D}</span> contiene una 0-valente y una 1-valente. En efecto, como <span class="math">C</span> es bivalente se alcanza desde <span class="math">C</span> una configuración <span class="math">E_i</span> que es <span class="math">i</span>-valente, para <span class="math">i = 0, 1</span>. Si <span class="math">E_i \in \mathcal{C}</span>, entonces <span class="math">e(E_i) \in \mathcal{D}</span> es <span class="math">i</span>-valente. Si no, el camino de <span class="math">C</span> a <span class="math">E_i</span> aplica <span class="math">e</span> en algún momento: hay <span class="math">F \in \mathcal{C}</span> tal que <span class="math">e(F) \in \mathcal{D}</span> y de <span class="math">e(F)</span> se alcanza <span class="math">E_i</span>, así que <span class="math">e(F)</span>, que es univalente, es <span class="math">i</span>-valente.</p><p>Sea <span class="math">i</span> la valencia de <span class="math">e(C)</span>. Siguiendo un camino dentro de <span class="math">\mathcal{C}</span> desde <span class="math">C</span> hasta una configuración <span class="math">F</span> con <span class="math">e(F)</span> de valencia <span class="math">1-i</span>, hay dos configuraciones vecinas <span class="math">X</span> y <span class="math">Y = e'(X)</span> de <span class="math">\mathcal{C}</span>, con <span class="math">e' = (p', m')</span>, tales que <span class="math">e(X)</span> es <span class="math">i</span>-valente y <span class="math">e(Y)</span> es <span class="math">(1-i)</span>-valente.</p><p><i>Caso <span class="math">p' \neq p</span>.</i> Los pasos <span class="math">e</span> y <span class="math">e'</span> involucran procesos distintos y conmutan (Lema 1): <span class="math">e'(e(X)) = e(e'(X)) = e(Y)</span>. Pero <span class="math">e'(e(X))</span> se alcanza desde la <span class="math">i</span>-valente <span class="math">e(X)</span>, así que es <span class="math">i</span>-valente, mientras que <span class="math">e(Y)</span> es <span class="math">(1-i)</span>-valente. Contradicción.</p><p><i>Caso <span class="math">p' = p</span>.</i> Como el protocolo tolera la caída de <span class="math">p</span>, hay una secuencia <span class="math">\sigma</span> desde <span class="math">X</span> en la que <span class="math">p</span> no da pasos y alguien decide, digamos <span class="math">v</span>; sea <span class="math">A = \sigma(X)</span>. Como <span class="math">\sigma</span> no involucra a <span class="math">p</span>, conmuta con <span class="math">e</span> y con <span class="math">e'</span>: <span class="math">e(A) = \sigma(e(X))</span> y <span class="math">e(e'(A)) = \sigma(e(Y))</span>. Ambas se alcanzan desde <span class="math">A</span>, donde ya hay una decisión <span class="math">v</span> que no cambia. Pero <span class="math">e(A)</span> es alcanzable desde la <span class="math">i</span>-valente <span class="math">e(X)</span> y <span class="math">e(e'(A))</span> desde la <span class="math">(1-i)</span>-valente <span class="math">e(Y)</span>, así que <span class="math">v = i</span> y <span class="math">v = 1-i</span>. Contradicción.</p><p><b>El teorema.</b> Se parte de una configuración inicial bivalente (Lema 2). Se lleva una cola con los procesos por turnos y los mensajes pendientes por antigüedad. En cada etapa, el proceso al frente de la cola recibe el mensaje más antiguo que le corresponde (o «nada»); ese paso es <span class="math">e</span>, y por el Lema 3 hay una secuencia de pasos que <b>termina aplicando <span class="math">e</span></b> y deja al sistema en otra configuración bivalente. Repetida sin fin, la ejecución resultante es admisible (todos los procesos dan pasos infinitos y todo mensaje acaba entregándose; nadie cayó) y <b>todas sus configuraciones son bivalentes</b>: nadie llega a decidir. Eso viola la terminación. ∎</p><p class="qed" aria-hidden="true">∎</p></details><figure class="fig fig-esquema" id="02-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:700px" role="img" aria-label="Idea de la demostración del teorema FLP. Una configuración bivalente es aquella desde la que aún se puede llegar a decidir 0 o 1. El lema 2 dice que existe una configuración inicial bivalente. El lema 3 dice que desde una configuración bivalente, para cualquier evento pendiente, hay una secuencia de pasos que termina entregándolo y llega a otra configuración bivalente. Repitiendo, un adversario que solo reordena y retrasa mensajes (sin que nadie se caiga y entregando cada mensaje tarde o temprano) mantiene al sistema en configuraciones bivalentes para siempre, y nadie llega a decidir." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c02d6-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c02d6-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c02d6-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c02d6-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c02d6-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">FLP: EL ADVERSARIO MANTIENE EL SISTEMA SIEMPRE INDECISO</text>
+<rect x="15" y="40" width="870" height="250" rx="10" class="caja" />
+<circle cx="110" cy="170" r="34" class="c-fis"/>
+<text x="110" y="166" class="t t-b" text-anchor="middle">C0</text>
+<text x="110" y="182" class="t t-xs t-m" text-anchor="middle">bivalente</text>
+<line x1="96" y1="138" x2="70" y2="100" class="ln ln-d"/>
+<circle cx="70" cy="88" r="18" class="c-red"/>
+<text x="70" y="92" class="t t-s t-b" text-anchor="middle">0</text>
+<line x1="124" y1="202" x2="150" y2="238" class="ln ln-d"/>
+<circle cx="150" cy="252" r="18" class="c-enl"/>
+<text x="150" y="256" class="t t-s t-b" text-anchor="middle">1</text>
+<line x1="146" y1="170" x2="244" y2="170" class="ln" marker-end="url(#c02d6-m)"/>
+<text x="195" y="150" class="t t-xs t-m" text-anchor="middle">pasos hasta</text>
+<text x="195" y="162" class="t t-xs t-m" text-anchor="middle">entregar e1</text>
+<circle cx="280" cy="170" r="34" class="c-fis"/>
+<text x="280" y="166" class="t t-b" text-anchor="middle">C1</text>
+<text x="280" y="182" class="t t-xs t-m" text-anchor="middle">bivalente</text>
+<line x1="266" y1="138" x2="240" y2="100" class="ln ln-d"/>
+<circle cx="240" cy="88" r="18" class="c-red"/>
+<text x="240" y="92" class="t t-s t-b" text-anchor="middle">0</text>
+<line x1="294" y1="202" x2="320" y2="238" class="ln ln-d"/>
+<circle cx="320" cy="252" r="18" class="c-enl"/>
+<text x="320" y="256" class="t t-s t-b" text-anchor="middle">1</text>
+<line x1="316" y1="170" x2="414" y2="170" class="ln" marker-end="url(#c02d6-m)"/>
+<text x="365" y="150" class="t t-xs t-m" text-anchor="middle">pasos hasta</text>
+<text x="365" y="162" class="t t-xs t-m" text-anchor="middle">entregar e2</text>
+<circle cx="450" cy="170" r="34" class="c-fis"/>
+<text x="450" y="166" class="t t-b" text-anchor="middle">C2</text>
+<text x="450" y="182" class="t t-xs t-m" text-anchor="middle">bivalente</text>
+<line x1="436" y1="138" x2="410" y2="100" class="ln ln-d"/>
+<circle cx="410" cy="88" r="18" class="c-red"/>
+<text x="410" y="92" class="t t-s t-b" text-anchor="middle">0</text>
+<line x1="464" y1="202" x2="490" y2="238" class="ln ln-d"/>
+<circle cx="490" cy="252" r="18" class="c-enl"/>
+<text x="490" y="256" class="t t-s t-b" text-anchor="middle">1</text>
+<line x1="486" y1="170" x2="584" y2="170" class="ln" marker-end="url(#c02d6-m)"/>
+<text x="535" y="150" class="t t-xs t-m" text-anchor="middle">pasos hasta</text>
+<text x="535" y="162" class="t t-xs t-m" text-anchor="middle">entregar e3</text>
+<circle cx="620" cy="170" r="34" class="c-fis"/>
+<text x="620" y="166" class="t t-b" text-anchor="middle">C3</text>
+<text x="620" y="182" class="t t-xs t-m" text-anchor="middle">bivalente</text>
+<line x1="606" y1="138" x2="580" y2="100" class="ln ln-d"/>
+<circle cx="580" cy="88" r="18" class="c-red"/>
+<text x="580" y="92" class="t t-s t-b" text-anchor="middle">0</text>
+<line x1="634" y1="202" x2="660" y2="238" class="ln ln-d"/>
+<circle cx="660" cy="252" r="18" class="c-enl"/>
+<text x="660" y="256" class="t t-s t-b" text-anchor="middle">1</text>
+<line x1="656" y1="170" x2="720" y2="170" class="ln ln-d" marker-end="url(#c02d6-m)"/>
+<text x="790" y="166" class="t t-s t-b" text-anchor="middle">… sin fin</text>
+<text x="790" y="184" class="t t-s t-b" text-anchor="middle">nadie decide</text>
+<text x="700" y="214" class="t t-xs t-m" text-anchor="start">Las hojas 0 y 1 son decisiones</text>
+<text x="700" y="228" class="t t-xs t-m" text-anchor="start">que aún se podrían alcanzar:</text>
+<text x="700" y="242" class="t t-xs t-m" text-anchor="start">por eso cada Cᵢ es bivalente.</text>
+<text x="700" y="256" class="t t-xs t-m" text-anchor="start">La flecha elige un camino</text>
+<text x="700" y="270" class="t t-xs t-m" text-anchor="start">que no las toca.</text>
+<rect x="15" y="304" width="285" height="112" rx="10" class="caja" />
+<text x="28" y="326" class="t t-s t-b" text-anchor="start">Lema 2</text>
+<text x="28" y="346" class="t t-s" text-anchor="start">Alguna configuración inicial</text>
+<text x="28" y="362" class="t t-s" text-anchor="start">es bivalente (se cambia una</text>
+<text x="28" y="378" class="t t-s" text-anchor="start">entrada a la vez y en algún</text>
+<text x="28" y="394" class="t t-s" text-anchor="start">punto la decisión se invierte).</text>
+<rect x="310" y="304" width="285" height="112" rx="10" class="caja" />
+<text x="323" y="326" class="t t-s t-b" text-anchor="start">Lema 3</text>
+<text x="323" y="346" class="t t-s" text-anchor="start">Desde una bivalente C y un</text>
+<text x="323" y="362" class="t t-s" text-anchor="start">evento e pendiente, hay una</text>
+<text x="323" y="378" class="t t-s" text-anchor="start">secuencia que termina en e y</text>
+<text x="323" y="394" class="t t-s" text-anchor="start">llega a otra bivalente.</text>
+<rect x="605" y="304" width="280" height="112" rx="10" class="c-red" />
+<text x="618" y="326" class="t t-s t-b" text-anchor="start">El teorema</text>
+<text x="618" y="346" class="t t-s" text-anchor="start">Se encadenan: ejecución infinita,</text>
+<text x="618" y="362" class="t t-s" text-anchor="start">sin caídas, con todo mensaje</text>
+<text x="618" y="378" class="t t-s" text-anchor="start">entregado, en la que nadie decide.</text>
+<text x="618" y="398" class="t t-s t-b" text-anchor="start">Contradice la terminación.</text>
+</svg></div><figcaption><b>La idea de la demostración de FLP.</b> Una cadena de configuraciones bivalentes C0, C1, C2, C3… cada una con ramas punteadas hacia decisiones todavía alcanzables (0 y 1) y una flecha que sigue a la próxima bivalente tras entregar el mensaje pendiente. Debajo, tres recuadros: el Lema 2 (existe una configuración inicial bivalente), el Lema 3 (desde una bivalente se puede seguir en una bivalente entregando cualquier mensaje) y el teorema (la ejecución infinita sin caídas en la que nadie decide).</figcaption></figure><div class="prose"><p>FLP dice que ningún algoritmo determinista puede <b>garantizar la terminación</b> en el peor caso del modelo asíncrono. No dice que el consenso sea imposible <i>en la práctica</i>: el adversario exige una cadena infinita de retrasos desafortunados, algo que una red real casi nunca sostiene. Los sistemas reales lo <b>rodean</b> cambiando una suposición:</p><ul><li><b>Aleatoriedad</b>: en 1983, Michael Ben-Or mostró que con decisiones al azar el consenso termina con probabilidad 1.</li><li><b>Sincronía parcial</b> (Dwork, Lynch y Stockmeyer, 1988): se acepta que, pasado un GST, la red se porta. Es el camino de Paxos y de Raft: la seguridad nunca depende del tiempo, y la vivacidad llega cuando el sistema se estabiliza.</li><li><b>Detectores de fallas</b> (Chandra y Toueg): se añade un oráculo de sospechas, que ya sabemos construir con latidos.</li></ul><p>Por eso Paxos y Raft pueden <b>dejar de avanzar</b> (no hay líder estable mientras la red se porta mal) pero <b>nunca se contradicen</b>.</p></div><div class="ml"><b>En la práctica</b><p>etcd, el almacén con Raft que usa Kubernetes, trae por omisión un latido de 100 ms y un tiempo de elección de 1.000 ms (el artículo de Raft usa 50 ms y 150 a 300 ms); su guía de ajuste recomienda el latido cerca del tiempo de ida y vuelta entre miembros y el tiempo de elección en al menos diez veces ese tiempo. Es el compromiso del laboratorio en un archivo de configuración.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Antes de diseñar un algoritmo se fija el <b>modelo</b>: qué se sabe del tiempo (<b>síncrono</b>, con cotas conocidas; <b>asíncrono</b>, sin cotas; <b>parcialmente síncrono</b>, con cotas que existen pero tras un GST desconocido, que es el de las redes reales) y qué puede fallar (<b>caída</b>, <b>caída con recuperación</b>, <b>omisión</b>, <b>bizantina</b>). Lo que se exige se parte en <b>seguridad</b> (algo malo nunca pasa) y <b>vivacidad</b> (algo bueno pasa alguna vez). Dos resultados dicen dónde termina lo posible: con mensajes que se pueden perder, <b>ningún protocolo determinista logra certeza</b> (los dos generales: el último mensaje nunca se confirma), y en un sistema asíncrono <b>ningún algoritmo determinista garantiza el consenso aunque falle un solo nodo</b> (FLP). Los sistemas reales rodean ambos con <b>detectores de fallas</b> (latidos y plazos que se ajustan), con aleatoriedad y con sincronía parcial: garantizan la seguridad siempre y la vivacidad cuando la red se porta bien.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué en un sistema síncrono un tiempo de espera detecta una caída con certeza y en uno asíncrono no?</summary><p>En el síncrono hay una cota conocida: pasado <span class="math">2\Delta + \Phi</span> sin respuesta, el nodo no responderá. En el asíncrono no hay cota, y un nodo muy lento no se distingue de uno caído.</p></details><details><summary>¿Qué modelo de tiempo describe mejor un centro de datos y qué regla de diseño produce?</summary><p>El parcialmente síncrono: la red se porta casi siempre y de vez en cuando tropieza. Produce la regla «seguridad siempre, vivacidad cuando la red se porta bien».</p></details><details><summary>Clasifica como seguridad o vivacidad: «nunca hay dos líderes en el mismo término», «toda petición recibe respuesta alguna vez», «nunca se cobra dos veces».</summary><p>La primera y la tercera son de seguridad (algo malo nunca pasa); la segunda es de vivacidad (algo bueno pasa alguna vez).</p></details><details><summary>¿Cuántos nodos hacen falta para tolerar 2 fallas si son caídas y cuántos si son bizantinas?</summary><p>Con caídas, <span class="math">2f+1 = 5</span>; con fallas bizantinas, <span class="math">3f+1 = 7</span>.</p></details><details><summary>En el protocolo de los acuses con L = 3 y 30 % de pérdida, ¿por qué el desacuerdo vale <span class="math">0{,}3 \times 0{,}7^2</span>?</summary><p>Hay desacuerdo cuando llegan los dos primeros mensajes (probabilidad <span class="math">0{,}7^2</span>) y se pierde el tercero (0,3): A ataca y B no, <span class="math">0{,}147 = 14{,}7\ \%</span>.</p></details><details><summary>Un detector de latidos con plazo de 300 ms da una falsa alarma. ¿Qué hace la versión adaptativa y por qué acaba sin errores tras el GST?</summary><p>Duplica el plazo (600 ms). Tras el GST el tiempo entre latidos de un nodo correcto está acotado por <span class="math">\tau + \Delta</span>, y tras un número finito de duplicaciones el plazo lo supera.</p></details><details><summary>¿Qué construye el adversario de la demostración de FLP y por qué no viola ninguna suposición del modelo?</summary><p>Una ejecución infinita de configuraciones bivalentes en la que nadie cae y todo mensaje se entrega, solo que en el orden que mantiene abierto el resultado. Respeta las suposiciones y contradice la terminación.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Por qué se necesitan <span class="math">3f+1</span> nodos y no <span class="math">2f+1</span> para tolerar <span class="math">f</span> traidores, y qué falla en el caso de tres generales con un traidor?<small>Pista: busca «Byzantine generals problem 3f+1 oral messages».</small></li><li>¿Qué dos datos guarda Raft en disco (<code>currentTerm</code> y <code>votedFor</code>) y qué se rompe si un nodo que se reinicia no los guardó?<small>Pista: busca «Raft persistent state currentTerm votedFor».</small></li><li>¿Cómo logra el algoritmo de Ben-Or sortear FLP con una moneda al azar, y cuántas rondas espera hasta terminar?<small>Pista: busca «Ben-Or randomized consensus expected rounds».</small></li><li>¿Qué es la deriva del reloj de un computador y de dónde sale (cristales de cuarzo, temperatura) para que el modelo síncrono la deba acotar?<small>Pista: busca «clock drift ppm quartz crystal».</small></li><li>¿Qué garantías da UDP y por qué sirve para los latidos de la práctica, mientras que TCP resultaría un mal transporte para ellos?<small>Pista: busca «UDP vs TCP heartbeat failure detection head-of-line blocking».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf" target="_blank" rel="noopener">Fischer, Lynch y Paterson: «Impossibility of Distributed Consensus with One Faulty Process» (1985) <small>el artículo original, en inglés</small></a><a class="vid" href="https://groups.csail.mit.edu/tds/papers/Lynch/jacm88.pdf" target="_blank" rel="noopener">Dwork, Lynch y Stockmeyer: «Consensus in the Presence of Partial Synchrony» (1988) <small>el artículo que introduce la sincronía parcial, en inglés</small></a><a class="vid" href="https://www.cs.utexas.edu/~lorenzo/corsi/cs380d/papers/p225-chandra.pdf" target="_blank" rel="noopener">Chandra y Toueg: «Unreliable Failure Detectors for Reliable Distributed Systems» (1996) <small>las clases de detectores y el consenso con <span class="math">\Diamond S</span>, en inglés</small></a><a class="vid" href="https://www.the-paper-trail.org/post/2008-08-13-a-brief-tour-of-flp-impossibility/" target="_blank" rel="noopener">A Brief Tour of FLP Impossibility <small>una explicación intuitiva de la demostración, en inglés</small></a><a class="vid" href="https://www.cl.cam.ac.uk/teaching/2122/ConcDisSys/dist-sys-notes.pdf" target="_blank" rel="noopener">Kleppmann: notas del curso «Distributed Systems» de Cambridge <small>los modelos de sistema, los dos generales y los detectores, en inglés</small></a><a class="vid" href="https://etcd.io/docs/latest/tuning/" target="_blank" rel="noopener">etcd: guía de ajuste de tiempos <small>latido, tiempo de elección y por qué dependen del tiempo de ida y vuelta, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="02-lab-1"]');
+const $=s=>raiz.querySelector(s);
+let semilla=5,corrida=null,vistos=0,sim=null;
+function rng(s){let a=s>>>0;return function(){a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+function L(){return +$('#c02l1-L').value;}
+function P(){return +$('#c02l1-p').value/100;}
+function exacto(l,p){const des=p*Math.pow(1-p,l-1),amb=Math.pow(1-p,l);return{amb:amb,des:des,nin:Math.max(0,1-des-amb)};}
+function fmt(x){return (x*100).toFixed(1).replace('.',',')+' %';}
+function ejecutar(l,p,R){
+  const ms=[];let ok=true;
+  for(let i=1;i<=l;i++){
+    if(!ok)break;
+    const perd=R()<p;ms.push({i:i,de:i%2===1?'A':'B',perdido:perd});
+    if(perd)ok=false;
+  }
+  const recibidos=(g)=>{let todos=true;for(let i=1;i<=l;i++){const dest=i%2===1?'B':'A';if(dest!==g)continue;const m=ms[i-1];if(!m||m.perdido)todos=false;}return todos;};
+  const a=recibidos('A'),b=recibidos('B');
+  return{ms:ms,a:a,b:b};
+}
+function resultado(c){return c.a&&c.b?'amb':(!c.a&&!c.b?'nin':'des');}
+function el(n,a,txt){const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;return e;}
+const XT=i=>90+(i-0.6)*(640/Math.max(L(),3));
+function dibujar(){
+  const s=$('#c02l1-svg');s.textContent='';
+  const YA=60,YB=150,l=L();
+  [['A',YA],['B',YB]].forEach(([n,y])=>{
+    s.appendChild(el('rect',{x:8,y:y-13,width:38,height:26,rx:13,class:'nom'}));
+    s.appendChild(el('text',{x:27,y:y+4,'text-anchor':'middle',class:'t tb'},n));
+    s.appendChild(el('line',{x1:60,y1:y,x2:760,y2:y,class:'eje'}));
+  });
+  corrida.ms.forEach((m,k)=>{
+    if(k>=vistos)return;
+    const t0=XT(m.i),t1=XT(m.i)+(640/Math.max(l,3))*0.8;
+    const y1=m.de==='A'?YA:YB,y2=m.de==='A'?YB:YA,cls=m.de==='A'?'ma':'mb';
+    const hecho=true;
+    if(m.perdido){
+      const xm=(t0+t1)/2,ym=(y1+y2)/2;
+      s.appendChild(el('line',{x1:t0,y1:y1,x2:xm,y2:ym,class:cls}));
+      s.appendChild(el('line',{x1:xm-6,y1:ym-6,x2:xm+6,y2:ym+6,class:'perd'}));s.appendChild(el('line',{x1:xm-6,y1:ym+6,x2:xm+6,y2:ym-6,class:'perd'}));
+    }else{
+      s.appendChild(el('line',{x1:t0,y1:y1,x2:t1,y2:y2,class:cls}));
+      const a=Math.atan2(y2-y1,t1-t0),h=7;
+      s.appendChild(el('path',{d:'M'+t1+' '+y2+'L'+(t1-h*Math.cos(a-0.45))+' '+(y2-h*Math.sin(a-0.45))+'L'+(t1-h*Math.cos(a+0.45))+' '+(y2-h*Math.sin(a+0.45))+'Z',style:'fill:'+(m.de==='A'?'var(--accent)':'var(--good)')}));
+    }
+    s.appendChild(el('text',{x:t0+(m.de==='A'?-4:4),y:y1+(m.de==='A'?-12:22),'text-anchor':m.de==='A'?'start':'start',class:'tm'},'m'+m.i));
+  });
+  if(vistos>=corrida.ms.length){
+    const c=corrida,r=resultado(c);
+    s.appendChild(el('text',{x:8,y:YA-26,class:'t tb'},'A '+(c.a?'ataca':'no ataca')));
+    s.appendChild(el('text',{x:8,y:YB+34,class:'t tb'},'B '+(c.b?'ataca':'no ataca')));
+    s.appendChild(el('text',{x:772,y:206,'text-anchor':'end',class:'t tb',style:'fill:'+(r==='des'?'var(--warm)':r==='amb'?'var(--good)':'var(--muted)')},r==='des'?'Desacuerdo: solo uno ataca y pierde':r==='amb'?'Los dos atacan: victoria':'Nadie ataca: no hay batalla'));
+  }
+}
+function barras(){
+  const s=$('#c02l1-bar');s.textContent='';
+  const p=P(),x0=70,bw=64,gap=20,h=110,y0=140;
+  for(let l=1;l<=8;l++){
+    const e=exacto(l,p),x=x0+(l-1)*(bw+gap);let y=y0;
+    [['amb',e.amb,'s-amb'],['nin',e.nin,'s-nin'],['des',e.des,'s-des']].forEach(([k,v,c])=>{const hh=v*h;y-=hh;if(hh>0)s.appendChild(el('rect',{x:x,y:y,width:bw,height:hh,class:c}));});
+    s.appendChild(el('text',{x:x+bw/2,y:y0+16,'text-anchor':'middle',class:'tm'},'L = '+l));
+    if(l===L())s.appendChild(el('rect',{x:x-3,y:y0-h-3,width:bw+6,height:h+6,class:'selb',rx:3}));
+  }
+  s.appendChild(el('text',{x:60,y:y0-h+4,'text-anchor':'end',class:'tm'},'100 %'));s.appendChild(el('text',{x:60,y:y0+4,'text-anchor':'end',class:'tm'},'0 %'));
+}
+function tabla(){
+  const e=exacto(L(),P()),tb=$('#c02l1-tb');tb.textContent='';
+  const filas=[['Ambos atacan',e.amb,'amb'],['Nadie ataca',e.nin,'nin'],['Solo uno ataca (derrota)',e.des,'des']];
+  filas.forEach(([n,v,k])=>{
+    const tr=document.createElement('tr');if(k==='des')tr.className='des';
+    [n,fmt(v),sim&&sim.l===L()&&sim.p===P()?fmt(sim[k]/sim.n):'—'].forEach(t=>{const td=document.createElement('td');td.textContent=t;tr.appendChild(td);});
+    tb.appendChild(tr);
+  });
+}
+function decir(t,h){const o=$('#c02l1-out');o.textContent='';const s=document.createElement('span');if(h)s.innerHTML=t;else s.textContent=t;o.appendChild(s);}
+function leyenda(){
+  const l=L(),p=P(),e=exacto(l,p);
+  let m='Con L = '+l+' mensajes y '+Math.round(p*100)+' % de pérdida, la probabilidad de que <b class="warn">solo uno ataque</b> es '+fmt(e.des)+' y la de que <b class="ok">ambos ataquen</b>, '+fmt(e.amb)+'. ';
+  if(p===0)m+='Sin pérdidas siempre hay acuerdo, pero es la excepción: un mensajero que nunca falla no existe.';
+  else if(l===1)m+='Con un solo mensajero, A ataca de todos modos y B solo si le llegó. Prueba a subir L.';
+  else m+='Más mensajes bajan el desacuerdo, pero <b>nunca lo anulan</b>: el emisor del último mensaje jamás sabe si llegó. Y a cambio, la probabilidad de que haya batalla (ambos atacan) también baja.';
+  decir(m,true);
+}
+function nueva(){
+  const R=rng(semilla*7919+L()*31+Math.round(P()*100));
+  corrida=ejecutar(L(),P(),R);vistos=0;
+  $('#c02l1-L-o').textContent=L();$('#c02l1-p-o').textContent=Math.round(P()*100)+' %';
+  dibujar();barras();tabla();leyenda();
+}
+function todo(){vistos=corrida.ms.length;dibujar();const r=resultado(corrida);
+  decir(r==='des'?'<b class="warn">Desacuerdo</b>: '+(corrida.a?'A':'B')+' atacó solo y perdió. El último mensaje enviado se perdió, y su emisor no tenía cómo saberlo.':r==='amb'?'<b class="ok">Los dos atacaron</b>: esta vez todos los mensajes llegaron. Pulsa «Simular 1.000 veces» para ver con qué frecuencia ocurre.':'<b>Nadie atacó</b>: se perdió un mensaje antes del final y ninguno de los dos tenía la confirmación completa. Es el desenlace seguro, pero sin batalla.',true);}
+$('#c02l1-paso').addEventListener('click',()=>{
+  if(vistos>=corrida.ms.length)return;vistos++;dibujar();
+  if(vistos>=corrida.ms.length)todo();else decir('Mensajero '+corrida.ms[vistos-1].i+': '+(corrida.ms[vistos-1].perdido?'se perdió en el valle; los siguientes ya no se envían.':'llegó.'));
+});
+$('#c02l1-todo').addEventListener('click',todo);
+$('#c02l1-rs').addEventListener('click',()=>{$('#c02l1-L').value=3;$('#c02l1-p').value=30;semilla=5;sim=null;nueva();});
+$('#c02l1-sem').addEventListener('click',()=>{semilla++;nueva();});
+$('#c02l1-mil').addEventListener('click',()=>{
+  const R=rng(semilla*104729+L()*13),n=1000,c={amb:0,nin:0,des:0};
+  for(let i=0;i<n;i++)c[resultado(ejecutar(L(),P(),R))]++;
+  sim={l:L(),p:P(),n:n,amb:c.amb,nin:c.nin,des:c.des};tabla();
+  decir('En '+n+' batallas simuladas: ambos atacaron '+c.amb+' veces, nadie atacó '+c.nin+' y <b class="warn">solo uno atacó '+c.des+'</b>. Compáralo con la columna «Exacto».',true);
+});
+['#c02l1-L','#c02l1-p'].forEach(s=>$(s).addEventListener('input',()=>{sim=null;nueva();}));
+nueva();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="02-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const FIN=12000,CAIDA=10000;
+let semilla=4,U=[],tc=null;
+function rng(s){let a=s>>>0;return function(){a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+function sorteo(){const R=rng(semilla);U={pa:[],ret:[]};for(let i=0;i<12;i++)U.pa.push([R(),R()]);for(let i=0;i<1000;i++)U.ret.push(R());}
+function pausas(n){
+  const out=[];
+  for(let i=0;i<n;i++){
+    const centro=(CAIDA-1500)*(i+0.5)/n+700;
+    const ini=centro+(U.pa[i][0]-0.5)*Math.min(600,(CAIDA-1500)/n*0.8);
+    const dur=50+450*U.pa[i][1];
+    out.push({s:ini,e:ini+dur});
+  }
+  return out;
+}
+function simular(){
+  const per=+$('#c02l2-pe').value,to0=+$('#c02l2-to').value,n=+$('#c02l2-pa').value,ad=$('#c02l2-ad').checked;
+  const ps=pausas(n),env=[];
+  let t=0;
+  while(t<CAIDA){
+    const p=ps.find(q=>t>=q.s&&t<q.e);
+    if(p)t=p.e;
+    if(t>=CAIDA)break;
+    env.push(t);t+=per;
+  }
+  const llegadas=env.map((e,i)=>({e:e,a:e+0.3+1.7*U.ret[i%1000]}));
+  let T=to0;const fal=[];
+  for(let i=0;i+1<llegadas.length;i++){
+    const g=llegadas[i+1].a-llegadas[i].a;
+    if(g>T){fal.push({s:llegadas[i].a+T,e:llegadas[i+1].a});if(ad)T=T*2;}
+  }
+  const ult=llegadas[llegadas.length-1].a;
+  const det=ult+T-CAIDA;
+  return{per:per,to0:to0,T:T,ps:ps,llegadas:llegadas,fal:fal,ult:ult,det:det,ad:ad};
+}
+function el(n,a,txt){const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;return e;}
+function fmt(x){return String(Math.round(x*10)/10).replace('.',',');}
+function dibujar(){
+  $('#c02l2-pe-o').textContent=$('#c02l2-pe').value+' ms';$('#c02l2-to-o').textContent=$('#c02l2-to').value+' ms';
+  const r=simular(),s=$('#c02l2-svg');s.textContent='';
+  const X=t=>70+t/FIN*690,Y2=62,Y1=150,corte=tc===null?FIN+1:tc;
+  [['n2',Y2],['n1',Y1]].forEach(([n,y])=>{s.appendChild(el('rect',{x:6,y:y-13,width:38,height:26,rx:13,class:'nom'}));s.appendChild(el('text',{x:25,y:y+4,'text-anchor':'middle',class:'t tb'},n));s.appendChild(el('line',{x1:60,y1:y,x2:760,y2:y,class:'eje'}));});
+  r.ps.forEach(p=>{if(p.s>corte)return;const e=Math.min(p.e,corte);s.appendChild(el('rect',{x:X(p.s),y:Y2-20,width:Math.max(1,X(e)-X(p.s)),height:40,class:'pau',rx:3}));});
+  r.llegadas.forEach(l=>{if(l.e>corte)return;s.appendChild(el('line',{x1:X(l.e),y1:Y2-8,x2:X(l.e),y2:Y2+8,class:'lat'}));});
+  if(corte>=CAIDA){const x=X(CAIDA);s.appendChild(el('line',{x1:x-7,y1:Y2-7,x2:x+7,y2:Y2+7,class:'caida'}));s.appendChild(el('line',{x1:x-7,y1:Y2+7,x2:x+7,y2:Y2-7,class:'caida'}));s.appendChild(el('text',{x:x,y:Y2-26,'text-anchor':'middle',class:'t tb'},'n2 se cae (10 s)'));}
+  // sospechas
+  let nf=0;
+  r.fal.forEach(f=>{if(f.s>corte)return;nf++;const e=Math.min(f.e,corte);s.appendChild(el('rect',{x:X(f.s),y:Y1-12,width:Math.max(3,X(e)-X(f.s)),height:24,class:'fa',rx:3}));});
+  const detT=r.ult+r.T;
+  if(detT<=corte)s.appendChild(el('rect',{x:X(detT),y:Y1-12,width:X(FIN)-X(detT),height:24,class:'co',rx:3}));
+  if(corte>=CAIDA&&detT<=corte){s.appendChild(el('line',{x1:X(CAIDA),y1:Y2+12,x2:X(CAIDA),y2:Y1+30,class:'eje',style:'stroke-dasharray:4 4'}));s.appendChild(el('line',{x1:X(CAIDA),y1:Y1+28,x2:X(detT),y2:Y1+28,class:'caida',style:'stroke-width:2'}));s.appendChild(el('text',{x:(X(CAIDA)+X(detT))/2,y:Y1+46,'text-anchor':'middle',class:'t tb'},fmt(r.det)+' ms para notarlo'));}
+  for(let t=0;t<=FIN;t+=1000){s.appendChild(el('line',{x1:X(t),y1:196,x2:X(t),y2:202,class:'eje'}));s.appendChild(el('text',{x:X(t),y:216,'text-anchor':'middle',class:'tm'},(t/1000)+' s'));}
+  s.appendChild(el('line',{x1:60,y1:199,x2:760,y2:199,class:'eje'}));
+  s.appendChild(el('text',{x:X(0)+2,y:Y1+34,class:'tm'},'verde: confía · rojo: sospecha falsa (se retira)'));
+  if(tc!==null&&corte<FIN)s.appendChild(el('line',{x1:X(corte),y1:30,x2:X(corte),y2:200,class:'eje',style:'stroke:var(--ink);stroke-dasharray:3 3'}));
+  // cifras
+  $('#c02l2-k1 span').textContent=nf;$('#c02l2-k1').className=nf>0?'mal':'';
+  $('#c02l2-k2 span').textContent=corte>=FIN?(r.det<0?'ya sospechaba':fmt(r.det)+' ms'):'(sigue el reloj)';
+  $('#c02l2-k3 span').textContent=fmt(1000/r.per);
+  $('#c02l2-k4 span').textContent=r.T+' ms';
+  let m;
+  if(corte<FIN)m='Segundo '+Math.round(corte/1000)+': hasta ahora hay <b class="'+(nf?'warn':'ok')+'">'+nf+' falsa'+(nf===1?'':'s')+' alarma'+(nf===1?'':'s')+'</b>.';
+  else{
+    const tot=r.fal.length;
+    const dtxt=r.det<0?'n1 ya sospechaba de n2 antes de la caída':'la caída real se nota en '+fmt(r.det)+' ms';
+    if(tot===0)m='<b class="ok">Ninguna falsa alarma</b> en 10 s, y '+dtxt+'. ';
+    else m='<b class="warn">'+tot+' falsa'+(tot===1?'':'s')+' alarma'+(tot===1?'':'s')+'</b> con un plazo de '+r.to0+' ms frente a latidos cada '+r.per+' ms; '+dtxt+'. ';
+    if(r.ad)m+='Con el plazo adaptativo, cada falsa alarma duplica el plazo (ahora '+r.T+' ms): las falsas alarmas se acaban, pero la detección se vuelve más lenta. ';
+    else if(tot>0&&+$('#c02l2-to').value<1000)m+='Sube el plazo o activa el modo adaptativo para ver el compromiso. ';
+    if(+$('#c02l2-pa').value===0)m+='Sin pausas, basta un plazo apenas mayor que el periodo.';
+  }
+  const o=$('#c02l2-out');o.textContent='';const sp=document.createElement('span');sp.innerHTML=m;o.appendChild(sp);
+}
+$('#c02l2-pe').addEventListener('input',()=>{tc=null;dibujar();});
+$('#c02l2-to').addEventListener('input',()=>{tc=null;dibujar();});
+$('#c02l2-pa').addEventListener('change',()=>{tc=null;dibujar();});
+$('#c02l2-ad').addEventListener('change',()=>{tc=null;dibujar();});
+$('#c02l2-paso').addEventListener('click',()=>{tc=tc===null||tc>=FIN?1000:tc+1000;dibujar();});
+$('#c02l2-todo').addEventListener('click',()=>{tc=null;dibujar();});
+$('#c02l2-sem').addEventListener('click',()=>{semilla++;sorteo();tc=null;dibujar();});
+$('#c02l2-rs').addEventListener('click',()=>{$('#c02l2-pe').value=100;$('#c02l2-to').value=300;$('#c02l2-pa').value=6;$('#c02l2-ad').checked=false;semilla=4;sorteo();tc=null;dibujar();});
+sorteo();dibujar();
+})();
+</script>
+</body>
+</html>

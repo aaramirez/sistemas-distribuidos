@@ -1,0 +1,851 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Qué es un sistema distribuido · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="que-es-un-sistema-distribuido">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 01 DE 14</span><h1>Qué es un sistema distribuido y por qué cuesta tanto</h1><p class="lede">La app de Café Ejemplo guarda el carrito de cada cliente en un servidor. Si ese servidor se cae, nadie puede pedir. Poner más servidores parece la solución y es, en realidad, el comienzo de los problemas: los mensajes se pierden, un servidor lento se ve igual que uno caído y repetir una orden puede ejecutarla dos veces. Este capítulo explica por qué se distribuye, qué suposiciones falsas hacen fracasar a casi todos los primeros intentos y qué herramienta básica, la idempotencia, permite reintentar sin miedo.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Por qué distribuir: tolerar fallas, crecer y acercarse al usuario</h2><div class="prose"><p>Al final del curso de <a href="https://aaramirez.github.io/bases-de-datos/13-bases-nosql.html" target="_blank" rel="noopener">Bases de datos</a>, Café Ejemplo lanza una aplicación móvil. Cada cliente tiene un carrito que cambia cada pocos segundos, miles de clientes piden a la vez en horas pico y la app debe responder en milisegundos <b>aunque se caiga un servidor</b>. Una base de datos en una sola máquina, por buena que sea, no cumple esas tres condiciones. Este curso construye, paso a paso, lo que sí las cumple: un <b>almacén</b> de datos repartido entre varias máquinas que, para la app, se comporta como una sola.</p><p>A eso se le llama <b>sistema distribuido</b> (<i>distributed system</i>).</p></div><div class="enunciado enunciado-definicion" id="c1-sd"><p class="enunciado-t"><b>Definición 1.1</b> <span class="nombre">(sistema distribuido)</span></p><p>Un <b>sistema distribuido</b> es un conjunto de computadores independientes que, para quien los usa, se presenta como un único sistema coherente (la definición de Tanenbaum y van Steen en <i>Distributed Systems</i>), y que se coordina <b>solo enviándose mensajes</b> por una red.</p></div><div class="prose"><p>Dos palabras de esa definición pesan más que las demás. «Independientes»: cada máquina tiene su propia memoria, su propio reloj y su propio momento de fallar; no existe una memoria compartida donde mirar el estado del conjunto. «Solo mensajes»: lo único que una máquina sabe de otra es lo que esa otra le contó, y lo que le contó ya es historia vieja cuando llega. Leslie Lamport lo resumió con una broma en un correo de 1987: un sistema distribuido es aquel en el que <i>la falla de un computador que ni siquiera sabías que existía puede dejar inservible el tuyo</i>.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en Café Ejemplo antes de la app: seis sucursales, cada una con su caja y su libreta de inventario. Para saber cuántos pasteles de zanahoria quedan en total, el gerente tendría que llamar por teléfono a cada sucursal. Las llamadas a veces se cortan, alguien tarda en contestar y, cuando por fin tiene los seis números, el primero ya cambió porque Mirador vendió otro. Ninguna libreta está equivocada, y aun así nadie ve «el inventario» entero y vigente. Un sistema distribuido es eso, con millones de libretas y llamadas que se cortan con más frecuencia.</p></div><div class="prose"><p>¿Por qué aceptar semejante complicación? Por tres razones, y cada una es una necesidad del negocio, no un capricho técnico.</p></div><figure class="fig fig-esquema" id="01-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 330" style="min-width:700px" role="img" aria-label="Tres razones para distribuir un sistema. Primera, tolerar fallas: con servidores que fallan de forma independiente y una disponibilidad de 99 por ciento cada uno, uno solo está caído 87,6 horas al año, dos 52,6 minutos y tres 31,5 segundos, según la fórmula 1 menos (1 menos a) a la n. Segunda, crecer: un nodo tiene un techo de CPU, memoria y disco, y cinco nodos reparten las claves. Tercera, acercarse al usuario: entre las regiones Norte, Ciudad Ejemplo y Sur hay 20, 30 y 45 milisegundos de ida y vuelta, y una copia en Ciudad Ejemplo evita los 20 milisegundos de ida y vuelta a Norte." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c01d1-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c01d1-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c01d1-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c01d1-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c01d1-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">TRES RAZONES PARA DISTRIBUIR</text>
+<rect x="15" y="36" width="280" height="280" rx="10" class="caja" />
+<text x="155" y="62" class="t t-xs t-b" text-anchor="middle">1 · TOLERAR FALLAS</text>
+<rect x="310" y="36" width="280" height="280" rx="10" class="caja" />
+<text x="450" y="62" class="t t-xs t-b" text-anchor="middle">2 · CRECER</text>
+<rect x="605" y="36" width="280" height="280" rx="10" class="caja" />
+<text x="745" y="62" class="t t-xs t-b" text-anchor="middle">3 · ACERCARSE AL USUARIO</text>
+<rect x="30" y="86" width="22" height="20" rx="4" class="c-red" />
+<text x="112" y="100" class="t t-s t-b" text-anchor="start">99 %</text>
+<text x="180" y="100" class="t t-s t-m" text-anchor="start">87,6 h al año</text>
+<rect x="30" y="138" width="22" height="20" rx="4" class="c-red" />
+<rect x="56" y="138" width="22" height="20" rx="4" class="c-red" />
+<text x="112" y="152" class="t t-s t-b" text-anchor="start">99,99 %</text>
+<text x="180" y="152" class="t t-s t-m" text-anchor="start">52,6 min al año</text>
+<rect x="30" y="190" width="22" height="20" rx="4" class="c-red" />
+<rect x="56" y="190" width="22" height="20" rx="4" class="c-red" />
+<rect x="82" y="190" width="22" height="20" rx="4" class="c-red" />
+<text x="112" y="204" class="t t-s t-b" text-anchor="start">99,9999 %</text>
+<text x="180" y="204" class="t t-s t-m" text-anchor="start">31,5 s al año</text>
+<text x="155" y="262" class="t t-s t-m" text-anchor="middle">disponibilidad de n copias, cada una</text>
+<text x="155" y="278" class="t t-s t-m" text-anchor="middle">con a = 99 % y fallas independientes:</text>
+<text x="155" y="298" class="t t-b" text-anchor="middle">1 − (1 − a)ⁿ</text>
+<text x="450" y="88" class="t t-s t-m" text-anchor="middle">un nodo: tiene un techo</text>
+<rect x="330" y="98" width="64" height="28" rx="4" class="c-red" />
+<text x="362" y="117" class="t t-s t-b" text-anchor="middle">n1</text>
+<text x="450" y="156" class="t t-s t-m" text-anchor="middle">cinco nodos: cada uno, una parte de las claves</text>
+<rect x="326" y="166" width="44" height="28" rx="4" class="c-red" />
+<text x="348" y="185" class="t t-s t-b" text-anchor="middle">n1</text>
+<rect x="376" y="166" width="44" height="28" rx="4" class="c-red" />
+<text x="398" y="185" class="t t-s t-b" text-anchor="middle">n2</text>
+<rect x="426" y="166" width="44" height="28" rx="4" class="c-red" />
+<text x="448" y="185" class="t t-s t-b" text-anchor="middle">n3</text>
+<rect x="476" y="166" width="44" height="28" rx="4" class="c-red" />
+<text x="498" y="185" class="t t-s t-b" text-anchor="middle">n4</text>
+<rect x="526" y="166" width="44" height="28" rx="4" class="c-red" />
+<text x="548" y="185" class="t t-s t-b" text-anchor="middle">n5</text>
+<text x="450" y="232" class="t t-s t-m" text-anchor="middle">capacidad (si el trabajo se reparte parejo)</text>
+<rect x="330" y="244" width="40" height="12" rx="3" class="c-red" />
+<text x="378" y="254" class="t t-s t-b" text-anchor="start">×1</text>
+<rect x="330" y="264" width="200" height="12" rx="3" class="c-red" />
+<text x="538" y="274" class="t t-s t-b" text-anchor="start">×5</text>
+<text x="450" y="304" class="t t-xs t-m" text-anchor="middle">el particionado es el capítulo 6</text>
+<rect x="690" y="88" width="110" height="28" rx="6" class="d-oper" />
+<text x="745" y="106" class="t t-s t-b" text-anchor="middle">Norte</text>
+<rect x="615" y="200" width="122" height="28" rx="6" class="d-casa" />
+<text x="676" y="218" class="t t-s t-b" text-anchor="middle">Ciudad Ejemplo</text>
+<rect x="802" y="200" width="70" height="28" rx="6" class="d-inet" />
+<text x="837" y="218" class="t t-s t-b" text-anchor="middle">Sur</text>
+<line x1="700" y1="118" x2="690" y2="198" class="ln"/>
+<text x="672" y="164" class="t t-s t-b" text-anchor="middle">20 ms</text>
+<line x1="738" y1="214" x2="800" y2="214" class="ln"/>
+<text x="769" y="207" class="t t-s t-b" text-anchor="middle">30 ms</text>
+<line x1="790" y1="118" x2="830" y2="198" class="ln"/>
+<text x="828" y="160" class="t t-s t-b" text-anchor="middle">45 ms</text>
+<text x="745" y="256" class="t t-xs t-m" text-anchor="middle">ida y vuelta entre regiones</text>
+<text x="745" y="278" class="t t-s" text-anchor="middle">Con una copia en Ciudad Ejemplo, la lectura</text>
+<text x="745" y="294" class="t t-s" text-anchor="middle">no paga los 20 ms de ida y vuelta a Norte.</text>
+</svg></div><figcaption><b>Las tres razones para distribuir.</b> Primera tarjeta, tolerar fallas: con servidores que fallan de forma independiente y una disponibilidad de 99 % cada uno, uno solo está caído 87,6 horas al año, dos 52,6 minutos y tres 31,5 segundos (fórmula <span class="math">1 - (1-a)^n</span>). Segunda, crecer: un nodo llega a un techo, cinco nodos reparten las claves y, si el trabajo se reparte parejo, dan unas cinco veces la capacidad. Tercera, acercarse al usuario: entre las regiones Norte, Ciudad Ejemplo y Sur hay 20, 30 y 45 ms de ida y vuelta, y una copia en Ciudad Ejemplo evita los 20 ms de ida y vuelta a Norte.</figcaption></figure><div class="prose"><p><b>Tolerar fallas.</b> Todo componente falla: discos, fuentes de poder, cables, actualizaciones mal hechas, personas. Un servidor único es un <b>punto único de falla</b> (<i>single point of failure</i>, SPOF): cuando cae, cae todo. La <b>disponibilidad</b> (<i>availability</i>) mide qué parte del tiempo el sistema responde bien.</p></div><div class="enunciado enunciado-definicion" id="c1-disp"><p class="enunciado-t"><b>Definición 1.2</b> <span class="nombre">(disponibilidad)</span></p><p>La <b>disponibilidad</b> de un servicio es la fracción del tiempo en que atiende correctamente las peticiones. Si un servidor tiene disponibilidad <span class="math">a</span> y las fallas de <span class="math">n</span> copias son <b>independientes</b>, el servicio está disponible mientras al menos una copia funcione, así que su disponibilidad es</p><div class="math-display">A_n = 1 - (1 - a)^n .</div></div><div class="prose"><p>Con <span class="math">a = 0{,}99</span> (un servidor caído 87,6 horas al año, más de tres días), dos copias dan <span class="math">1 - 0{,}01^2 = 99{,}99\ \%</span>, unos 52,6 minutos al año, y tres dan <span class="math">99{,}9999\ \%</span>, unos 31,5 segundos. Los equipos de operación hablan de «nueves»: 99 % son dos nueves, 99,99 % son cuatro.</p><div class="tbl"><table><thead><tr><th>Disponibilidad</th><th>Tiempo caído al año</th></tr></thead><tbody><tr><td>99 %</td><td>3,65 días</td></tr><tr><td>99,9 %</td><td>8,76 horas</td></tr><tr><td>99,99 %</td><td>52,6 minutos</td></tr><tr><td>99,999 %</td><td>5,26 minutos</td></tr></tbody></table></div><p>La cuenta es optimista porque las fallas casi nunca son del todo independientes: dos copias en el mismo bastidor comparten la fuente de poder, y dos con el mismo programa comparten sus errores. Y <b>tener copias no basta</b>: hace falta que el sistema sepa usarlas cuando una falla, y eso llena los capítulos 5, 8 y 9.</p><p><b>Crecer.</b> Una sola máquina tiene un techo de procesador, memoria, disco y tarjeta de red. Hay dos caminos: <b>escalar hacia arriba</b> (<i>scale up</i>, comprar una máquina más grande), que es sencillo pero tiene un tope y una factura que crece más rápido que la capacidad, o <b>escalar hacia afuera</b> (<i>scale out</i>, sumar máquinas), que no tiene un tope firme pero obliga a repartir el trabajo y los datos. Ese reparto, el <b>particionado</b> (<i>partitioning</i>), es el capítulo 6.</p><p><b>Acercarse al usuario.</b> La luz en una fibra viaja a unos 200.000 km/s, es decir, 5 ms por cada 1.000 km en un sentido (en el vacío, la cota física de la luz, 3,3 ms por 1.000 km, no se supera). Un cliente de Ciudad Ejemplo que consulta un servidor de la región Norte espera, de ida y vuelta (<b>RTT</b>, <i>round-trip time</i>, tiempo de ida y vuelta), unos 20 ms en el diseño del curso; hasta la región Sur serían 30, y entre Norte y Sur, 45. Una copia de los datos en la ciudad del cliente le ahorra esos viajes. Por eso las grandes plataformas replican sus datos en varios continentes: no por redundancia, sino por física.</p><p>Cada razón tiene su precio, y es el mismo: para que varias máquinas actúen como una, tienen que <b>ponerse de acuerdo</b>, y ponerse de acuerdo por mensajes es mucho más difícil de lo que parece. El resto del capítulo explica por qué. La arquitectura de microservicios, que reparte una aplicación en servicios que se llaman por la red, hereda todos estos problemas y se estudia como diseño de aplicaciones en <a href="https://aaramirez.github.io/backend/06-distribuidas.html" target="_blank" rel="noopener">Backend y APIs</a>; aquí interesa lo que hay debajo.</p></div></section>
+<section><h2>Las falacias de la computación distribuida (Deutsch, 1994)</h2><div class="prose"><p>En 1994, L. Peter Deutsch, de Sun Microsystems, escribió una lista de siete suposiciones que los programadores que llegan a los sistemas distribuidos hacen sin darse cuenta, y que resultan falsas. Hacia 1997 James Gosling agregó la octava. Se las conoce como las <b>falacias de la computación distribuida</b> (<i>fallacies of distributed computing</i>). En el mismo año 1994, Jim Waldo y sus colegas, también de Sun, publicaron «A Note on Distributed Computing», que sostiene la tesis de fondo: no se puede esconder la red detrás de una llamada que <i>parece</i> local, porque la <b>latencia</b> (<i>latency</i>, el tiempo de un viaje), el acceso a memoria remota, la concurrencia y las fallas parciales no desaparecen al esconderlos.</p></div><figure class="fig fig-esquema" id="01-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:700px" role="img" aria-label="Las ocho falacias de la computación distribuida, de Deutsch y Gosling. Uno, la red es confiable: los paquetes se pierden, se duplican y se reordenan. Dos, la latencia es cero: una llamada remota tarda miles de veces más que una local. Tres, el ancho de banda es infinito. Cuatro, la red es segura. Cinco, la topología no cambia. Seis, hay un solo administrador. Siete, el costo de transporte es cero. Ocho, la red es homogénea." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c01d2-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c01d2-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c01d2-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c01d2-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c01d2-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LAS OCHO FALACIAS (DEUTSCH, 1994; LA OCTAVA, GOSLING, HACIA 1997)</text>
+<rect x="15" y="36" width="210" height="156" rx="10" class="caja" />
+<circle cx="39" cy="64" r="14" class="c-apl"/>
+<text x="39" y="69" class="t t-s t-b" text-anchor="middle">1</text>
+<text x="61" y="69" class="t t-s t-b" text-anchor="start">La red es confiable</text>
+<text x="29" y="106" class="t t-s" text-anchor="start">Los paquetes se pierden, se</text>
+<text x="29" y="126" class="t t-s" text-anchor="start">duplican y llegan desordenados.</text>
+<text x="29" y="146" class="t t-s" text-anchor="start">Hay que reintentar.</text>
+<rect x="235" y="36" width="210" height="156" rx="10" class="caja" />
+<circle cx="259" cy="64" r="14" class="c-apl"/>
+<text x="259" y="69" class="t t-s t-b" text-anchor="middle">2</text>
+<text x="281" y="69" class="t t-s t-b" text-anchor="start">La latencia es cero</text>
+<text x="249" y="106" class="t t-s" text-anchor="start">Una llamada remota tarda miles</text>
+<text x="249" y="126" class="t t-s" text-anchor="start">de veces más que una local:</text>
+<text x="249" y="146" class="t t-s" text-anchor="start">0,5 ms frente a unos 100 ns.</text>
+<rect x="455" y="36" width="210" height="156" rx="10" class="caja" />
+<circle cx="479" cy="64" r="14" class="c-apl"/>
+<text x="479" y="69" class="t t-s t-b" text-anchor="middle">3</text>
+<text x="501" y="69" class="t t-s t-b" text-anchor="start">Ancho de banda infinito</text>
+<text x="469" y="106" class="t t-s" text-anchor="start">Hay un tope: un archivo grande</text>
+<text x="469" y="126" class="t t-s" text-anchor="start">compite con las demás</text>
+<text x="469" y="146" class="t t-s" text-anchor="start">peticiones por el mismo enlace.</text>
+<rect x="675" y="36" width="210" height="156" rx="10" class="caja" />
+<circle cx="699" cy="64" r="14" class="c-apl"/>
+<text x="699" y="69" class="t t-s t-b" text-anchor="middle">4</text>
+<text x="721" y="69" class="t t-s t-b" text-anchor="start">La red es segura</text>
+<text x="689" y="106" class="t t-s" text-anchor="start">Cualquier salto puede espiar o</text>
+<text x="689" y="126" class="t t-s" text-anchor="start">alterar el mensaje: hay que</text>
+<text x="689" y="146" class="t t-s" text-anchor="start">cifrar y autenticar.</text>
+<rect x="15" y="204" width="210" height="156" rx="10" class="caja" />
+<circle cx="39" cy="232" r="14" class="c-apl"/>
+<text x="39" y="237" class="t t-s t-b" text-anchor="middle">5</text>
+<text x="61" y="237" class="t t-s t-b" text-anchor="start">La topología no cambia</text>
+<text x="29" y="274" class="t t-s" text-anchor="start">Entran y salen nodos, cambian</text>
+<text x="29" y="294" class="t t-s" text-anchor="start">las rutas y se mueven las</text>
+<text x="29" y="314" class="t t-s" text-anchor="start">direcciones.</text>
+<rect x="235" y="204" width="210" height="156" rx="10" class="caja" />
+<circle cx="259" cy="232" r="14" class="c-apl"/>
+<text x="259" y="237" class="t t-s t-b" text-anchor="middle">6</text>
+<text x="281" y="237" class="t t-s t-b" text-anchor="start">Un solo administrador</text>
+<text x="249" y="274" class="t t-s" text-anchor="start">Cada red y cada servicio tiene</text>
+<text x="249" y="294" class="t t-s" text-anchor="start">su dueño, sus ventanas de</text>
+<text x="249" y="314" class="t t-s" text-anchor="start">mantenimiento y sus reglas.</text>
+<rect x="455" y="204" width="210" height="156" rx="10" class="caja" />
+<circle cx="479" cy="232" r="14" class="c-apl"/>
+<text x="479" y="237" class="t t-s t-b" text-anchor="middle">7</text>
+<text x="501" y="237" class="t t-s t-b" text-anchor="start">Transportar no cuesta</text>
+<text x="469" y="274" class="t t-s" text-anchor="start">Serializar, copiar y cruzar la</text>
+<text x="469" y="294" class="t t-s" text-anchor="start">red gasta CPU, tiempo y dinero</text>
+<text x="469" y="314" class="t t-s" text-anchor="start">(salida de datos de la nube).</text>
+<rect x="675" y="204" width="210" height="156" rx="10" class="caja" />
+<circle cx="699" cy="232" r="14" class="c-apl"/>
+<text x="699" y="237" class="t t-s t-b" text-anchor="middle">8</text>
+<text x="721" y="237" class="t t-s t-b" text-anchor="start">La red es homogénea</text>
+<text x="689" y="274" class="t t-s" text-anchor="start">Hay equipos, sistemas y</text>
+<text x="689" y="294" class="t t-s" text-anchor="start">versiones distintos: hace falta</text>
+<text x="689" y="314" class="t t-s" text-anchor="start">un formato común.</text>
+<text x="450" y="372" class="t t-s t-m" text-anchor="middle">Cada una es una suposición cómoda que, tarde o temprano, el sistema real desmiente.</text>
+</svg></div><figcaption><b>Las ocho falacias.</b> Ocho tarjetas numeradas, cada una con la suposición falsa y, debajo, lo que ocurre en realidad: la red pierde, duplica y desordena paquetes; una llamada remota tarda miles de veces más que una local (0,5 ms frente a unos 100 ns); el ancho de banda tiene un tope; la red puede ser espiada o alterada; la topología cambia; hay muchos administradores; transportar datos cuesta; la red mezcla equipos y sistemas distintos.</figcaption></figure><div class="prose"><div class="tbl"><table><thead><tr><th>#</th><th>Falacia</th><th>En la realidad</th><th>Qué cambia en el diseño</th></tr></thead><tbody><tr><td>1</td><td>La red es confiable</td><td>Los paquetes se pierden, se duplican y llegan desordenados</td><td>Tiempos de espera, reintentos e idempotencia (este capítulo)</td></tr><tr><td>2</td><td>La latencia es cero</td><td>Cada viaje cuesta tiempo, y la física pone un mínimo</td><td>Menos viajes por operación; datos cerca de quien los usa</td></tr><tr><td>3</td><td>El ancho de banda es infinito</td><td>Hay un tope y se comparte</td><td>Mandar solo lo necesario; compresión y paginación</td></tr><tr><td>4</td><td>La red es segura</td><td>Cualquier salto puede espiar o alterar</td><td>Cifrado y autenticación entre nodos</td></tr><tr><td>5</td><td>La topología no cambia</td><td>Entran y salen nodos y cambian las rutas</td><td>No fijar direcciones a mano; descubrir miembros</td></tr><tr><td>6</td><td>Hay un solo administrador</td><td>Cada red y servicio tiene su dueño y sus reglas</td><td>Versiones que convivan; fallas que no dependen de un humano</td></tr><tr><td>7</td><td>Transportar no cuesta</td><td>Serializar y cruzar la red gasta procesador, tiempo y dinero</td><td>Contar el costo de cada llamada</td></tr><tr><td>8</td><td>La red es homogénea</td><td>Hay equipos, sistemas y versiones distintos</td><td>Formatos acordados y compatibles hacia atrás</td></tr></tbody></table></div><p>Las dos primeras son las que más dañan y las que más se olvidan. Una consulta a memoria local tarda del orden de 100 nanosegundos; un viaje de ida y vuelta entre dos nodos del mismo centro de datos de Nube Ejemplo, 0,5 milisegundos, unas <b>5.000 veces más</b>. Y desde la casa de un cliente, 20 ms. Un programa que pide cien datos uno por uno, cada uno en su propio viaje, gasta <span class="math">100 \times 0{,}5 = 50</span> ms entre servidores y <span class="math">100 \times 20 = 2.000</span> ms, dos segundos, desde el teléfono. Ese mismo programa, con un diseño local, tardaría microsegundos: el código es idéntico, lo que cambió es que cada llamada cruza una red. Las latencias reales de una conexión y cómo medirlas están en <a href="https://aaramirez.github.io/redes-de-computadoras/14-medir-la-red.html" target="_blank" rel="noopener">Redes de computadoras</a>.</p><p>La falacia 1 es el hilo del resto del capítulo. Cada mensaje que viaja puede llegar una vez, perderse, llegar tarde (a veces después de otro enviado más tarde) o llegar <b>duplicado</b>; si llega corrompido, una suma de verificación lo descarta y se ve como una pérdida. Quien lo envía no siempre se entera de cuál ocurrió.</p><p>Los protocolos de transporte como <b>TCP</b> (<i>Transmission Control Protocol</i>, protocolo de control de transmisión) esconden parte de esto con retransmisiones y números de secuencia (<a href="https://aaramirez.github.io/redes-de-computadoras/07-transporte-confiable.html" target="_blank" rel="noopener">Redes de computadoras: transporte confiable</a> y <a href="https://aaramirez.github.io/redes-de-computadoras/08-tcp.html" target="_blank" rel="noopener">TCP</a>), pero no todo: TCP puede entregar un mensaje y la aplicación, al otro lado, caerse antes de procesarlo, y una conexión que se rompe deja a quien envía sin saber qué llegó.</p></div></section>
+<section><h2>La falla parcial: una parte funciona y otra no, y no sabes cuál</h2><div class="prose"><p>En un solo computador, cuando algo sale mal casi siempre sale mal <b>todo</b>: el programa se cierra, el sistema operativo se detiene, la máquina se apaga. El resultado es feo pero claro. En un sistema distribuido pueden fallar unas máquinas y otras no, un enlace sí y otro no, y el resultado es una <b>falla parcial</b> (<i>partial failure</i>): parte del sistema funciona, parte no, y lo peor, <b>a menudo no puedes saber cuál es cuál</b>.</p></div><div class="analogia"><b>Imagínalo así</b><p>Le mandas un mensaje de chat a un amigo: «¿vienes a la cafetería?». Pasan veinte minutos y no responde. ¿No lo vio? ¿Se le acabó la batería? ¿Va en camino y no puede escribir? ¿Respondió y a ti no te llegó? Desde tu lado todas las historias son idénticas: silencio. Lo único que puedes hacer es decidir cuánto esperar antes de darlo por perdido, y cualquier número que elijas se equivocará algunas veces.</p></div><div class="prose"><p>Eso mismo le pasa a la app cuando manda un <code>put</code> al nodo <code>n1</code> y no recibe respuesta antes de su <b>tiempo de espera</b> (<i>timeout</i>), el plazo máximo que decide esperar. Hay al menos cuatro mundos posibles, que desde el teléfono son indistinguibles:</p></div><figure class="fig fig-flujo" id="01-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:700px" role="img" aria-label="Cuatro mundos distintos que la app ve igual. La app c1 envía un put a n1 y no recibe respuesta antes de su tiempo de espera. En el mundo A la petición se perdió en la red. En el B, n1 estaba caído. En el C, n1 aplicó el put pero la respuesta se perdió. En el D, n1 estaba lento y su respuesta llegó después del tiempo de espera. Desde c1, los cuatro se ven idénticos: silencio." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c01d3-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c01d3-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c01d3-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c01d3-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c01d3-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LOS CUATRO MUNDOS QUE C1 NO PUEDE DISTINGUIR (TIEMPO HACIA LA DERECHA)</text>
+<rect x="15" y="36" width="430" height="194" rx="10" class="caja" />
+<text x="29" y="56" class="t t-s t-b" text-anchor="start">A · La petición se perdió</text>
+<rect x="35" y="102" width="34" height="24" rx="12" class="d-casa" />
+<text x="52" y="118" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="75" y1="114" x2="433" y2="114" class="ln"/>
+<rect x="35" y="172" width="34" height="24" rx="12" class="c-red" />
+<text x="52" y="188" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="75" y1="184" x2="433" y2="184" class="ln"/>
+<circle cx="115" cy="114" r="4.5" class="d-casa"/>
+<text x="115" y="104" class="t t-s t-b" text-anchor="middle">put</text>
+<circle cx="345" cy="114" r="4.5" class="c-apl"/>
+<text x="345" y="104" class="t t-s t-b" text-anchor="middle">espera agotada</text>
+<line x1="115" y1="114" x2="148" y2="152.5" class="ln s-red"/>
+<line x1="143" y1="147.5" x2="153" y2="157.5" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="143" y1="157.5" x2="153" y2="147.5" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="230" y="172" class="t t-s t-m" text-anchor="middle">la petición no llega</text>
+<text x="360" y="154" class="t t-s t-m" text-anchor="middle">c1 solo ve silencio</text>
+<rect x="455" y="36" width="430" height="194" rx="10" class="caja" />
+<text x="469" y="56" class="t t-s t-b" text-anchor="start">B · n1 estaba caído</text>
+<rect x="475" y="102" width="34" height="24" rx="12" class="d-casa" />
+<text x="492" y="118" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="515" y1="114" x2="873" y2="114" class="ln"/>
+<rect x="475" y="172" width="34" height="24" rx="12" class="c-red" />
+<text x="492" y="188" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="515" y1="184" x2="873" y2="184" class="ln"/>
+<circle cx="555" cy="114" r="4.5" class="d-casa"/>
+<text x="555" y="104" class="t t-s t-b" text-anchor="middle">put</text>
+<circle cx="785" cy="114" r="4.5" class="c-apl"/>
+<text x="785" y="104" class="t t-s t-b" text-anchor="middle">espera agotada</text>
+<line x1="555" y1="114" x2="615" y2="184" class="ln s-red" marker-end="url(#c01d3-red)"/>
+<line x1="589" y1="178" x2="601" y2="190" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="589" y1="190" x2="601" y2="178" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="670" y="172" class="t t-s t-m" text-anchor="middle">n1 se cayó antes</text>
+<text x="800" y="154" class="t t-s t-m" text-anchor="middle">c1 solo ve silencio</text>
+<rect x="15" y="240" width="430" height="194" rx="10" class="caja" />
+<text x="29" y="260" class="t t-s t-b" text-anchor="start">C · n1 aplicó el put, pero la respuesta se perdió</text>
+<rect x="35" y="306" width="34" height="24" rx="12" class="d-casa" />
+<text x="52" y="322" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="75" y1="318" x2="433" y2="318" class="ln"/>
+<rect x="35" y="376" width="34" height="24" rx="12" class="c-red" />
+<text x="52" y="392" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="75" y1="388" x2="433" y2="388" class="ln"/>
+<circle cx="115" cy="318" r="4.5" class="d-casa"/>
+<text x="115" y="308" class="t t-s t-b" text-anchor="middle">put</text>
+<circle cx="345" cy="318" r="4.5" class="c-apl"/>
+<text x="345" y="308" class="t t-s t-b" text-anchor="middle">espera agotada</text>
+<line x1="115" y1="318" x2="175" y2="388" class="ln s-red" marker-end="url(#c01d3-red)"/>
+<circle cx="175" cy="388" r="4.5" class="c-red"/>
+<text x="175" y="412" class="t t-s t-b" text-anchor="middle">aplica el put</text>
+<line x1="195" y1="388" x2="244.5" y2="349.5" class="ln s-enl"/>
+<line x1="239.5" y1="344.5" x2="249.5" y2="354.5" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="239.5" y1="354.5" x2="249.5" y2="344.5" class="ln s-warm" style="stroke-width:2.4"/>
+<rect x="455" y="240" width="430" height="194" rx="10" class="caja" />
+<text x="469" y="260" class="t t-s t-b" text-anchor="start">D · n1 estaba lento: la respuesta llega tarde</text>
+<rect x="475" y="306" width="34" height="24" rx="12" class="d-casa" />
+<text x="492" y="322" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="515" y1="318" x2="873" y2="318" class="ln"/>
+<rect x="475" y="376" width="34" height="24" rx="12" class="c-red" />
+<text x="492" y="392" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="515" y1="388" x2="873" y2="388" class="ln"/>
+<circle cx="555" cy="318" r="4.5" class="d-casa"/>
+<text x="555" y="308" class="t t-s t-b" text-anchor="middle">put</text>
+<circle cx="785" cy="318" r="4.5" class="c-apl"/>
+<text x="785" y="308" class="t t-s t-b" text-anchor="middle">espera agotada</text>
+<line x1="555" y1="318" x2="615" y2="388" class="ln s-red" marker-end="url(#c01d3-red)"/>
+<circle cx="725" cy="388" r="4.5" class="c-red"/>
+<text x="725" y="412" class="t t-s t-b" text-anchor="middle">aplica el put (tarde)</text>
+<line x1="745" y1="388" x2="863" y2="318" class="ln s-enl ln-d" marker-end="url(#c01d3-enl)"/>
+<text x="835" y="356" class="t t-s t-m" text-anchor="middle">llega tarde</text>
+<text x="450" y="462" class="t t-s t-b" text-anchor="middle">En los cuatro casos c1 solo ve que no llega nada y que su tiempo de espera vence: no puede distinguirlos.</text>
+</svg></div><figcaption><b>Cuatro mundos que <code>c1</code> no puede distinguir.</b> Cuatro paneles en diagrama espacio-tiempo (un proceso por línea, el tiempo hacia la derecha; la ✕ marca lo que se pierde). A: la petición se perdió en la red y <code>n1</code> nunca la vio. B: <code>n1</code> estaba caído y la petición llegó a una máquina muerta. C: <code>n1</code> recibió el <code>put</code>, lo aplicó y respondió, pero la respuesta se perdió. D: <code>n1</code> estaba lento: aplicó el <code>put</code> tarde y su respuesta llegó cuando <code>c1</code> ya había dado por vencido su tiempo de espera (flecha punteada). En los cuatro, <code>c1</code> solo ve que vence su espera.</figcaption></figure><div class="prose"><p>Las consecuencias son profundas. En A y B el <code>put</code> <b>no</b> se aplicó; en C y D <b>sí</b>. Si la app decide «no se guardó» y el usuario vuelve a pulsar el botón, en C y D se guarda dos veces. Si decide «se guardó» y estaba en A o B, perdió la orden. No hay forma de elegir bien con solo la información que tiene: toda la teoría del curso parte de esta <b>incertidumbre</b>, y los capítulos siguientes enseñan a diseñar con ella en lugar de ignorarla.</p><p>El tiempo de espera es la única herramienta de un sistema asíncrono para sospechar una falla, y funciona así: si pasa el plazo sin respuesta, se <i>declara</i> caído al otro. Es una <b>sospecha</b>, no una prueba. A veces el sistema operativo da más pistas: si el nodo remoto está encendido pero el programa murió, el sistema operativo contesta «conexión rechazada» (un paquete <code>RST</code>, <i>reset</i>, «reinicio», de TCP) y el cliente lo sabe al instante, o poco después; si la máquina entera se apagó o la red se cortó, no contesta nadie y solo queda el silencio. La práctica de la última sección te deja ver las dos cosas.</p><p>La elección del plazo es un compromiso con dos errores posibles. Si es <b>corto</b>, el cliente se impacienta: declara caído a un nodo sano que solo tardó un poco más (una <b>falsa alarma</b>, <i>false positive</i>), y en un sistema de verdad eso dispara reintentos, conmutaciones y elecciones innecesarias. Si es <b>largo</b>, el cliente aguanta: casi no hay falsas alarmas, pero cuando el nodo sí cayó, tarda en enterarse, y durante ese tiempo el usuario espera.</p></div><div class="lab" id="01-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un tiempo de espera ajustable: súbelo y bájalo y mira cuántas veces el cliente declara caído a un servidor que solo estaba lento</h3></div><p class="hint">Parte de 40 ms de espera y 4 % de peticiones con tropiezos: 9 de las 150 respuestas de un n1 sano (6,0 %) pasan del plazo y son falsas alarmas. Baja la espera a 25 ms y verás 71 (47,3 %): casi la mitad. Súbela a 100 ms y quedan 5 (3,3 %), y a 300 ms, 2 (1,3 %), pero el tiempo para notar la caída real (la recta azul) crece con ella. Prueba también a poner los tropiezos en 0 %: con una red tranquila, ¿qué espera mínima basta? Cambia la semilla para ver que el patrón se repite aunque los números cambien.</p><style>
+[id="01-lab-2"] .c01l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="01-lab-2"] .c01l2-fig{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="01-lab-2"] .c01l2-fig svg{display:block;width:100%;min-width:620px;height:auto;font-family:var(--f-display)}
+[id="01-lab-2"] .c01l2-fig .t{fill:var(--ink);font-size:12px}
+[id="01-lab-2"] .c01l2-fig .tb{font-weight:700}
+[id="01-lab-2"] .c01l2-fig .tm{fill:var(--muted);font-size:11px}
+[id="01-lab-2"] .c01l2-fig .eje{stroke:var(--line);stroke-width:1.4;fill:none}
+[id="01-lab-2"] .c01l2-fig .bo{fill:var(--accent)}
+[id="01-lab-2"] .c01l2-fig .ba{fill:var(--warm)}
+[id="01-lab-2"] .c01l2-fig .lim{stroke:var(--ink);stroke-width:2;stroke-dasharray:5 4}
+[id="01-lab-2"] .c01l2-fig .cur{stroke:var(--warm);stroke-width:2.4;fill:none}
+[id="01-lab-2"] .c01l2-fig .det{stroke:var(--accent);stroke-width:2.4;fill:none}
+[id="01-lab-2"] .c01l2-fig .mk{fill:var(--card);stroke:var(--ink);stroke-width:2}
+[id="01-lab-2"] .c01l2-fig .tk-ok{stroke:var(--good);stroke-width:2}
+[id="01-lab-2"] .c01l2-fig .tk-fa{stroke:var(--warm);stroke-width:2.4}
+[id="01-lab-2"] .c01l2-fig .tk-mu{stroke:var(--muted);stroke-width:2}
+[id="01-lab-2"] .c01l2-cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
+[id="01-lab-2"] .c01l2-cifras div{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--paper);font:500 .9rem var(--f-mono)}
+[id="01-lab-2"] .c01l2-cifras div b{display:block;font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+[id="01-lab-2"] .c01l2-cifras .mal{border-color:var(--warm);background:var(--warm-soft)}
+</style>
+<div class="ctls">
+  <label class="ctl">Tiempo de espera del cliente
+    <output id="c01l2-to-o">40 ms</output>
+    <input type="range" id="c01l2-to" min="10" max="500" step="5" value="40" aria-label="Tiempo de espera en milisegundos">
+  </label>
+  <label class="ctl">Peticiones que tropiezan (pausa o congestión)
+    <output id="c01l2-pc-o">4 %</output>
+    <input type="range" id="c01l2-pc" min="0" max="15" step="1" value="4" aria-label="Porcentaje de peticiones lentas">
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Control del experimento">
+  <button type="button" id="c01l2-sem">Otra semilla</button>
+  <button type="button" id="c01l2-rs">Reiniciar</button>
+</div>
+<span class="c01l2-rot">Cuánto tardó cada una de las primeras 150 respuestas de n1 (n1 estaba sano, solo a veces lento)</span>
+<div class="c01l2-fig"><svg id="c01l2-h" viewBox="0 0 780 250" role="img" aria-label="Histograma de los tiempos de respuesta de n1 con una línea vertical en el tiempo de espera; las barras a la derecha de la línea son falsas alarmas"></svg></div>
+<span class="c01l2-rot">Las 200 peticiones, en orden: verde, respondió a tiempo; rojo, falsa alarma; gris, n1 caído de verdad (desde la 151)</span>
+<div class="c01l2-fig"><svg id="c01l2-t" viewBox="0 0 780 64" role="img" aria-label="Una marca por petición: verde a tiempo, roja falsa alarma, gris cuando n1 está caído de verdad"></svg></div>
+<span class="c01l2-rot">El compromiso: falsas alarmas (rojo) frente a lo que se tarda en notar una caída real (azul), para todos los tiempos de espera</span>
+<div class="c01l2-fig"><svg id="c01l2-c" viewBox="0 0 780 230" role="img" aria-label="Curva del porcentaje de falsas alarmas y recta del tiempo de detección según el tiempo de espera, con un marcador en el valor elegido"></svg></div>
+<div class="c01l2-cifras" aria-live="off">
+  <div id="c01l2-k1"><b>Falsas alarmas</b><span></span></div>
+  <div id="c01l2-k2"><b>Peticiones sanas declaradas caídas</b><span></span></div>
+  <div id="c01l2-k3"><b>Tardanza en notar la caída real</b><span></span></div>
+</div>
+<div class="readout texto" id="c01l2-out" aria-live="polite"><span></span></div>
+<p class="hint">Cada petición tarda 20 ms de ida y vuelta más una cola corta al azar (media de 6 ms); las que «tropiezan» agregan entre 60 y 400 ms. Las primeras 150 las atiende un n1 sano; desde la 151 n1 está caído de verdad y no responde nunca. El cliente solo tiene su reloj: si pasa el tiempo de espera sin respuesta, declara caído a n1. La semilla fija el azar: con la misma semilla, los mismos resultados.</p></div><div class="prose"><p>Hay una salida mejor que un número fijo: <b>medir</b> y ajustar el plazo a lo que se observa de la red y de cada nodo. Eso son los <b>detectores de fallas</b> del <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a>. Por ahora, la idea central del capítulo:</p><blockquote><p>Desde afuera, un nodo caído y uno lento se ven igual; todo diseño distribuido parte de esa incertidumbre.</p></blockquote></div></section>
+<section><h2>Llamadas remotas: semántica de a lo sumo una vez, al menos una vez y exactamente una vez</h2><div class="prose"><p>La forma más cómoda de usar otra máquina es llamarla como si fuera una función: <code>almacen.put('puntos:2', 364)</code>. Eso es una <b>llamada a procedimiento remoto</b> (<i>remote procedure call</i>, RPC), la idea que formalizaron Andrew Birrell y Bruce Nelson en 1984: el programa llama a una función, una capa intermedia (el <i>stub</i>, o «resguardo»: la función local que representa a la remota) empaqueta los argumentos en un mensaje, lo envía, el servidor ejecuta y devuelve el resultado. Hoy viven en gRPC (un sistema de RPC de código abierto, creado en Google), en las <b>API</b> (<i>application programming interface</i>, interfaz de programación de aplicaciones) sobre <b>HTTP</b> (<i>Hypertext Transfer Protocol</i>, protocolo de transferencia de hipertexto) y en casi cualquier cliente de una base de datos. Cómo se diseñan esas interfaces, de REST (<i>representational state transfer</i>) a gRPC, es tema de <a href="https://aaramirez.github.io/backend/12-antes-de-rest.html" target="_blank" rel="noopener">Backend y APIs</a> y su capítulo sobre <a href="https://aaramirez.github.io/backend/19-otras-formas-de-api.html" target="_blank" rel="noopener">otras formas de API</a>; aquí interesa qué promete una llamada remota cuando la red falla.</p><p>Una llamada local o termina o la máquina entera cae con ella. Una remota tiene un tercer desenlace: <b>no sabes</b>. Para decidir qué hacer con esa duda hay tres políticas, que se llaman la <b>semántica de invocación</b> (<i>invocation semantics</i>):</p><ul><li><b>A lo sumo una vez</b> (<i>at-most-once</i>): el cliente envía la petición y, si no hay respuesta, <b>no reintenta</b>. La operación se aplica cero o una vez; nunca más. Si se perdió, se perdió, y el cliente solo puede informar un error. (Ojo: la literatura clásica de RPC, como Birrell y Nelson o Coulouris, llama <i>at-most-once</i> a «reintentar y filtrar duplicados» y <i>maybe</i> a «no reintentar»; aquí se sigue la convención de Kleppmann.)</li><li><b>Al menos una vez</b> (<i>at-least-once</i>): el cliente <b>reintenta</b> hasta recibir respuesta. La operación se aplica una o más veces; nunca cero, pero puede ocurrir <b>repetida</b>, porque el reintento pudo originarse en una respuesta perdida o tardía.</li><li><b>Exactamente una vez</b> (<i>exactly-once</i>): la operación se aplica una y solo una vez.</li></ul><p>La tercera es la que todos querrían y la que, en el sentido literal, <b>no se puede lograr</b> solo con mensajes que se pueden perder: el problema de los dos generales del <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a> lo demuestra. Lo que sí se puede es <b>simularla</b>: se combina un cliente que reintenta (al menos una vez) con un servidor que reconoce los duplicados y no los vuelve a ejecutar. El resultado es que el <i>efecto</i> ocurre una sola vez aunque el mensaje haya llegado dos. Por eso conviene decir «exactamente una vez <i>en efecto</i>» (<i>effectively once</i>), y desconfiar de quien promete entrega exacta sin explicar cómo.</p></div><figure class="fig fig-flujo" id="01-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:700px" role="img" aria-label="Tres semánticas de llamada remota cuando se pierde la respuesta. A lo sumo una vez: el cliente no reintenta, así que la operación se aplica cero o una vez y a veces se pierde. Al menos una vez: el cliente reintenta hasta tener respuesta, así que la operación se aplica una o más veces y puede duplicarse. Exactamente una vez, en efecto: el cliente reintenta con el mismo identificador y el servidor reconoce el duplicado, así que el efecto es una sola vez." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c01d4-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c01d4-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c01d4-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c01d4-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c01d4-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">TRES SEMÁNTICAS CUANDO SE PIERDE LA RESPUESTA</text>
+<rect x="15" y="36" width="280" height="350" rx="10" class="caja" />
+<text x="155" y="62" class="t t-s t-b" text-anchor="middle">A lo sumo una vez</text>
+<text x="155" y="78" class="t t-xs t-m" text-anchor="middle">(at-most-once)</text>
+<rect x="15" y="118" width="34" height="24" rx="12" class="d-casa" />
+<text x="32" y="134" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="55" y1="130" x2="285" y2="130" class="ln"/>
+<rect x="15" y="198" width="34" height="24" rx="12" class="c-red" />
+<text x="32" y="214" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="55" y1="210" x2="285" y2="210" class="ln"/>
+<circle cx="70" cy="130" r="4.5" class="d-casa"/>
+<line x1="70" y1="130" x2="110" y2="210" class="ln s-red" marker-end="url(#c01d4-red)"/>
+<circle cx="110" cy="210" r="4.5" class="c-red"/>
+<line x1="117" y1="210" x2="137.9" y2="166" class="ln s-enl"/>
+<line x1="132.9" y1="161" x2="142.9" y2="171" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="132.9" y1="171" x2="142.9" y2="161" class="ln s-warm" style="stroke-width:2.4"/>
+<circle cx="175" cy="130" r="4.5" class="c-apl"/>
+<text x="175" y="120" class="t t-xs t-m" text-anchor="middle">espera agotada</text>
+<text x="155" y="240" class="t t-s t-m" text-anchor="middle">c1 se rinde: no sabe si se aplicó</text>
+<text x="155" y="268" class="t t-s" text-anchor="middle">Cliente: no reintenta</text>
+<rect x="35" y="284" width="240" height="30" rx="6" class="caja" />
+<text x="155" y="303" class="t t-s t-b" text-anchor="middle">Se aplica 0 o 1 veces</text>
+<text x="155" y="340" class="t t-s t-m" text-anchor="middle">Riesgo: perder la operación</text>
+<text x="155" y="360" class="t t-xs t-m" text-anchor="middle">(un put cualquiera)</text>
+<rect x="310" y="36" width="280" height="350" rx="10" class="caja" />
+<text x="450" y="62" class="t t-s t-b" text-anchor="middle">Al menos una vez</text>
+<text x="450" y="78" class="t t-xs t-m" text-anchor="middle">(at-least-once)</text>
+<rect x="310" y="118" width="34" height="24" rx="12" class="d-casa" />
+<text x="327" y="134" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="350" y1="130" x2="580" y2="130" class="ln"/>
+<rect x="310" y="198" width="34" height="24" rx="12" class="c-red" />
+<text x="327" y="214" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="350" y1="210" x2="580" y2="210" class="ln"/>
+<circle cx="365" cy="130" r="4.5" class="d-casa"/>
+<line x1="365" y1="130" x2="405" y2="210" class="ln s-red" marker-end="url(#c01d4-red)"/>
+<circle cx="405" cy="210" r="4.5" class="c-red"/>
+<line x1="412" y1="210" x2="432.9" y2="166" class="ln s-enl"/>
+<line x1="427.9" y1="161" x2="437.9" y2="171" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="427.9" y1="171" x2="437.9" y2="161" class="ln s-warm" style="stroke-width:2.4"/>
+<circle cx="470" cy="130" r="4.5" class="c-apl"/>
+<text x="470" y="120" class="t t-xs t-m" text-anchor="middle">espera agotada</text>
+<circle cx="488" cy="130" r="4.5" class="d-casa"/>
+<line x1="488" y1="130" x2="525" y2="210" class="ln s-red" marker-end="url(#c01d4-red)"/>
+<circle cx="525" cy="210" r="4.5" class="c-red"/>
+<text x="525" y="232" class="t t-s t-b" text-anchor="middle">aplica otra vez</text>
+<line x1="532" y1="210" x2="572" y2="130" class="ln s-enl" marker-end="url(#c01d4-enl)"/>
+<text x="450" y="268" class="t t-s" text-anchor="middle">Cliente: reintenta hasta tener respuesta</text>
+<rect x="330" y="284" width="240" height="30" rx="6" class="caja" />
+<text x="450" y="303" class="t t-s t-b" text-anchor="middle">Se aplica 1 o más veces</text>
+<text x="450" y="340" class="t t-s t-m" text-anchor="middle">Riesgo: duplicar la operación</text>
+<text x="450" y="360" class="t t-xs t-m" text-anchor="middle">(sumar puntos: suma dos veces)</text>
+<rect x="605" y="36" width="280" height="350" rx="10" class="caja" />
+<text x="745" y="62" class="t t-s t-b" text-anchor="middle">Exactamente una vez, en efecto</text>
+<text x="745" y="78" class="t t-xs t-m" text-anchor="middle">(effectively exactly-once)</text>
+<rect x="605" y="118" width="34" height="24" rx="12" class="d-casa" />
+<text x="622" y="134" class="t t-s t-b" text-anchor="middle">c1</text>
+<line x1="645" y1="130" x2="875" y2="130" class="ln"/>
+<rect x="605" y="198" width="34" height="24" rx="12" class="c-red" />
+<text x="622" y="214" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="645" y1="210" x2="875" y2="210" class="ln"/>
+<circle cx="660" cy="130" r="4.5" class="d-casa"/>
+<line x1="660" y1="130" x2="700" y2="210" class="ln s-red" marker-end="url(#c01d4-red)"/>
+<circle cx="700" cy="210" r="4.5" class="c-red"/>
+<line x1="707" y1="210" x2="727.9" y2="166" class="ln s-enl"/>
+<line x1="722.9" y1="161" x2="732.9" y2="171" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="722.9" y1="171" x2="732.9" y2="161" class="ln s-warm" style="stroke-width:2.4"/>
+<circle cx="765" cy="130" r="4.5" class="c-apl"/>
+<text x="765" y="120" class="t t-xs t-m" text-anchor="middle">espera agotada</text>
+<circle cx="783" cy="130" r="4.5" class="d-casa"/>
+<line x1="783" y1="130" x2="820" y2="210" class="ln s-red" marker-end="url(#c01d4-red)"/>
+<circle cx="820" cy="210" r="5" class="caja"/>
+<text x="820" y="232" class="t t-s t-b" text-anchor="middle">ya la vi: no aplica</text>
+<line x1="827" y1="210" x2="867" y2="130" class="ln s-enl" marker-end="url(#c01d4-enl)"/>
+<text x="745" y="268" class="t t-s" text-anchor="middle">Cliente: reintenta con el mismo id</text>
+<rect x="625" y="284" width="240" height="30" rx="6" class="c-red" />
+<text x="745" y="303" class="t t-s t-b" text-anchor="middle">El efecto ocurre 1 sola vez</text>
+<text x="745" y="340" class="t t-s t-m" text-anchor="middle">Costo: recordar los identificadores</text>
+<text x="745" y="360" class="t t-xs t-m" text-anchor="middle">(sumar con identificador)</text>
+</svg></div><figcaption><b>Tres semánticas con la misma falla: la respuesta se pierde.</b> Tres columnas, cada una con <code>c1</code> y <code>n1</code> en diagrama espacio-tiempo. En todas, <code>c1</code> envía, <code>n1</code> aplica la operación y su respuesta se pierde (✕). A lo sumo una vez: <code>c1</code> se rinde y la operación se aplicó 0 o 1 veces (aquí, una, sin que <code>c1</code> lo sepa). Al menos una vez: <code>c1</code> reintenta y <code>n1</code> aplica otra vez; se aplicó una o más veces (aquí, dos). Exactamente una vez en efecto: <code>c1</code> reintenta con el mismo identificador, <code>n1</code> lo reconoce («ya la vi») y no aplica; el efecto ocurre una sola vez.</figcaption></figure><div class="prose"><div class="tbl"><table><thead><tr><th>Semántica</th><th>El cliente…</th><th>La operación se aplica…</th><th>Riesgo</th><th>Se usa cuando</th></tr></thead><tbody><tr><td>A lo sumo una vez</td><td>no reintenta</td><td>0 o 1 veces</td><td>perder la operación</td><td>perder una vez no importa (una lectura, una métrica)</td></tr><tr><td>Al menos una vez</td><td>reintenta hasta tener respuesta</td><td>1 o más veces</td><td>duplicarla</td><td>la operación es idempotente</td></tr><tr><td>Exactamente una vez, en efecto</td><td>reintenta con un identificador</td><td>1 vez en efecto</td><td>guardar identificadores</td><td>los pagos, los pedidos, los puntos</td></tr></tbody></table></div><p>En la práctica, casi todos los sistemas eligen al menos una vez y le agregan idempotencia. Las colas de mensajes funcionan igual, y es una de las confusiones más comunes con ellas: el <a href="https://aaramirez.github.io/backend/20-mensajeria.html" target="_blank" rel="noopener">capítulo de mensajería de Backend</a> explica que una cola que entrega «al menos una vez» exige consumidores que toleren duplicados, y las <a href="https://aaramirez.github.io/backend/21-patrones-de-integracion.html" target="_blank" rel="noopener">sagas</a> se apoyan en operaciones que se pueden repetir o compensar.</p></div></section>
+<section><h2>Idempotencia: la herramienta para reintentar sin miedo</h2><div class="prose"><p>Reintentar es lo único sensato cuando no se sabe qué pasó, y solo es seguro si repetir la operación no cambia el resultado. Esa propiedad tiene nombre.</p></div><div class="enunciado enunciado-definicion" id="c1-idem"><p class="enunciado-t"><b>Definición 1.3</b> <span class="nombre">(operación idempotente)</span></p><p>Una operación es <b>idempotente</b> (<i>idempotent</i>) si aplicarla una vez o <span class="math">n \geq 1</span> veces deja el sistema en el mismo estado. Si <span class="math">f</span> transforma el estado, la operación es idempotente cuando <span class="math">f(f(s)) = f(s)</span> para todo estado <span class="math">s</span>.</p></div><div class="prose"><p>El mismo <code>put</code> del almacén, que <i>fija</i> un valor, es idempotente: <code>put('puntos:2', 364)</code> repetido diez veces deja <code>puntos:2</code> en 364. En cambio «sumar 10 puntos» no lo es: repetida, suma 10 cada vez. La diferencia es qué dice la operación: un <b>valor final</b> («que quede en 364») o un <b>cambio relativo</b> («agrega 10»).</p><div class="tbl"><table><thead><tr><th>Idempotentes</th><th>No idempotentes</th></tr></thead><tbody><tr><td><code>put(clave, valor)</code>: fijar un valor</td><td><code>sumar(clave, 10)</code>: cambio relativo</td></tr><tr><td>borrar una clave</td><td>agregar un producto al final de una lista</td></tr><tr><td>marcar un pedido como «pagado»</td><td>crear un pedido nuevo (cada intento crea otro)</td></tr><tr><td>leer (<code>get</code>)</td><td>cobrar una tarjeta</td></tr></tbody></table></div><p>Cuando la operación de verdad es relativa, hay dos caminos. El primero es <b>reformularla</b> como valor final: en vez de «suma 10», «déjalo en 364» (que exige haber leído el valor, y por eso necesita cuidado con la concurrencia, tema del <a href="07-modelos-de-consistencia.html">capítulo 7</a>). El segundo es la <b>clave de idempotencia</b> (<i>idempotency key</i>): el cliente genera un identificador único para cada operación <i>lógica</i> (el mismo en todos sus reintentos) y el servidor guarda, para cada identificador que ya procesó, la respuesta que dio. Si llega un duplicado, devuelve la respuesta guardada sin volver a ejecutar.</p></div><figure class="fig fig-flujo" id="01-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:700px" role="img" aria-label="Reintento con clave de idempotencia. La caja de Mirador manda sumar 10 puntos a Simón con el identificador a7f3. El nodo n1 no lo ha visto, aplica la suma (354 pasa a 364), anota a7f3 con su respuesta y responde, pero la respuesta se pierde. La caja agota su tiempo de espera y reintenta con el mismo identificador. n1 reconoce a7f3, no vuelve a sumar y devuelve la respuesta guardada: puntos:2 queda en 364, con una sola suma." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c01d5-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c01d5-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c01d5-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c01d5-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c01d5-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">REINTENTO CON CLAVE DE IDEMPOTENCIA (LA CAJA DE MIRADOR SUMA 10 PUNTOS A SIMÓN)</text>
+<rect x="30" y="98" width="34" height="24" rx="12" class="d-casa" />
+<text x="47" y="114" class="t t-s t-b" text-anchor="middle">c2</text>
+<line x1="70" y1="110" x2="880" y2="110" class="ln"/>
+<rect x="30" y="218" width="34" height="24" rx="12" class="c-red" />
+<text x="47" y="234" class="t t-s t-b" text-anchor="middle">n1</text>
+<line x1="70" y1="230" x2="880" y2="230" class="ln"/>
+<rect x="30" y="326" width="40" height="28" rx="6" class="caja" />
+<text x="50" y="344" class="t t-xs t-b" text-anchor="middle">vistos</text>
+<line x1="70" y1="340" x2="880" y2="340" class="ln ln-d"/>
+<circle cx="120" cy="110" r="4.5" class="d-casa"/>
+<line x1="120" y1="110" x2="200" y2="230" class="ln s-red" marker-end="url(#c01d5-red)"/>
+<text x="130" y="96" class="t t-s t-b" text-anchor="start">sumar(puntos:2, +10, id = a7f3)</text>
+<circle cx="200" cy="230" r="4.5" class="c-red"/>
+<text x="224" y="256" class="t t-s t-b" text-anchor="start">¿vi a7f3? no → aplica: 354 → 364</text>
+<line x1="200" y1="230" x2="215" y2="336" class="ln " marker-end="url(#c01d5-m)"/>
+<circle cx="215" cy="340" r="4.5" class="c-tra"/>
+<text x="225" y="362" class="t t-s" text-anchor="start">guarda a7f3 → «ok, 364»</text>
+<line x1="210" y1="226" x2="300" y2="168" class="ln s-enl"/>
+<line x1="295" y1="163" x2="305" y2="173" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="295" y1="173" x2="305" y2="163" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="322" y="196" class="t t-s t-m" text-anchor="start">respuesta «ok, 364»</text>
+<circle cx="430" cy="110" r="4.5" class="c-apl"/>
+<text x="430" y="96" class="t t-s t-b" text-anchor="middle">espera agotada</text>
+<circle cx="520" cy="110" r="4.5" class="d-casa"/>
+<text x="526" y="82" class="t t-s t-b" text-anchor="start">reintenta con el MISMO id = a7f3</text>
+<line x1="520" y1="110" x2="600" y2="230" class="ln s-red" marker-end="url(#c01d5-red)"/>
+<circle cx="600" cy="230" r="5" class="caja"/>
+<text x="614" y="256" class="t t-s t-b" text-anchor="start">¿vi a7f3? sí → NO aplica</text>
+<line x1="600" y1="326" x2="600" y2="236" class="ln " marker-end="url(#c01d5-m)"/>
+<text x="614" y="304" class="t t-s" text-anchor="start">lee «ok, 364»</text>
+<line x1="606" y1="230" x2="790" y2="110" class="ln s-enl" marker-end="url(#c01d5-enl)"/>
+<text x="724" y="204" class="t t-s t-m" text-anchor="middle">responde «ok, 364»</text>
+<circle cx="790" cy="110" r="4.5" class="d-casa"/>
+<text x="800" y="96" class="t t-s t-b" text-anchor="start">puntos:2 = 364</text>
+<rect x="120" y="380" width="660" height="40" rx="8" class="c-red" />
+<text x="450" y="405" class="t t-s t-b" text-anchor="middle">Dos peticiones llegaron, una sola suma ocurrió: 354 + 10 = 364, no 374.</text>
+</svg></div><figcaption><b>Reintento con clave de idempotencia.</b> La caja de Mirador (<code>c2</code>) manda «sumar 10 a <code>puntos:2</code>» con el identificador <code>a7f3</code>. <code>n1</code> (que lleva una tabla de identificadores vistos) no lo conoce: suma (354 → 364), anota «a7f3 → ok, 364» y responde, pero la respuesta se pierde (✕). <code>c2</code> agota su espera y reintenta con el <b>mismo</b> identificador. <code>n1</code> consulta la tabla, encuentra a7f3, <b>no suma</b> y devuelve la respuesta guardada. Resultado: dos peticiones llegaron y <code>puntos:2</code> quedó en 364, no en 374.</figcaption></figure><div class="prose"><p>Para que funcione bien hay que cuidar varios detalles, que son la diferencia entre la idea y un sistema en producción:</p><ul><li><b>Un identificador por operación lógica, no por intento.</b> Lo genera el cliente una vez (un <b>UUID</b>, <i>universally unique identifier</i>, identificador único universal) y lo repite en cada reintento. Si cada intento llevara el suyo, el servidor no podría reconocer el duplicado.</li><li><b>Guardar el resultado, no solo el identificador.</b> El reintento debe recibir la misma respuesta que habría recibido el original.</li><li><b>El registro y el efecto, de forma atómica.</b> Si el servidor aplica la suma y se cae antes de anotar el identificador, el reintento la aplicaría otra vez. Por eso la tabla de identificadores vive en el mismo almacén y se actualiza en la <b>misma transacción</b> (el tema de las transacciones distribuidas llega en el capítulo 11).</li><li><b>Peticiones simultáneas con el mismo identificador.</b> Si el original y el reintento llegan casi juntos, solo uno debe ganar el derecho de ejecutar; el otro espera o recibe «en curso».</li><li><b>Un plazo de retención.</b> No se puede guardar todo para siempre. La documentación pública de la API de pagos de Stripe, por ejemplo, guarda el código y el cuerpo de la primera petición con cada clave de hasta 255 caracteres, y permite eliminar las claves de más de 24 horas. Un reintento posterior al plazo se trata como nueva: el cliente debe reintentar en una ventana más corta que la retención.</li></ul><p>El reintento mismo también se diseña. Si mil clientes pierden la conexión a la vez y todos reintentan al mismo instante cada segundo, el servidor que se recupera recibe un golpe sincronizado y vuelve a caer. La receta habitual es la <b>espera exponencial con variación aleatoria</b> (<i>exponential backoff with jitter</i>): antes del intento <span class="math">k</span>, esperar un tiempo al azar entre 0 y <span class="math">\min(\text{tope},\ \text{base} \cdot 2^{k})</span>. Los <b>disyuntores</b> (<i>circuit breakers</i>) y el resto de esas técnicas están en <a href="https://aaramirez.github.io/backend/22-resiliencia.html" target="_blank" rel="noopener">Backend y APIs: resiliencia</a>, y la <a href="https://aaramirez.github.io/backend/16-idempotencia.html" target="_blank" rel="noopener">idempotencia en las APIs</a> tiene su capítulo propio; aquí importa que sin idempotencia ningún reintento es seguro.</p><p>Ahora experimenta con el cliente y el servidor, una red que pierde o retrasa mensajes y las tres operaciones:</p></div><div class="lab" id="01-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un cliente y un servidor con una red que pierde y retrasa mensajes: reintenta un <code>put</code> y mira cuándo se aplica dos veces</h3></div><p class="hint">Con la configuración de partida (se pierde la primera respuesta, «sumar 10» y reintento), avanza con «Paso»: n1 suma 354 → 364, la respuesta se pierde, c2 reintenta a los 40 ms y n1 suma otra vez, 374. Cambia la operación a «put(puntos:2, 364)»: el reintento se aplica dos veces y no pasa nada, porque fijar el valor es idempotente. Cambia a «sumar con identificador a7f3»: llegan dos peticiones y se suma una vez. Luego pasa la política a «A lo sumo una vez» y mira un error de c2 con la operación ya aplicada. Prueba «La primera respuesta llega tarde» y el modo «Al azar» con «Otra semilla».</p><style>
+[id="01-lab-1"] .c01l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="01-lab-1"] .c01l1-fig{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+[id="01-lab-1"] .c01l1-fig svg{display:block;width:100%;min-width:620px;height:auto;font-family:var(--f-display)}
+[id="01-lab-1"] .c01l1-fig .t{fill:var(--ink);font-size:12px}
+[id="01-lab-1"] .c01l1-fig .tb{font-weight:700}
+[id="01-lab-1"] .c01l1-fig .tm{fill:var(--muted);font-size:11px}
+[id="01-lab-1"] .c01l1-fig .eje{stroke:var(--line);stroke-width:1.4}
+[id="01-lab-1"] .c01l1-fig .req{stroke:var(--accent);stroke-width:2;fill:none}
+[id="01-lab-1"] .c01l1-fig .res{stroke:var(--good);stroke-width:2;fill:none}
+[id="01-lab-1"] .c01l1-fig .vuelo{stroke-dasharray:4 4}
+[id="01-lab-1"] .c01l1-fig .perd{stroke:var(--warm);stroke-width:2.6;fill:none}
+[id="01-lab-1"] .c01l1-fig .pto{fill:var(--accent)}
+[id="01-lab-1"] .c01l1-fig .pto.w{fill:var(--warm)}
+[id="01-lab-1"] .c01l1-fig .pto.v{fill:var(--card);stroke:var(--ink);stroke-width:1.6}
+[id="01-lab-1"] .c01l1-fig .nom{fill:var(--accent-soft);stroke:var(--accent)}
+[id="01-lab-1"] .c01l1-est{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
+[id="01-lab-1"] .c01l1-est div{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--paper);font:500 .84rem var(--f-mono)}
+[id="01-lab-1"] .c01l1-est div b{display:block;font:700 .68rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+[id="01-lab-1"] .c01l1-est .mal{border-color:var(--warm);background:var(--warm-soft)}
+[id="01-lab-1"] .c01l1-reg{list-style:none;margin:0;padding:0;display:grid;gap:3px;font:500 .82rem var(--f-display);max-height:210px;overflow:auto}
+[id="01-lab-1"] .c01l1-reg li{padding:3px 8px;border-radius:6px;background:var(--paper)}
+[id="01-lab-1"] .c01l1-reg li b{font:700 .74rem var(--f-mono);color:var(--muted);margin-right:6px}
+[id="01-lab-1"] .c01l1-reg li.ult{background:var(--accent-soft)}
+</style>
+<div class="opciones">
+  <label>Qué le pasa a la red
+    <select id="c01l1-red">
+      <option value="ok">Nada: la red se porta bien</option>
+      <option value="p1">Se pierde la primera petición</option>
+      <option value="r1" selected>Se pierde la primera respuesta</option>
+      <option value="tarde">La primera respuesta llega tarde (60 ms de más)</option>
+      <option value="azar">Al azar: cada mensaje se pierde con 30 % (semilla)</option>
+    </select>
+  </label>
+  <label>Qué manda la caja de Mirador (c2)
+    <select id="c01l1-op">
+      <option value="put">put(puntos:2, 364): fija el valor (absoluta)</option>
+      <option value="sumar" selected>sumar 10 puntos a puntos:2 (relativa)</option>
+      <option value="sumarid">sumar 10 puntos con identificador a7f3</option>
+    </select>
+  </label>
+  <label>Política del cliente
+    <select id="c01l1-pol">
+      <option value="uno">A lo sumo una vez: no reintenta</option>
+      <option value="mas" selected>Al menos una vez: reintenta (hasta 3 intentos)</option>
+    </select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Control de la simulación">
+  <button type="button" class="primary" id="c01l1-paso">Paso</button>
+  <button type="button" id="c01l1-todo">Hasta el final</button>
+  <button type="button" id="c01l1-rs">Reiniciar</button>
+  <button type="button" id="c01l1-sem" hidden>Otra semilla</button>
+</div>
+<span class="c01l1-rot">Diagrama espacio-tiempo: c2 y n1, el tiempo hacia la derecha (un mensaje tarda 10 ms; espera de 40 ms)</span>
+<div class="c01l1-fig"><svg id="c01l1-svg" viewBox="0 0 780 232" role="img" aria-label="Diagrama espacio-tiempo de la caja c2 y el nodo n1 con los mensajes del experimento"></svg></div>
+<div class="c01l1-est" aria-live="off">
+  <div id="c01l1-e1"><b>puntos:2 en n1</b><span></span></div>
+  <div id="c01l1-e2"><b>Veces que se aplicó</b><span></span></div>
+  <div id="c01l1-e3"><b>Identificadores vistos por n1</b><span></span></div>
+  <div id="c01l1-e4"><b>Lo que cree c2</b><span></span></div>
+</div>
+<span class="c01l1-rot">Qué pasó, paso a paso</span>
+<ul class="c01l1-reg" id="c01l1-reg" aria-label="Registro de eventos"></ul>
+<div class="readout texto" id="c01l1-out" aria-live="polite"><span>Pulsa «Paso». Con la configuración de partida, n1 recibe la suma, responde, la respuesta se pierde y c2 reintenta: mira cuántas veces se aplica.</span></div>
+<p class="hint">Valores de partida del almacén: <code>puntos:2</code> = 354 (Simón Ríos). La caja de Mirador quiere dejarlo en 364. La suma representa al servicio de puntos que va delante del almacén, que lee y escribe; el almacén del curso solo tiene <code>get</code> y <code>put</code>. El primer mensaje que se pierde o se retrasa depende de la opción elegida; con «Al azar» cada mensaje se pierde con 30 % y la semilla fija el resultado.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Reproduce la respuesta perdida y comprueba que el identificador evita la doble suma</h3></div><p>Vas a correr, en tu propio computador, un servidor y un cliente reales sobre <code>localhost</code>, con un programa de Python que usa solo la biblioteca estándar (<code>asyncio</code>). El servidor de juguete «pierde» a propósito la respuesta de la primera petición: la procesa, pero no contesta. Prepara una carpeta de práctica con un entorno virtual (en Windows, si PowerShell no deja activar el script, abre el terminal con <code>powershell -ExecutionPolicy Bypass</code>):</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>New-Item -ItemType Directory -Force $HOME\distribuidos | Out-Null</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Set-Location $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>mkdir -p ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda este programa como <code>reintento.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">import sys</span>
+<span class="ln"></span>
+<span class="ln">modo = sys.argv[1] if len(sys.argv) &gt; 1 else 'sin-id'</span>
+<span class="ln">puntos = {'puntos:2': 354}</span>
+<span class="ln">vistos = {}</span>
+<span class="ln">recibidas = 0</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def servidor(reader, writer):</span>
+<span class="ln">    global recibidas</span>
+<span class="ln">    id_, clave, n = (await reader.readline()).decode().split()</span>
+<span class="ln">    recibidas += 1</span>
+<span class="ln">    if modo == 'con-id' and id_ in vistos:</span>
+<span class="ln">        respuesta = vistos[id_]</span>
+<span class="ln">        print(f'  n1: petición {recibidas}, ya vi {id_}: NO sumo, devuelvo "{respuesta}"')</span>
+<span class="ln">    else:</span>
+<span class="ln">        puntos[clave] += int(n)</span>
+<span class="ln">        respuesta = f'ok {puntos[clave]}'</span>
+<span class="ln">        vistos[id_] = respuesta</span>
+<span class="ln">        print(f'  n1: petición {recibidas}, sumo {n}: {clave} = {puntos[clave]}')</span>
+<span class="ln">    if recibidas == 1:</span>
+<span class="ln">        print('  n1: (la respuesta de la primera petición se pierde)')</span>
+<span class="ln">        await asyncio.sleep(2)  # no contesta: el cliente solo ve silencio</span>
+<span class="ln">    else:</span>
+<span class="ln">        writer.write((respuesta + '\n').encode())</span>
+<span class="ln">        await writer.drain()</span>
+<span class="ln">    writer.close()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def cliente():</span>
+<span class="ln">    for intento in range(1, 4):</span>
+<span class="ln">        print(f'c2: intento {intento}')</span>
+<span class="ln">        lector, escritor = await asyncio.open_connection('127.0.0.1', 9101)</span>
+<span class="ln">        escritor.write(b'a7f3 puntos:2 10\n')</span>
+<span class="ln">        await escritor.drain()</span>
+<span class="ln">        try:</span>
+<span class="ln">            resp = await asyncio.wait_for(lector.readline(), timeout=0.5)</span>
+<span class="ln">        except asyncio.TimeoutError:</span>
+<span class="ln">            print('c2: espera agotada (0,5 s), reintenta')</span>
+<span class="ln">            escritor.close()</span>
+<span class="ln">            continue</span>
+<span class="ln">        print('c2: respuesta', resp.decode().strip())</span>
+<span class="ln">        return</span>
+<span class="ln">    print('c2: se rinde')</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def main():</span>
+<span class="ln">    srv = await asyncio.start_server(servidor, '127.0.0.1', 9101)</span>
+<span class="ln">    await cliente()</span>
+<span class="ln">    srv.close()</span>
+<span class="ln">    print('puntos:2 al final =', puntos['puntos:2'], '(esperado: 364)')</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">asyncio.run(main())</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 55 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Con el entorno activo, <code>python</code> funciona igual en todos los sistemas:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python reintento.py sin-id</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python reintento.py con-id</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> en <code>sin-id</code>, la primera petición suma 10 (354 pasa a 364), su respuesta no llega, el cliente espera 0,5 s, reintenta y el servidor suma otra vez (374): el reintento arregló la pérdida y creó un duplicado, y el programa termina con 374 en lugar de 364. En <code>con-id</code>, la segunda petición lleva el mismo identificador <code>a7f3</code>: el servidor lo reconoce, <b>no suma</b> y devuelve la respuesta que tenía guardada, <code>ok 364</code>, y el programa termina con el valor correcto. Después cambia en <code>reintento.py</code> el <code>range(1, 4)</code> por <code>range(1, 2)</code>, para que el cliente no reintente (a lo sumo una vez), y corre otra vez <code>sin-id</code>: el cliente avisa que se rinde, pero el servidor sí había sumado, así que el programa termina con 364. Con reintento se duplica; sin reintento, el cliente no sabe qué pasó.</p></div></section>
+<section><h2>El almacén clave-valor, versión 1: un nodo, <code>get</code> y <code>put</code>, y lo que pasa si se cae</h2><div class="prose"><p>Con estas piezas ya se puede describir el objeto que recorre el curso: <b>el almacén</b> (<i>key-value store</i>), el almacén clave-valor donde la app de Café Ejemplo guarda sus datos. Su interfaz es la más simple posible:</p><ul><li><code>get(clave)</code> devuelve el valor guardado en esa clave;</li><li><code>put(clave, valor)</code> guarda un valor en esa clave, reemplazando el anterior.</li></ul><p>Las claves son siempre las mismas en todo el curso, tomadas de la base de la cafetería:</p><div class="tbl"><table><thead><tr><th>Clave</th><th>Valor inicial</th><th>Qué es</th></tr></thead><tbody><tr><td><code>carrito:15</code></td><td><code>{3: 1}</code></td><td>el carrito de la app de la cliente 15: un Capuchino (producto 3)</td></tr><tr><td><code>puntos:2</code></td><td><code>354</code></td><td>los puntos de fidelidad de Simón Ríos (cliente 2)</td></tr><tr><td><code>puntos:15</code></td><td><code>259</code></td><td>los puntos de Cecilia Salazar (cliente 15)</td></tr><tr><td><code>stock:3:14</code></td><td><code>1</code></td><td>las existencias del Pastel de zanahoria en Mirador: el último pastel</td></tr></tbody></table></div><p>La <b>versión 1</b> es un solo nodo, <code>n1</code>, en el centro de datos de Nube Ejemplo, y tres clientes: <code>c1</code> (la app de un teléfono), <code>c2</code> (la caja de Mirador) y <code>c3</code> (el panel del gerente).</p></div><figure class="fig fig-arquitectura" id="01-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 360" style="min-width:700px" role="img" aria-label="El almacén clave-valor, versión 1. Tres clientes (la app c1, la caja de Mirador c2 y el panel del gerente c3) hablan con un único nodo n1 en Nube Ejemplo mediante get y put. n1 guarda las claves carrito:15 con el valor 3 igual a 1, puntos:2 con 354, puntos:15 con 259 y stock:3:14 con 1. A la derecha, qué pasa si n1 se cae: todos los clientes se quedan sin datos, y si su disco se pierde, también los datos." xmlns="http://www.w3.org/2000/svg"><defs><marker id="c01d6-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c01d6-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c01d6-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c01d6-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c01d6-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">EL ALMACÉN, VERSIÓN 1: UN NODO</text>
+<rect x="300" y="36" width="330" height="300" rx="10" class="d-sis" />
+<text x="465" y="58" class="t t-xs t-b" text-anchor="middle">Nube Ejemplo (AS64501)</text>
+<rect x="330" y="74" width="270" height="240" rx="10" class="c-red" />
+<text x="465" y="98" class="t t-b" text-anchor="middle">n1: el almacén</text>
+<rect x="350" y="116" width="230" height="30" rx="6" class="caja" />
+<text x="362" y="136" class="t t-s t-b t-mono" text-anchor="start">carrito:15</text>
+<text x="568" y="136" class="t t-s t-mono" text-anchor="end">{3: 1}</text>
+<rect x="350" y="156" width="230" height="30" rx="6" class="caja" />
+<text x="362" y="176" class="t t-s t-b t-mono" text-anchor="start">puntos:2</text>
+<text x="568" y="176" class="t t-s t-mono" text-anchor="end">354</text>
+<rect x="350" y="196" width="230" height="30" rx="6" class="caja" />
+<text x="362" y="216" class="t t-s t-b t-mono" text-anchor="start">puntos:15</text>
+<text x="568" y="216" class="t t-s t-mono" text-anchor="end">259</text>
+<rect x="350" y="236" width="230" height="30" rx="6" class="caja" />
+<text x="362" y="256" class="t t-s t-b t-mono" text-anchor="start">stock:3:14</text>
+<text x="568" y="256" class="t t-s t-mono" text-anchor="end">1</text>
+<text x="465" y="292" class="t t-s t-m t-mono" text-anchor="middle">get(clave) · put(clave, valor)</text>
+<text x="465" y="308" class="t t-s t-m" text-anchor="middle">todo en un solo lugar</text>
+<rect x="20" y="70" width="190" height="52" rx="8" class="d-casa" />
+<text x="36" y="92" class="t t-s t-b" text-anchor="start">c1</text>
+<text x="36" y="110" class="t t-s" text-anchor="start">la app de un teléfono</text>
+<line x1="210" y1="96" x2="330" y2="205" class="ln s-red" marker-end="url(#c01d6-red)"/>
+<rect x="20" y="168" width="190" height="52" rx="8" class="d-casa" />
+<text x="36" y="190" class="t t-s t-b" text-anchor="start">c2</text>
+<text x="36" y="208" class="t t-s" text-anchor="start">la caja de Mirador</text>
+<line x1="210" y1="194" x2="330" y2="205" class="ln s-red" marker-end="url(#c01d6-red)"/>
+<rect x="20" y="266" width="190" height="52" rx="8" class="d-casa" />
+<text x="36" y="288" class="t t-s t-b" text-anchor="start">c3</text>
+<text x="36" y="306" class="t t-s" text-anchor="start">el panel del gerente</text>
+<line x1="210" y1="292" x2="330" y2="205" class="ln s-red" marker-end="url(#c01d6-red)"/>
+<text x="20" y="52" class="t t-xs t-m" text-anchor="start">RTT 20 ms desde la casa</text>
+<rect x="660" y="74" width="225" height="240" rx="10" class="caja" />
+<text x="772" y="98" class="t t-b" text-anchor="middle">Si n1 se cae</text>
+<line x1="762" y1="124" x2="782" y2="144" class="ln s-warm" style="stroke-width:2.4"/>
+<line x1="762" y1="144" x2="782" y2="124" class="ln s-warm" style="stroke-width:2.4"/>
+<text x="672" y="170" class="t t-s" text-anchor="start">la app, la caja y el panel</text>
+<text x="672" y="190" class="t t-s" text-anchor="start">se quedan sin datos: no hay</text>
+<text x="672" y="210" class="t t-s" text-anchor="start">otro nodo al que preguntar;</text>
+<text x="672" y="230" class="t t-s" text-anchor="start"></text>
+<text x="672" y="250" class="t t-s" text-anchor="start">si su disco se pierde,</text>
+<text x="672" y="270" class="t t-s" text-anchor="start">se pierden también los datos.</text>
+</svg></div><figcaption><b>El almacén, versión 1.</b> A la izquierda, tres clientes (la app <code>c1</code>, la caja de Mirador <code>c2</code> y el panel del gerente <code>c3</code>) que hablan, con 20 ms de ida y vuelta, con un único nodo <code>n1</code> dentro de Nube Ejemplo. <code>n1</code> guarda las cuatro claves del curso: <code>carrito:15</code> con <code>{3: 1}</code>, <code>puntos:2</code> con 354, <code>puntos:15</code> con 259 y <code>stock:3:14</code> con 1. A la derecha, qué pasa si <code>n1</code> se cae: los tres clientes se quedan sin datos, y si el disco de <code>n1</code> se pierde, se pierden también los datos.</figcaption></figure><div class="prose"><p>Esta versión tiene una virtud y un defecto. La virtud: como hay <b>una sola copia</b> de cada dato, no hay discrepancias posibles. Si <code>c1</code> escribe <code>puntos:2</code> y <code>c3</code> lo lee un instante después, <code>c3</code> ve lo escrito. No existe «la réplica atrasada». El defecto es el que abre el capítulo: <code>n1</code> es un <b>punto único de falla</b>. Si el proceso se cae, o la máquina, o el enlace, los tres clientes se quedan sin almacén. Si el disco muere, los datos mueren con él. Para reiniciarse en buen estado el servidor puede apoyarse en el <b>diario de escritura anticipada</b> (<i>write-ahead log</i>, WAL) y la recuperación que explica <a href="https://aaramirez.github.io/bases-de-datos/11-transacciones-y-recuperacion.html" target="_blank" rel="noopener">Bases de datos</a>: lo confirmado vuelve a estar tras un reinicio. Pero ese reinicio toma tiempo, y durante él nadie lee ni escribe.</p><p>¿Y los reintentos? Aquí vuelven todas las incertidumbres del capítulo: un cliente que no recibe respuesta de <code>n1</code> no sabe si fue la petición, el nodo o la respuesta. La práctica siguiente lo muestra en vivo, con un almacén de juguete (en memoria, un nodo, <code>get</code> y <code>put</code>) y un cliente con tiempo de espera.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Levanta el almacén de juguete, mátalo y míralo lento: «caído» y «lento» se ven distinto, pero ninguno es una prueba</h3></div><p>Necesitas la carpeta <code>distribuidos</code> con su entorno activo (el primer bloque de la práctica anterior). Guarda el servidor como <code>almacen_v1.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">import sys</span>
+<span class="ln"></span>
+<span class="ln"># El almacén, versión 1: un solo nodo, en memoria, con get y put.</span>
+<span class="ln">datos = {'carrito:15': '{3: 1}', 'puntos:2': '354', 'puntos:15': '259', 'stock:3:14': '1'}</span>
+<span class="ln">lento = float(sys.argv[sys.argv.index('--lento') + 1]) if '--lento' in sys.argv else 0.0</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def atender(lector, escritor):</span>
+<span class="ln">    partes = (await lector.readline()).decode().split()</span>
+<span class="ln">    if partes[0] == 'put':</span>
+<span class="ln">        datos[partes[1]] = ' '.join(partes[2:])</span>
+<span class="ln">        respuesta = 'ok'</span>
+<span class="ln">    else:</span>
+<span class="ln">        respuesta = datos.get(partes[1], '(no existe)')</span>
+<span class="ln">    print('n1:', ' '.join(partes), '-&gt;', respuesta, flush=True)</span>
+<span class="ln">    if lento:</span>
+<span class="ln">        await asyncio.sleep(lento)  # la operación ya se aplicó; solo la respuesta tarda</span>
+<span class="ln">    escritor.write((respuesta + '\n').encode())</span>
+<span class="ln">    await escritor.drain()</span>
+<span class="ln">    escritor.close()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def main():</span>
+<span class="ln">    servidor = await asyncio.start_server(atender, '127.0.0.1', 9100)</span>
+<span class="ln">    print('n1 escuchando en 127.0.0.1:9100', '(respuestas lentas: %s s)' % lento if lento else '', flush=True)</span>
+<span class="ln">    async with servidor:</span>
+<span class="ln">        await servidor.serve_forever()</span>
+<span class="ln"></span>
+<span class="ln">try:</span>
+<span class="ln">    asyncio.run(main())</span>
+<span class="ln">except KeyboardInterrupt:</span>
+<span class="ln">    print('n1 se detiene')</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 33 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y el cliente como <code>cliente.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">import sys</span>
+<span class="ln"></span>
+<span class="ln">args = sys.argv[1:]</span>
+<span class="ln">espera = float(args[args.index('--espera') + 1]) if '--espera' in args else 5.0</span>
+<span class="ln">if '--espera' in args:</span>
+<span class="ln">    i = args.index('--espera')</span>
+<span class="ln">    del args[i:i + 2]</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">async def pedir():</span>
+<span class="ln">    lector, escritor = await asyncio.open_connection('127.0.0.1', 9100)</span>
+<span class="ln">    escritor.write((' '.join(args) + '\n').encode())</span>
+<span class="ln">    await escritor.drain()</span>
+<span class="ln">    return (await lector.readline()).decode().strip()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">try:</span>
+<span class="ln">    print('respuesta:', asyncio.run(asyncio.wait_for(pedir(), timeout=espera)))</span>
+<span class="ln">except ConnectionRefusedError:</span>
+<span class="ln">    print('conexión rechazada: nadie escucha en el puerto (el proceso murió, pero la máquina contesta)')</span>
+<span class="ln">except (asyncio.TimeoutError, TimeoutError):</span>
+<span class="ln">    print(f'espera agotada ({espera} s): no sé si n1 está caído, lento o si la petición se perdió')</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 23 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Abre <b>dos terminales</b> en la carpeta <code>distribuidos</code>, con el entorno activo en cada una (el segundo bloque de la práctica anterior). En la <b>terminal 1</b>, deja corriendo el almacén:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python almacen_v1.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la <b>terminal 2</b>, lee, escribe y lee de nuevo:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python cliente.py get puntos:2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python cliente.py put puntos:2 364</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python cliente.py get puntos:2</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Ahora, en la terminal 1, mata el almacén con Ctrl+C (es tu propio proceso) y, en la terminal 2, pregunta otra vez:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python cliente.py get puntos:2</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Vuelve a levantar el almacén, esta vez con respuestas que tardan 3 s (la operación se aplica enseguida y solo la respuesta se retrasa). En la <b>terminal 1</b> (este comando se queda corriendo):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python almacen_v1.py --lento 3</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Y en la <b>terminal 2</b> lee primero (tarda 3 s), escribe con un plazo de 1 s y vuelve a leer:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python cliente.py get puntos:2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python cliente.py put puntos:2 400 --espera 1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python cliente.py get puntos:2 --espera 6</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> los tres primeros comandos del cliente responden <code>354</code>, <code>ok</code> y <code>364</code>. Tras matar el almacén, el cuarto muestra «conexión rechazada»: el sistema operativo avisa que nadie escucha, al instante en Linux y macOS y tras unos 3 s en Windows. Con el almacén lento, el <code>put</code> con plazo de 1 s da «espera agotada»: el cliente no sabe si <code>n1</code> está caído, lento o si perdió la petición. Pero en la terminal 1 aparece la línea <code>put puntos:2 400 -&gt; ok</code>: <b>el <code>put</code> sí se aplicó</b>, y el último <code>get</code> (con plazo de 6 s) devuelve 400. Observa también que, como el almacén vive en memoria, el <code>get</code> que hiciste justo después de reiniciarlo, antes del <code>put</code>, devolvió <code>354</code> (tras 3 s): lo que se escribió antes de matarlo se perdió. Ahí está la versión 1 completa: un nodo que si cae pierde el servicio y, sin disco, los datos.</p></div><div class="prose"><p>Este es el punto de partida. Cada versión que sigue arregla un defecto de la anterior y estrena uno nuevo: tres réplicas con <b>quórum</b> (la mayoría que debe aprobar cada operación) en el capítulo 5, cinco nodos en un anillo en el 6, un grupo <b>Raft</b> (consenso con un líder elegido) en el 9 y dos particiones con transacciones en el 11. Antes hay que fijar con precisión qué puede fallar y qué se sabe del tiempo: es el siguiente capítulo.</p></div><div class="ml"><b>En la práctica</b><p>Las API de pagos son el ejemplo más conocido de idempotencia a escala: quien cobra una tarjeta no puede ni perder el cobro ni duplicarlo. Piden que el cliente mande una cabecera <code>Idempotency-Key</code> con un identificador generado por él y guardan la respuesta del primer intento; un reintento recibe la misma respuesta sin cobrar de nuevo. Los clientes bien hechos generan la clave <b>antes</b> del primer intento y la guardan junto con la operación pendiente.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Un <b>sistema distribuido</b> es un conjunto de máquinas independientes que solo se hablan por mensajes y que, para quien las usa, parecen una. Se construye para <b>tolerar fallas</b>, <b>crecer</b> y <b>acercarse al usuario</b>, y se paga con un hecho incómodo: la red pierde, retrasa, duplica y desordena mensajes (las <b>falacias</b> de Deutsch: ni la red es confiable ni la latencia es cero). Por eso aparece la <b>falla parcial</b>: una parte funciona y otra no, y desde afuera <b>un nodo caído y uno lento se ven igual</b>; lo único que se tiene es un tiempo de espera, y cualquier valor se equivoca de vez en cuando. Una llamada remota no puede prometer <b>exactamente una vez</b>: se elige entre <b>a lo sumo una</b> (se puede perder) y <b>al menos una</b> (se puede duplicar), y se logra el efecto de «exactamente una» con reintentos más <b>idempotencia</b>: operaciones que dan el mismo resultado si se repiten, o una <b>clave de idempotencia</b> que deja al servidor reconocer los duplicados. El almacén del curso empieza en su versión 1, un solo nodo con <code>get</code> y <code>put</code>: sin copias no hay desacuerdos, y sin copias, si el nodo cae, no hay servicio.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>Dos servidores con disponibilidad de 99,9 % cada uno y fallas independientes, ¿qué disponibilidad da el par y cuánto tiempo caído al año?</summary><p><span class="math">1 - 0{,}001^2 = 99{,}9999\ \%</span>, que son unos 31,5 segundos al año. Con una sola copia serían 8,76 horas.</p></details><details><summary>¿Por qué la cuenta <span class="math">1-(1-a)^n</span> suele ser demasiado optimista?</summary><p>Porque supone fallas independientes, y en la práctica las copias comparten bastidor, fuente de poder, red, programa y configuración, así que a veces fallan a la vez.</p></details><details><summary>Un programa pide 100 datos uno por uno, cada uno en su propio viaje. ¿Cuánto tarda con 0,5 ms de ida y vuelta y cuánto con 20 ms?</summary><p><span class="math">100 \times 0{,}5 = 50</span> ms y <span class="math">100 \times 20 = 2.000</span> ms, dos segundos: por eso se agrupan las peticiones y se acercan los datos.</p></details><details><summary>La app manda un <code>put</code> a <code>n1</code> y vence el tiempo de espera. Nombra tres cosas que pudieron pasar y di cuáles dejaron el <code>put</code> aplicado.</summary><p>Se perdió la petición (no se aplicó); <code>n1</code> estaba caído (no se aplicó); <code>n1</code> aplicó el <code>put</code> y se perdió la respuesta, o respondió lento (sí se aplicó). Desde el cliente son indistinguibles.</p></details><details><summary>¿Qué ocurre con las falsas alarmas y con el tiempo para notar una caída real si subes el tiempo de espera?</summary><p>Las falsas alarmas bajan (menos respuestas lentas pasan del plazo), pero la caída real tarda más en descubrirse, porque hay que esperar el plazo completo.</p></details><details><summary>¿Es idempotente «sumar 10 puntos»? ¿Y <code>put(puntos:2, 364)</code>? ¿Cómo harías segura la primera con reintentos?</summary><p>La suma no lo es (cada repetición suma otra vez); el <code>put</code> que fija el valor, sí. La suma se asegura con una clave de idempotencia: el servidor recuerda el identificador y no repite el efecto.</p></details><details><summary>¿Por qué se dice que «exactamente una vez» es en realidad «al menos una vez más idempotencia»?</summary><p>Porque con mensajes que se pueden perder no se puede garantizar que una operación se ejecute una sola vez, pero sí se puede reintentar hasta tener respuesta (al menos una) y hacer que los duplicados no cambien el estado.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es una «falla gris» (<i>gray failure</i>) y por qué un detector de fallas simple, que solo pregunta «¿respondes?», no la detecta?<small>Pista: busca «gray failure cloud systems differential observability».</small></li><li>¿Cómo genera un cliente un identificador único sin coordinarse con nadie, y qué diferencias hay entre un UUID versión 4 y uno versión 7?<small>Pista: busca «UUID version 4 version 7 differences».</small></li><li>¿Cómo se calcula un presupuesto de reintentos (<i>retry budget</i>), por ejemplo «los reintentos no pasan del 10 % de las peticiones», y por qué acota la carga cuando todo falla a la vez?<small>Pista: busca «retry budget gRPC Envoy retry storm».</small></li><li>¿Qué significa que la luz viaje en la fibra a unos 200.000 km/s y no a 300.000 km/s?<small>Pista: busca «índice de refracción fibra óptica velocidad de propagación».</small></li><li>¿Cómo se calcula la suma de verificación (<i>checksum</i>) de TCP con aritmética de complemento a uno?<small>Pista: busca «TCP checksum one's complement».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://lamport.azurewebsites.net/pubs/distributed-system.txt" target="_blank" rel="noopener">Lamport: el correo de 1987 sobre qué es un sistema distribuido <small>la definición famosa, en inglés</small></a><a class="vid" href="https://en.wikipedia.org/wiki/Fallacies_of_distributed_computing" target="_blank" rel="noopener">Las falacias de la computación distribuida <small>la lista, su historia y sus consecuencias, en inglés</small></a><a class="vid" href="https://www.cl.cam.ac.uk/teaching/2122/ConcDisSys/dist-sys-notes.pdf" target="_blank" rel="noopener">Kleppmann: notas del curso «Distributed Systems» de Cambridge <small>fallas, relojes y consenso con rigor y claridad, en inglés</small></a><a class="vid" href="https://www.distributed-systems.net/index.php/books/ds4/" target="_blank" rel="noopener">Tanenbaum y van Steen: <i>Distributed Systems</i> <small>el libro de texto de referencia, de descarga libre, en inglés</small></a><a class="vid" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener">Amazon Builders' Library: tiempos de espera, reintentos y espera con variación <small>cómo se reintenta bien en producción, en inglés</small></a><a class="vid" href="https://docs.stripe.com/api/idempotent_requests" target="_blank" rel="noopener">Stripe: solicitudes idempotentes <small>una clave de idempotencia en una API real, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="01-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const N=200,VIVAS=150;
+let semilla=11,U=[];
+function rng(s){let a=s>>>0;return function(){a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+function sorteo(){const R=rng(semilla);U=[];for(let i=0;i<N;i++)U.push([R(),R(),R()]);}
+function rtt(i,pc){const u=U[i];let r=20-6*Math.log(1-u[0]);if(u[1]<pc/100)r+=60+340*u[2];return r;}
+function el(n,a,txt){const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;return e;}
+function fa(T,pc){let c=0;for(let i=0;i<VIVAS;i++)if(rtt(i,pc)>T)c++;return c;}
+function fmt(x){return String(x).replace('.',',');}
+function dibujar(){
+  const T=+$('#c01l2-to').value,pc=+$('#c01l2-pc').value;
+  $('#c01l2-to-o').textContent=T+' ms';$('#c01l2-pc-o').textContent=pc+' %';
+  // histograma
+  const h=$('#c01l2-h');h.textContent='';
+  const NB=50,paso=10,bins=new Array(NB).fill(0);
+  for(let i=0;i<VIVAS;i++){const r=rtt(i,pc);bins[Math.min(NB-1,Math.floor(r/paso))]++;}
+  const mx=Math.max(...bins,10),x0=50,x1=750,y0=205,y1=20,bw=(x1-x0)/NB;
+  h.appendChild(el('line',{x1:x0,y1:y0,x2:x1,y2:y0,class:'eje'}));
+  h.appendChild(el('line',{x1:x0,y1:y0,x2:x0,y2:y1,class:'eje'}));
+  for(let v=0;v<=500;v+=100){h.appendChild(el('text',{x:x0+v/paso*bw,y:y0+18,'text-anchor':'middle',class:'tm'},v+' ms'));}
+  h.appendChild(el('text',{x:x0-8,y:y1+4,'text-anchor':'end',class:'tm'},mx));
+  h.appendChild(el('text',{x:x0-8,y:y0+4,'text-anchor':'end',class:'tm'},'0'));
+  bins.forEach((c,i)=>{if(!c)return;const hh=c/mx*(y0-y1),xb=x0+i*bw;const lejos=(i*paso)>=T;h.appendChild(el('rect',{x:xb+1,y:y0-hh,width:bw-2,height:hh,class:lejos?'ba':'bo'}));});
+  const xl=x0+Math.min(T,500)/paso*bw;
+  h.appendChild(el('line',{x1:xl,y1:y1-4,x2:xl,y2:y0,class:'lim'}));
+  h.appendChild(el('text',{x:Math.min(xl+6,640),y:y1+8,class:'t tb'},'espera: '+T+' ms'));
+  h.appendChild(el('text',{x:x1,y:y0+36,'text-anchor':'end',class:'tm'},'tiempo de respuesta de la petición (cada barra, 10 ms)'));
+  // marcas
+  const t=$('#c01l2-t');t.textContent='';
+  const sw=700/N;
+  for(let i=0;i<N;i++){
+    const x=40+i*sw+sw/2;let c='tk-ok';
+    if(i>=VIVAS)c='tk-mu';else if(rtt(i,pc)>T)c='tk-fa';
+    t.appendChild(el('line',{x1:x,y1:i>=VIVAS?22:12,x2:x,y2:i>=VIVAS?48:36,class:c,style:'stroke-width:'+Math.max(1.4,sw-1)}));
+  }
+  t.appendChild(el('text',{x:40+VIVAS*sw,y:62,'text-anchor':'middle',class:'tm'},'n1 se cae aquí (petición 151)'));
+  // curva
+  const c=$('#c01l2-c');c.textContent='';
+  const cx0=50,cx1=750,cy0=190,cy1=20;
+  c.appendChild(el('line',{x1:cx0,y1:cy0,x2:cx1,y2:cy0,class:'eje'}));c.appendChild(el('line',{x1:cx0,y1:cy0,x2:cx0,y2:cy1,class:'eje'}));
+  const sx=v=>cx0+(v-10)/490*(cx1-cx0);
+  for(let v=100;v<=500;v+=100)c.appendChild(el('text',{x:sx(v),y:cy0+18,'text-anchor':'middle',class:'tm'},v+' ms'));
+  c.appendChild(el('text',{x:cx0-8,y:cy1+4,'text-anchor':'end',class:'tm'},'100 %'));c.appendChild(el('text',{x:cx0-8,y:cy0+4,'text-anchor':'end',class:'tm'},'0 %'));
+  let d='',dd='';
+  for(let v=10;v<=500;v+=5){const y=cy0-fa(v,pc)/VIVAS*(cy0-cy1);d+=(d?'L':'M')+sx(v).toFixed(1)+' '+y.toFixed(1);}
+  dd='M'+sx(10)+' '+(cy0-10/500*(cy0-cy1))+'L'+sx(500)+' '+(cy0-(cy0-cy1));
+  c.appendChild(el('path',{d:dd,class:'det'}));
+  c.appendChild(el('path',{d:d,class:'cur'}));
+  const yT=cy0-fa(T,pc)/VIVAS*(cy0-cy1);
+  c.appendChild(el('circle',{cx:sx(T),cy:yT,r:6,class:'mk'}));
+  c.appendChild(el('circle',{cx:sx(T),cy:cy0-T/500*(cy0-cy1),r:6,class:'mk'}));
+  c.appendChild(el('text',{x:cx1,y:cy0-48,'text-anchor':'end',class:'t tb',style:'fill:var(--accent)'},'tiempo para notar la caída real (= la espera; el eje llega a 500 ms)'));
+  c.appendChild(el('text',{x:cx1,y:cy0-30,'text-anchor':'end',class:'t tb',style:'fill:var(--warm)'},'% de peticiones sanas declaradas caídas'));
+  // cifras
+  const f=fa(T,pc),pct=f/VIVAS*100;
+  $('#c01l2-k1 span').textContent=f+' de '+VIVAS;
+  $('#c01l2-k2 span').textContent=fmt(pct.toFixed(1))+' %';
+  $('#c01l2-k3 span').textContent=T+' ms';
+  $('#c01l2-k1').className=f>0?'mal':'';
+  let m;
+  if(f===0)m='Con '+T+' ms de espera <b class="ok">ninguna petición sana fue declarada caída</b>, pero c1 tarda '+T+' ms en notar la caída real de n1. Baja la espera y mira cuándo empiezan las falsas alarmas.';
+  else m='Con '+T+' ms de espera, c1 declaró caído a n1 <b class="warn">'+f+' veces ('+fmt(pct.toFixed(1))+' %) cuando solo estaba lento</b>; en cambio, tarda solo '+T+' ms en notar la caída real. Sube la espera: las falsas alarmas bajan, pero la caída real tarda más en descubrirse.';
+  const o=$('#c01l2-out');o.textContent='';const s=document.createElement('span');s.innerHTML=m;o.appendChild(s);
+}
+$('#c01l2-to').addEventListener('input',dibujar);
+$('#c01l2-pc').addEventListener('input',dibujar);
+$('#c01l2-sem').addEventListener('click',()=>{semilla++;sorteo();dibujar();});
+$('#c01l2-rs').addEventListener('click',()=>{semilla=11;$('#c01l2-to').value=40;$('#c01l2-pc').value=4;sorteo();dibujar();});
+sorteo();dibujar();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="01-lab-1"]');
+const $=s=>raiz.querySelector(s);
+const T=40,OW=10,INI=354;
+let semilla=7,pasos=[],msgs=[],shown=0;
+function rng(s){let a=s>>>0;return function(){a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+function cfg(){return{red:$('#c01l1-red').value,op:$('#c01l1-op').value,pol:$('#c01l1-pol').value};}
+function simular(c){
+  const R=rng(semilla),cola=[];let seq=0;
+  const pasosL=[],msgsL=[];
+  let nReq=0,nRes=0,intento=0,hecho=false,rendido=false,cree='esperando…';
+  const est={p:INI,ap:0,vistos:[]};
+  const guardado={};
+  function push(t,tipo,d){cola.push({t:t,tipo:tipo,d:d,s:seq++});cola.sort((a,b)=>a.t-b.t||a.s-b.s);}
+  function paso(t,txt,x){const p=Object.assign({t:t,txt:txt,p:est.p,ap:est.ap,vistos:est.vistos.slice(),cree:cree},x||{});pasosL.push(p);return pasosL.length-1;}
+  function destino(tipo){
+    let perdido=false,extra=0;
+    if(tipo==='req'){nReq++;if(c.red==='p1'&&nReq===1)perdido=true;}
+    else{nRes++;if(c.red==='r1'&&nRes===1)perdido=true;if(c.red==='tarde'&&nRes===1)extra=60;}
+    if(c.red==='azar'&&R()<0.3)perdido=true;
+    return{perdido:perdido,extra:extra};
+  }
+  function mandar(t,tipo,etq,de){
+    const d=destino(tipo);
+    const m={tipo:tipo,etq:etq,de:de,t0:t,t1:t+OW+d.extra,perdido:d.perdido,tarde:d.extra>0,iSend:-1,iEnd:-1};
+    msgsL.push(m);
+    if(d.perdido)push(t+OW/2,'pierde',{m:m});else push(m.t1,tipo==='req'?'llegaReq':'llegaRes',{m:m});
+    return m;
+  }
+  function enviar(t){
+    intento++;
+    const etq='petición '+intento;
+    const m=mandar(t,'req',etq,'c');
+    const id=c.op==='sumarid'?' con id = a7f3':'';
+    m.iSend=paso(t,'c2 envía la '+etq+(c.op==='put'?': put(puntos:2, 364)':': sumar 10 a puntos:2')+id+'.',{pc:'c'});
+    push(t+T,'timeout',{n:intento});
+  }
+  enviar(0);
+  while(cola.length){
+    const e=cola.shift();
+    if(e.tipo==='pierde'){e.d.m.iEnd=paso(e.t,'La '+e.d.m.etq+' se pierde en la red.',{perd:true});}
+    else if(e.tipo==='llegaReq'){
+      let txt;
+      if(c.op==='put'){est.p=364;est.ap++;txt='n1 recibe la '+e.d.m.etq+' y fija puntos:2 = 364.';}
+      else if(c.op==='sumar'){const a=est.p;est.p+=10;est.ap++;txt='n1 recibe la '+e.d.m.etq+' y suma: puntos:2 pasa de '+a+' a '+est.p+'.';}
+      else if(est.vistos.indexOf('a7f3')>=0){txt='n1 recibe la '+e.d.m.etq+', ve que ya conoce a7f3 y NO suma: devuelve la respuesta guardada.';}
+      else{const a=est.p;est.p+=10;est.ap++;est.vistos.push('a7f3');txt='n1 recibe la '+e.d.m.etq+', no conoce a7f3: suma (de '+a+' a '+est.p+') y lo anota.';}
+      const r=mandar(e.t,'res','respuesta «ok, '+est.p+'»','n');
+      e.d.m.iEnd=paso(e.t,txt,{pn:true,dup:txt.indexOf('NO suma')>=0});
+      r.iSend=e.d.m.iEnd;
+      r.val=est.p;
+    }
+    else if(e.tipo==='llegaRes'){
+      if(!hecho&&!rendido){hecho=true;cree='terminó bien: puntos:2 = '+e.d.m.val;e.d.m.iEnd=paso(e.t,'c2 recibe la '+e.d.m.etq+': listo, cree que puntos:2 = '+e.d.m.val+'.');}
+      else{e.d.m.iEnd=paso(e.t,'Llega la '+e.d.m.etq+' ('+(e.d.m.tarde?'tarde':'repetida')+'), pero c2 ya no la espera: la ignora.');}
+    }
+    else if(e.tipo==='pierdeRes'){}
+    else if(e.tipo==='timeout'){
+      if(hecho||rendido||e.d.n!==intento)continue;
+      if(c.pol==='uno'){rendido=true;cree='error: no sabe si se aplicó';paso(e.t,'Se acaba el tiempo de espera (40 ms): c2 se rinde y avisa «error, no sé si se aplicó».',{to:true});}
+      else if(intento<3){paso(e.t,'Se acaba el tiempo de espera (40 ms): c2 reintenta.',{to:true});enviar(e.t);}
+      else{rendido=true;cree='error tras 3 intentos';paso(e.t,'Se acaba el tiempo de espera y ya hizo 3 intentos: c2 se rinde.',{to:true});}
+    }
+  }
+  // un mensaje perdido no genera la respuesta: ya cubierto; completa iEnd de respuestas perdidas
+  msgsL.forEach(m=>{if(m.iEnd<0&&m.perdido){const k=pasosL.findIndex(p=>p.perd&&p.txt.indexOf(m.etq)>=0);m.iEnd=k;}});
+  return{pasos:pasosL,msgs:msgsL,est:est};
+}
+const X=t=>70+t*4.8,YC=56,YN=156;
+function el(n,a,txt){const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;return e;}
+function dibujar(){
+  const s=$('#c01l1-svg');s.textContent='';
+  const tmax=140;
+  s.appendChild(el('rect',{x:8,y:YC-13,width:38,height:26,rx:13,class:'nom'}));
+  s.appendChild(el('text',{x:27,y:YC+4,'text-anchor':'middle',class:'t tb'},'c2'));
+  s.appendChild(el('rect',{x:8,y:YN-13,width:38,height:26,rx:13,class:'nom'}));
+  s.appendChild(el('text',{x:27,y:YN+4,'text-anchor':'middle',class:'t tb'},'n1'));
+  s.appendChild(el('line',{x1:60,y1:YC,x2:X(tmax),y2:YC,class:'eje'}));
+  s.appendChild(el('line',{x1:60,y1:YN,x2:X(tmax),y2:YN,class:'eje'}));
+  for(let t=0;t<=tmax;t+=20){s.appendChild(el('line',{x1:X(t),y1:YN+36,x2:X(t),y2:YN+42,class:'eje'}));s.appendChild(el('text',{x:X(t),y:YN+56,'text-anchor':'middle',class:'tm'},t+' ms'));}
+  s.appendChild(el('line',{x1:60,y1:YN+39,x2:X(tmax),y2:YN+39,class:'eje'}));
+  const k=shown;
+  msgs.forEach(m=>{
+    if(m.iSend>=k)return;
+    const y1=m.de==='c'?YC:YN,y2=m.de==='c'?YN:YC;
+    const x1=X(m.t0),x2=X(m.t1);
+    const cls=m.tipo==='req'?'req':'res';
+    const fin=m.iEnd>=0&&m.iEnd<k;
+    if(m.perdido){
+      const xm=x1+(x2-x1)/2,ym=y1+(y2-y1)/2;
+      s.appendChild(el('line',{x1:x1,y1:y1,x2:xm,y2:ym,class:cls+(fin?'':' vuelo')}));
+      if(fin){s.appendChild(el('line',{x1:xm-6,y1:ym-6,x2:xm+6,y2:ym+6,class:'perd'}));s.appendChild(el('line',{x1:xm-6,y1:ym+6,x2:xm+6,y2:ym-6,class:'perd'}));}
+    }else{
+      s.appendChild(el('line',{x1:x1,y1:y1,x2:x2,y2:y2,class:cls+(fin?'':' vuelo')}));
+      if(fin){const a=Math.atan2(y2-y1,x2-x1),h=7;s.appendChild(el('path',{d:'M'+x2+' '+y2+'L'+(x2-h*Math.cos(a-0.45))+' '+(y2-h*Math.sin(a-0.45))+'L'+(x2-h*Math.cos(a+0.45))+' '+(y2-h*Math.sin(a+0.45))+'Z',class:cls==='req'?'pto':'pto',style:cls==='res'?'fill:var(--good)':''}));}
+    }
+    const xm=(x1+x2)/2,ym=(y1+y2)/2;
+    const lab=m.tipo==='req'?(m.etq.replace('petición ','pet. ')):(m.etq.indexOf('«')>0?m.etq.replace('respuesta ','resp. '):'resp.');
+    s.appendChild(el('text',{x:xm+(m.de==='c'?-6:6),y:ym+(m.de==='c'?-4:-4),'text-anchor':m.de==='c'?'end':'start',class:'tm'},lab));
+  });
+  pasos.forEach((p,i)=>{
+    if(i>=k)return;
+    if(p.to)s.appendChild(el('circle',{cx:X(p.t),cy:YC,r:5,class:'pto w'}));
+    if(p.pn){const dup=p.dup;s.appendChild(el('circle',{cx:X(p.t),cy:YN,r:5,class:dup?'pto v':'pto'}));
+      s.appendChild(el('text',{x:X(p.t),y:YN+22,'text-anchor':'middle',class:'t tb'},dup?'ya vista':'→ '+p.p));}
+  });
+  if(k>0&&pasos[0]){s.appendChild(el('circle',{cx:X(0),cy:YC,r:5,class:'pto'}));}
+}
+function estado(){
+  const p=shown>0?pasos[shown-1]:{p:INI,ap:0,vistos:[],cree:'esperando…'};
+  $('#c01l1-e1 span').textContent=p.p;
+  $('#c01l1-e2 span').textContent=p.ap;
+  $('#c01l1-e3 span').textContent=p.vistos.length?p.vistos.join(', '):'(ninguno)';
+  $('#c01l1-e4 span').textContent=p.cree;
+  $('#c01l1-e2').className=p.ap>1?'mal':'';
+  const reg=$('#c01l1-reg');reg.textContent='';
+  for(let i=0;i<shown;i++){const li=document.createElement('li');if(i===shown-1)li.className='ult';const b=document.createElement('b');b.textContent='t = '+pasos[i].t+' ms';li.appendChild(b);li.appendChild(document.createTextNode(pasos[i].txt));reg.appendChild(li);}
+  reg.scrollTop=reg.scrollHeight;
+}
+function decir(t,h){const o=$('#c01l1-out');o.textContent='';const s=document.createElement('span');if(h)s.innerHTML=t;else s.textContent=t;o.appendChild(s);}
+function resumen(){
+  const c=cfg(),p=pasos[pasos.length-1];
+  let m='';
+  if(p.ap===0)m='<b class="warn">La operación no se aplicó nunca</b>: puntos:2 sigue en '+p.p+' y c2 dice «'+p.cree+'». Con una política que no reintenta, una petición perdida se convierte en una operación perdida.';
+  else if(p.ap===1&&p.cree.indexOf('error')===0)m='<b class="warn">c2 declaró un error, pero la operación SÍ se aplicó</b> (puntos:2 = '+p.p+'). Si el usuario vuelve a intentarlo a mano, la suma se haría de nuevo. Desde afuera, una respuesta perdida es idéntica a una petición perdida.';
+  else if(p.ap===1)m='<b class="ok">Se aplicó una sola vez</b>: puntos:2 = '+p.p+', el valor esperado (364).';
+  else if(c.op==='put')m='La operación se aplicó '+p.ap+' veces, pero <b class="ok">el resultado es el mismo</b>: puntos:2 = '+p.p+'. Un <code>put</code> que fija el valor es idempotente: repetirlo no cambia nada.';
+  else m='<b class="warn">La suma se aplicó '+p.ap+' veces</b>: puntos:2 = '+p.p+' en vez de 364. El reintento arregló la pérdida y creó un duplicado.';
+  if(c.op==='sumarid'&&p.ap===1&&p.vistos.length&&pasos.some(q=>q.dup))m='<b class="ok">Llegaron dos peticiones y se sumó una sola vez</b>: n1 reconoció el identificador a7f3 y devolvió la respuesta guardada. puntos:2 = '+p.p+', el valor esperado (364).';
+  decir(m,true);
+}
+function reiniciar(){
+  const c=cfg();
+  $('#c01l1-sem').hidden=c.red!=='azar';
+  const r=simular(c);pasos=r.pasos;msgs=r.msgs;shown=0;
+  dibujar();estado();
+  decir('Pulsa «Paso» para avanzar un evento. La red elegida: '+$('#c01l1-red').selectedOptions[0].textContent+'.');
+}
+function avanzar(n){
+  if(shown>=pasos.length)return;
+  shown=Math.min(pasos.length,shown+n);
+  dibujar();estado();
+  if(shown>=pasos.length)resumen();else decir(pasos[shown-1].txt);
+}
+$('#c01l1-paso').addEventListener('click',()=>avanzar(1));
+$('#c01l1-todo').addEventListener('click',()=>avanzar(999));
+$('#c01l1-rs').addEventListener('click',reiniciar);
+$('#c01l1-sem').addEventListener('click',()=>{semilla++;reiniciar();});
+['#c01l1-red','#c01l1-op','#c01l1-pol'].forEach(s=>$(s).addEventListener('change',reiniciar));
+reiniciar();
+})();
+</script>
+</body>
+</html>

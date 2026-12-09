@@ -1,0 +1,852 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prompts de producción · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="prompts-distribuidos-produccion">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 14 DE 14</span><h1>Prompts para generar código distribuido de producción</h1><p class="lede">Pídele a un asistente de inteligencia artificial «un cliente que regale puntos llamando al servicio» y en diez segundos tendrás código que funciona en tu computador: llama, recibe el ok y listo. No tendrá plazo, así que una llamada que no responde lo congelará para siempre; si le pides que reintente, regalará los puntos dos veces; si le pides un cerrojo, lo dejará expirar por la hora local y dos procesos serán dueños a la vez. Nada de eso falla en la demo, porque en la demo la red es perfecta. Este capítulo convierte lo que enseñó el curso (fallas parciales, idempotencia, relojes, consenso, cerrojos con arriendos y tokens de cercado) en instrucciones por escrito: un archivo de reglas del servicio, un prompt por pieza y una lista de criterios que se comprueba con fallas inyectadas, porque el asistente supone una red que no existe.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>La distancia entre una demo y un sistema en producción: lo que el asistente omite si no se pide</h2><div class="prose"><p>El operador de guardia de Café Ejemplo le pide a un asistente de inteligencia artificial (IA, <i>artificial intelligence</i>, en inglés) algo natural, una instrucción escrita (en inglés, <i>prompt</i>):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">Escribe en Python la función que le regala puntos de fidelidad a otro cliente,</span>
+<span class="ln">llamando al servicio de puntos por HTTP.</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p><b>HTTP</b> (<i>HyperText Transfer Protocol</i>) es el protocolo con el que un programa le habla a otro por la red, y una petición <b>POST</b> es la que le pide al servicio que haga algo, aquí registrar el regalo.</p><p>En segundos recibe una función limpia. La escribió a mano el autor del curso imitando lo que suele devolver un asistente con un pedido así (los asistentes cambian y no siempre responden igual: lo importante es el patrón):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import requests</span>
+<span class="ln"></span>
+<span class="ln">def regalar(de, a, puntos):</span>
+<span class="ln">    r = requests.post("http://puntos/regalos", json={"de": de, "a": a, "puntos": puntos})</span>
+<span class="ln">    r.raise_for_status()</span>
+<span class="ln">    return r.json()</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En el computador del autor funciona. Leída con lo que enseñó el curso, tiene tres problemas que no se ven. <b>No tiene plazo</b>: <code>requests</code> espera la respuesta indefinidamente si no se le dice otra cosa, de modo que un servicio que no contesta congela este proceso para siempre (desde afuera, un servidor caído y uno lento son indistinguibles: <a href="01-que-es-un-sistema-distribuido.html">capítulo 1</a>). <b>No reintenta</b>: una pérdida de paquetes pasajera produce un error al usuario. Y si el lector, con razón, le pide al asistente «reintenta si falla», el siguiente código hará lo que la mayoría de los asistentes hace por defecto:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">for _ in range(5):</span>
+<span class="ln">    try:</span>
+<span class="ln">        return requests.post(URL, json=datos).json()</span>
+<span class="ln">    except requests.RequestException:</span>
+<span class="ln">        continue</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Ahora el servicio puede haber <b>aplicado</b> el regalo y haber perdido solo la respuesta. El cliente no lo sabe, reintenta, y Simón Ríos regala 100 puntos dos veces: de 354 se queda en 154, y Cecilia Salazar pasa de 259 a 459. Ningún error, ningún mensaje: solo dos clientes con la cuenta equivocada. Es la semántica de «al menos una vez» del capítulo 1, sin la idempotencia que la vuelve inofensiva.</p></div><div class="analogia"><b>Imagínalo así</b><p>Es como pedirle a un mensajero que lleve un cheque al banco. Va, entrega y vuelve con el recibo: la demo. Nadie le dijo qué hacer si el banco no abre (¿espera hasta mañana?), si el recibo se pierde en el camino (¿lleva otro cheque igual?) ni si el cheque ya se cobró. El mensajero no es descuidado: sin instrucciones, supone que todo sale bien.</p></div><div class="prose"><p>Estas omisiones son <b>dinámicas</b>: dependen del orden y del momento en que fallan las cosas, así que ninguna lectura del código ni ninguna prueba con un solo proceso y una red perfecta las encuentra. Se encuentran pidiéndolas por escrito y comprobándolas con fallas provocadas a propósito.</p></div><figure class="fig fig-comparacion" id="14-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 450" style="min-width:760px" role="img" aria-label="Un iceberg. Sobre la línea del agua, lo que el prompt corto produce: una llamada remota, un cerrojo y un consumidor que funcionan en la demo. Bajo el agua, lo que no se pidió y falta: plazos en cada llamada, reintentos con espera exponencial y jitter, claves de idempotencia, no confiar en el reloj local, tokens de cercado y pruebas con fallas inyectadas." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b141-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b141-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b141-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b141-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b141-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b141-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b141-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">LA DEMO FUNCIONA CON UNA RED PERFECTA; LA PRODUCCIÓN NO TIENE ESA RED</text>
+<polygon points="360,40 450,40 540,148 270,148" class="c-enl"/>
+<text x="405" y="88" class="t t-s t-b" text-anchor="middle">lo que el prompt corto</text>
+<text x="405" y="103" class="t t-s t-b" text-anchor="middle">produce: funciona en la demo</text>
+<line x1="20" y1="150" x2="880" y2="150" class="ln s-red" style="stroke-width:2.5"/>
+<text x="24" y="142" class="t t-xs t-m" text-anchor="start">línea del agua: lo que se ve</text>
+<text x="24" y="168" class="t t-xs t-m" text-anchor="start">lo que falta, porque no se pidió</text>
+<rect x="30" y="190" width="265" height="90" rx="6" class="c-apl" />
+<text x="162.5" y="231.5" class="t t-s t-b" text-anchor="middle">Plazos</text>
+<text x="162.5" y="246.5" class="t t-s" text-anchor="middle">sin timeout, la llamada espera para siempre</text>
+<rect x="315" y="190" width="265" height="90" rx="6" class="c-apl" />
+<text x="447.5" y="231.5" class="t t-s t-b" text-anchor="middle">Reintentos</text>
+<text x="447.5" y="246.5" class="t t-s" text-anchor="middle">sin límite ni espera: tormenta de reintentos</text>
+<rect x="600" y="190" width="265" height="90" rx="6" class="c-apl" />
+<text x="732.5" y="231.5" class="t t-s t-b" text-anchor="middle">Idempotencia</text>
+<text x="732.5" y="246.5" class="t t-s" text-anchor="middle">el reintento duplica el efecto</text>
+<rect x="30" y="300" width="265" height="90" rx="6" class="c-apl" />
+<text x="162.5" y="341.5" class="t t-s t-b" text-anchor="middle">Relojes</text>
+<text x="162.5" y="356.5" class="t t-s" text-anchor="middle">el cerrojo expira por la hora local</text>
+<rect x="315" y="300" width="265" height="90" rx="6" class="c-apl" />
+<text x="447.5" y="341.5" class="t t-s t-b" text-anchor="middle">Cercado</text>
+<text x="447.5" y="356.5" class="t t-s" text-anchor="middle">dos dueños del cerrojo a la vez</text>
+<rect x="600" y="300" width="265" height="90" rx="6" class="c-apl" />
+<text x="732.5" y="341.5" class="t t-s t-b" text-anchor="middle">Pruebas</text>
+<text x="732.5" y="356.5" class="t t-s" text-anchor="middle">solo camino feliz: ninguna falla inyectada</text>
+<text x="450" y="425" class="t t-s t-m" text-anchor="middle">Ninguna de estas fallas aparece con un solo proceso y una red perfecta, por eso la demo las esconde.</text>
+</svg></div><figcaption><b>Lo que se ve y lo que falta.</b> Un iceberg. Sobre la línea del agua, lo que el prompt corto produce y funciona en la demo. Bajo el agua, seis cosas que no se pidieron: plazos, reintentos con espera y <i>jitter</i>, idempotencia, no confiar en el reloj local, cercado en los cerrojos y pruebas con fallas inyectadas.</figcaption></figure><div class="prose"><p>El primer laboratorio lo muestra con un cerrojo.</p></div></section>
+<section><h2>El archivo de instrucciones del servicio: modelo de fallas, garantías, bibliotecas aprobadas y reglas que no se negocian</h2><div class="prose"><p>Repetir en cada prompt que toda llamada lleva plazo es tedioso y frágil: el día que se olvida, el asistente vuelve a la demo. Lo que vale para todo el servicio se escribe una sola vez en el <b>archivo de instrucciones</b> (<i>instructions file</i>) del repositorio, que los asistentes leen al empezar cada sesión (<code>AGENTS.md</code>, <code>CLAUDE.md</code> o el que use tu herramienta). El método general de trabajo con asistentes (contexto, objetivo, restricciones, criterio de terminado, pedir un plan antes del código, revisar con más desconfianza y no con menos) está en <a href="https://aaramirez.github.io/desarrollo-de-aplicaciones/11-programar-con-ia.html" target="_blank" rel="noopener">Ingeniería de software, cap. 11</a>. Aquí interesa lo que el archivo dice cuando el problema es la distribución:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln"># Servicio de puntos y carritos de la app de Café Ejemplo: reglas distribuidas que no se negocian</span>
+<span class="ln"></span>
+<span class="ln">## Modelo de fallas (lo que el código debe suponer)</span>
+<span class="ln">- La red pierde, duplica, retrasa y reordena mensajes. Un proceso puede pausarse segundos</span>
+<span class="ln">  (recolector de basura, máquina virtual detenida). Los relojes de dos máquinas difieren.</span>
+<span class="ln">- Un nodo caído y uno lento se ven igual: un solo plazo vencido no prueba que algo esté caído.</span>
+<span class="ln"></span>
+<span class="ln">## Garantías que se esperan de cada pieza</span>
+<span class="ln">- El almacén (etcd) ofrece lecturas y escrituras linealizables. Prohibidas las lecturas locales</span>
+<span class="ln">  (serializables) salvo que el prompt las pida con su motivo.</span>
+<span class="ln">- La cola entrega al menos una vez: el efecto de cada mensaje debe ocurrir exactamente una vez.</span>
+<span class="ln">- Un cerrojo es un arriendo con vencimiento y un token de cercado; el dato protegido rechaza</span>
+<span class="ln">  tokens menores al más alto que ya vio.</span>
+<span class="ln"></span>
+<span class="ln">## Bibliotecas aprobadas</span>
+<span class="ln">- Elección de líder, cerrojos y configuración compartida: etcd (cliente oficial en Go, o su pasarela HTTP/JSON en Python).</span>
+<span class="ln">  Prohibido escribir un Raft, un Paxos o una elección propios.</span>
+<span class="ln">- HTTP: requests con timeout=(conexión, lectura) obligatorio.</span>
+<span class="ln"></span>
+<span class="ln">## Reglas del código</span>
+<span class="ln">- Toda llamada de red lleva plazo explícito y recibe el plazo que le queda a quien la llamó.</span>
+<span class="ln">- Reintentos: como máximo 4, con espera exponencial y jitter completo, y solo si la operación</span>
+<span class="ln">  es idempotente o lleva una clave de idempotencia.</span>
+<span class="ln">- Duraciones y vencimientos con reloj monotónico. La hora de pared solo se muestra: no decide</span>
+<span class="ln">  quién es dueño de algo ni en qué orden ocurrieron las escrituras.</span>
+<span class="ln">- Prohibido: sleep como sincronización, bucles sin plazo, except sin registrar y sin relanzar.</span>
+<span class="ln"></span>
+<span class="ln">## Terminado significa</span>
+<span class="ln">- El código, sus pruebas con fallas inyectadas (partición, nodo lento, reinicio a mitad,</span>
+<span class="ln">  reloj desfasado) y la lista de supuestos que hizo.</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 30 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Dos advertencias del método general valen doble en sistemas distribuidos. El archivo es <b>contexto, no un candado</b>: el modelo casi siempre lo sigue, y por eso las reglas que no pueden fallar (el token de cercado, el plazo) tienen además una prueba que las vigila. Y es <b>corto y concreto</b>: «toda llamada lleva plazo explícito» rinde más que «escribe código robusto». Cada línea sale de un capítulo: el modelo de fallas, del <a href="02-modelos-de-sistema-y-fallas.html">2</a>; los relojes, del <a href="03-tiempo-y-relojes.html">3</a>; las lecturas linealizables, del <a href="07-modelos-de-consistencia.html">7</a>; y el consenso que no se reescribe, de los <a href="08-consenso-y-paxos.html">8</a> y <a href="09-raft.html">9</a>.</p></div><figure class="fig fig-esquema" id="14-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Tres capas de instrucciones y una de comprobación. Arriba, el archivo de instrucciones del servicio con el modelo de fallas, las garantías de consistencia, las bibliotecas aprobadas y las reglas que no se negocian. En el medio, los prompts por pieza: cliente remoto, replicación y elección de líder, cerrojos y arriendos, y consumidores. Debajo, lo que entrega el asistente: código, pruebas y supuestos. Abajo, la comprobación, que hace una persona: lista de criterios y pruebas con fallas inyectadas." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b142-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b142-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b142-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b142-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b142-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b142-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b142-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">LO QUE VALE SIEMPRE, LO QUE VALE PARA UNA PIEZA, LO QUE ENTREGA Y LO QUE SE COMPRUEBA</text>
+<rect x="20" y="40" width="860" height="90" rx="8" class="c-fis" />
+<text x="40" y="62" class="t t-b" text-anchor="start">1 · Archivo de instrucciones del servicio (AGENTS.md)</text>
+<rect x="40" y="78" width="195" height="38" rx="6" class="caja" />
+<text x="137.5" y="101.0" class="t t-s" text-anchor="middle">modelo de fallas</text>
+<rect x="250" y="78" width="195" height="38" rx="6" class="caja" />
+<text x="347.5" y="101.0" class="t t-s" text-anchor="middle">garantías de consistencia</text>
+<rect x="460" y="78" width="195" height="38" rx="6" class="caja" />
+<text x="557.5" y="101.0" class="t t-s" text-anchor="middle">bibliotecas aprobadas</text>
+<rect x="670" y="78" width="195" height="38" rx="6" class="caja" />
+<text x="767.5" y="101.0" class="t t-s" text-anchor="middle">reglas que no se negocian</text>
+<rect x="20" y="142" width="860" height="90" rx="8" class="c-red" />
+<text x="40" y="164" class="t t-b" text-anchor="start">2 · Un prompt por pieza</text>
+<rect x="40" y="180" width="195" height="38" rx="6" class="caja" />
+<text x="137.5" y="203.0" class="t t-s" text-anchor="middle">cliente remoto</text>
+<rect x="250" y="180" width="195" height="38" rx="6" class="caja" />
+<text x="347.5" y="203.0" class="t t-s" text-anchor="middle">replicación y líder</text>
+<rect x="460" y="180" width="195" height="38" rx="6" class="caja" />
+<text x="557.5" y="203.0" class="t t-s" text-anchor="middle">cerrojos y arriendos</text>
+<rect x="670" y="180" width="195" height="38" rx="6" class="caja" />
+<text x="767.5" y="203.0" class="t t-s" text-anchor="middle">consumidores</text>
+<rect x="20" y="244" width="860" height="60" rx="8" class="c-enl" />
+<text x="40" y="266" class="t t-b" text-anchor="start">3 · Lo que entrega el asistente</text>
+<rect x="40" y="274" width="260" height="24" rx="6" class="caja" />
+<text x="170.0" y="290.0" class="t t-s" text-anchor="middle">código</text>
+<rect x="320" y="274" width="260" height="24" rx="6" class="caja" />
+<text x="450.0" y="290.0" class="t t-s" text-anchor="middle">pruebas con fallas</text>
+<rect x="600" y="274" width="260" height="24" rx="6" class="caja" />
+<text x="730.0" y="290.0" class="t t-s" text-anchor="middle">supuestos por escrito</text>
+<rect x="20" y="316" width="860" height="70" rx="8" class="c-apl" />
+<text x="40" y="338" class="t t-b" text-anchor="start">4 · La comprobación, que no es del asistente sino tuya</text>
+<rect x="40" y="350" width="400" height="28" rx="6" class="caja" />
+<text x="240.0" y="368.0" class="t t-s" text-anchor="middle">lista de criterios distribuidos</text>
+<rect x="460" y="350" width="400" height="28" rx="6" class="caja" />
+<text x="660.0" y="368.0" class="t t-s" text-anchor="middle">partición, reloj desfasado, nodo lento</text>
+<line x1="450" y1="130" x2="450" y2="142" class="ln" marker-end="url(#b142-m)" />
+<line x1="450" y1="232" x2="450" y2="244" class="ln" marker-end="url(#b142-m)" />
+<line x1="450" y1="304" x2="450" y2="316" class="ln" marker-end="url(#b142-m)" />
+</svg></div><figcaption><b>Tres capas de instrucciones y una de comprobación.</b> De arriba abajo, cuatro franjas. Arriba, el archivo de instrucciones del servicio, con el modelo de fallas, las garantías, las bibliotecas aprobadas y las reglas que no se negocian. Después, un prompt por pieza: cliente remoto, replicación y líder, cerrojos y arriendos, consumidores. Luego, lo que entrega el asistente: código, pruebas y supuestos por escrito. Abajo, la comprobación, que no es del asistente sino tuya: la lista de criterios y las pruebas con fallas inyectadas.</figcaption></figure></section>
+<section><h2>Prompt para el cliente remoto: plazos que se propagan, reintentos con espera exponencial y jitter, y claves de idempotencia</h2><div class="prose"><p>El primer prompt por pieza es el del cliente. Pide tres cosas que el asistente no pone solo, y cada una arregla uno de los fallos de la primera sección.</p><p><b>Plazos que se propagan.</b> Un <b>plazo</b> (<i>timeout</i>) corta una llamada individual; un <b>plazo límite</b> (<i>deadline</i>) es la hora hasta la cual toda la operación sigue valiendo la pena, y se <b>propaga</b>: si la app tiene 2 segundos para responder al usuario y llama a un servicio que llama a otro, cada salto recibe lo que <i>queda</i>, no 2 segundos nuevos. Sin esto, tres servicios encadenados con 2 s cada uno pueden hacer esperar al usuario 6 s por algo que él ya abandonó. <b>gRPC</b> (el protocolo de llamadas remotas de Google, muy usado entre servicios) propaga el plazo límite de forma nativa; con HTTP se pasa en una cabecera.</p><p><b>Reintentos con espera exponencial y <i>jitter</i>.</b> Reintentar de inmediato y sin tope convierte un servicio que se está recuperando en uno aplastado: miles de clientes golpean a la vez, justo cuando menos puede. La receta es esperar más cada vez (<b>retroceso exponencial</b>, <i>exponential backoff</i>: 0,1 s, 0,2 s, 0,4 s…) y agregarle azar (<b><i>jitter</b></i>, la variación aleatoria) para que los clientes no se sincronicen y reintenten todos en la misma ventana. La variante de <i>jitter</i> completo elige la espera al azar entre 0 y el tope de ese intento. <a href="https://aaramirez.github.io/backend/22-resiliencia.html" target="_blank" rel="noopener">Backend y APIs</a> desarrolla los reintentos y los disyuntores; aquí interesa pedirlos.</p><p><b>Claves de idempotencia.</b> Una operación es <b>idempotente</b> (<i>idempotent</i>) si aplicarla varias veces deja el mismo resultado que aplicarla una. Restar 100 puntos no lo es; «restar 100 puntos con la clave <code>k-7f3</code>» sí: el servicio guarda las claves ya vistas y, si llega una repetida, devuelve la respuesta guardada sin volver a restar. El cliente genera la clave <b>una vez por operación</b> (no por intento) y la manda en cada reintento. <a href="https://aaramirez.github.io/backend/16-idempotencia.html" target="_blank" rel="noopener">Backend y APIs, cap. 16</a> trata el diseño de la <b>API</b> (<i>Application Programming Interface</i>, la interfaz que un servicio ofrece a quienes lo llaman); el cliente solo tiene que usarla.</p></div><figure class="fig fig-flujo" id="14-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Llamada remota con plazo, reintento e idempotencia, un diagrama espacio-tiempo con dos líneas: la app y el servicio de puntos. 1: la app envía regalar 100 puntos con la clave k-7f3 y un plazo total de 2 segundos. 2: el servicio la aplica, pero la respuesta se pierde en el camino. 3: la app vence su plazo de 400 ms sin respuesta. 4: espera con retroceso exponencial y jitter. 5: reintenta con la misma clave. 6: el servicio reconoce la clave, no aplica de nuevo y devuelve la respuesta guardada. 7: la app recibe el ok y el efecto ocurrió una sola vez." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b143-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b143-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b143-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b143-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b143-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b143-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b143-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">REINTENTAR SIN MIEDO: PLAZO, ESPERA CON JITTER Y LA MISMA CLAVE DE IDEMPOTENCIA</text>
+<text x="20" y="104" class="t t-b" text-anchor="start">la app</text>
+<text x="20" y="118" class="t t-xs t-m" text-anchor="start">cliente</text>
+<line x1="130" y1="100" x2="880" y2="100" class="vida" />
+<text x="20" y="224" class="t t-b" text-anchor="start">servicio</text>
+<text x="20" y="238" class="t t-xs t-m" text-anchor="start">puntos</text>
+<line x1="130" y1="220" x2="880" y2="220" class="vida" />
+<rect x="150" y="50" width="700" height="16" rx="4" class="caja" />
+<text x="500" y="62" class="t t-xs" text-anchor="middle">plazo total propagado: 2 s (cada salto recibe lo que queda)</text>
+<line x1="160" y1="100" x2="260" y2="220" class="ln s-red" marker-end="url(#b143-red)" />
+<circle cx="190" cy="150" r="9" class="k-warm"/>
+<text x="190" y="154" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<circle cx="260" cy="220" r="6" class="k-enl"/>
+<text x="260" y="244" class="t t-s" text-anchor="middle">aplica: 354 → 254</text>
+<line x1="275" y1="220" x2="340" y2="160" class="ln s-warm ln-d" />
+<path d="M334 154L346 166M346 154L334 166" class="ln s-warm" style="stroke-width:2.6"/>
+<circle cx="300" cy="205" r="9" class="k-warm"/>
+<text x="300" y="209" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<rect x="160" y="112" width="236" height="16" rx="4" class="c-fis" />
+<text x="278" y="124" class="t t-xs" text-anchor="middle">3 · plazo del intento: 400 ms</text>
+<rect x="398" y="112" width="122" height="16" rx="4" class="c-tra" />
+<text x="459" y="124" class="t t-xs" text-anchor="middle">4 · espera 0 a 200 ms</text>
+<line x1="520" y1="100" x2="600" y2="220" class="ln s-red" marker-end="url(#b143-red)" />
+<circle cx="545" cy="150" r="9" class="k-warm"/>
+<text x="545" y="154" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<circle cx="600" cy="220" r="6" class="k-fis"/>
+<text x="600" y="244" class="t t-s" text-anchor="middle">clave k-7f3 ya vista</text>
+<text x="600" y="258" class="t t-s" text-anchor="middle">no aplica otra vez</text>
+<line x1="615" y1="220" x2="700" y2="100" class="ln s-enl" marker-end="url(#b143-enl)" />
+<circle cx="668" cy="152" r="9" class="k-warm"/>
+<text x="668" y="156" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<circle cx="700" cy="100" r="5" class="k-enl"/>
+<text x="700" y="88" class="t t-s t-b" text-anchor="middle">7 · ok</text>
+<circle cx="29" cy="286" r="9" class="k-red"/>
+<text x="29" y="290" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<text x="46" y="290" class="t t-s" text-anchor="start">La app envía «regalar 100 puntos» con la cabecera Idempotency-Key: k-7f3</text>
+<circle cx="29" cy="302" r="9" class="k-red"/>
+<text x="29" y="306" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<text x="46" y="306" class="t t-s" text-anchor="start">El servicio lo aplica, pero la respuesta se pierde (✕): la app no puede saberlo</text>
+<circle cx="29" cy="318" r="9" class="k-red"/>
+<text x="29" y="322" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">3</text>
+<text x="46" y="322" class="t t-s" text-anchor="start">El plazo del intento (400 ms) vence: la app declara el intento fallido, no el servicio caído</text>
+<circle cx="29" cy="334" r="9" class="k-red"/>
+<text x="29" y="338" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">4</text>
+<text x="46" y="338" class="t t-s" text-anchor="start">Espera exponencial con jitter (azar), para que miles de clientes no reintenten a la vez</text>
+<circle cx="29" cy="350" r="9" class="k-red"/>
+<text x="29" y="354" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<text x="46" y="354" class="t t-s" text-anchor="start">Reintento con la MISMA clave, y con el plazo que queda del total</text>
+<circle cx="29" cy="366" r="9" class="k-red"/>
+<text x="29" y="370" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<text x="46" y="370" class="t t-s" text-anchor="start">El servicio reconoce la clave: devuelve la respuesta guardada sin volver a restar 100</text>
+<circle cx="29" cy="382" r="9" class="k-red"/>
+<text x="29" y="386" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">7</text>
+<text x="46" y="386" class="t t-s" text-anchor="start">Efecto ocurrido una sola vez, aunque el mensaje viajó dos veces</text>
+</svg></div><figcaption><b>Reintentar sin miedo.</b> Dos líneas, la app y el servicio de puntos, con el tiempo hacia la derecha. ① La app envía «regalar 100 puntos» con la clave <code>k-7f3</code> y un plazo total de 2 s. ② El servicio lo aplica (354 → 254), pero la respuesta se pierde (✕). ③ El plazo del intento (400 ms) vence. ④ Espera con retroceso exponencial y <i>jitter</i>. ⑤ Reintenta con la misma clave. ⑥ El servicio reconoce la clave, no vuelve a restar y devuelve la respuesta guardada. ⑦ La app recibe el ok y el efecto ocurrió una sola vez.</figcaption></figure><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para el cliente remoto del servicio de puntos</h3></div><div class="code-copia"><pre><code>Contexto: servicio de puntos y carritos de Café Ejemplo; sigue AGENTS.md. Python con requests.
+El servicio acepta la cabecera Idempotency-Key y guarda la respuesta de cada clave durante 24 horas.
+
+Objetivo: la función regalar(de, a, puntos) que llama POST /regalos.
+- Genera una clave de idempotencia por regalo (uuid4), antes del primer intento, y mándala en cada
+  reintento. No generes una clave nueva por intento.
+- Plazo límite total de 2 segundos para la operación, medido con time.monotonic(). Cada intento recibe
+  como timeout lo que queda del plazo total, con un máximo de 0,4 s.
+- Reintenta solo errores transitorios: timeouts, errores de conexión y respuestas 502, 503 y 504,
+  como máximo 4 reintentos. Nunca reintentes un 400 ni un 422.
+- Espera exponencial con jitter completo entre intentos: tope de 0,1 s · 2^n, y la espera es un
+  número al azar entre 0 y ese tope. Si lo que queda del plazo es menor que la espera, no esperes
+  ni reintentes: falla.
+- Si se agota el plazo, lanza una excepción propia ResultadoIncierto que diga que el regalo pudo
+  aplicarse, para que quien llame decida; no lo presentes como un error ordinario.
+Restricciones: sin bibliotecas nuevas; sin time.sleep dentro de bucles sin plazo; el reloj de pared
+(time.time) no se usa para medir duraciones.
+Antes del código, dime los supuestos que hiciste y espera mi respuesta.
+Terminado: la función y pruebas con un servidor simulado que (1) pierde la primera respuesta
+después de aplicar, (2) tarda más que el plazo, (3) devuelve 503 tres veces y luego ok. En (1) el
+regalo debe aplicarse una sola vez.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="prose"><p>Cada línea viene de un fallo concreto. «Una clave por regalo, no por intento» es el error más común y más silencioso: con una clave nueva en cada intento la idempotencia no existe, aunque el código la tenga escrita. El <code>ResultadoIncierto</code> es una decisión de diseño que el asistente no toma solo: cuando el plazo se agota <i>no se sabe</i> si el regalo ocurrió, y esa incertidumbre debe llegar a quien puede resolverla. Y la prueba (1) es la que distingue el código seguro del que solo lo parece.</p></div></section>
+<section><h2>Prompt para replicación y elección de líder: usar un consenso probado (etcd, una biblioteca de Raft) y no escribir uno propio</h2><div class="prose"><p>Aquí el fallo más tentador del asistente es el contrario: <b>hace demasiado</b>. Pídele «que solo un nodo envíe los correos del día» y escribirá su propia elección de líder: cada nodo hace <i>ping</i> a los demás y gana el de menor identificador que responde. Con una partición de red cada lado cree ser el único vivo y ambos eligen líder: el <b>cerebro dividido</b> (<i>split brain</i>) del <a href="05-replicacion.html">capítulo 5</a>. El asistente no lo advierte, porque su prueba tiene un solo nodo.</p><p>La respuesta es la del capítulo 8: el consenso es difícil de escribir bien. No se le pide al asistente que lo escriba; se le pide que <b>use uno probado</b>: etcd o ZooKeeper con las recetas de Apache Curator (sección 4 del <a href="13-sistemas-reales.html">capítulo 13</a>). De etcd, <code>concurrency.Election</code> es la API del cliente oficial en <b>Go</b> (paquete <code>clientv3/concurrency</code>); en Python, el lenguaje de este capítulo, se usa la pasarela HTTP/JSON de etcd (la campaña con un arriendo y una transacción) o <code>etcdctl elect</code> lanzado como subproceso, no las bibliotecas etcd3 de PyPI. Para replicar datos, la replicación de la base elegida, con el nivel de consistencia que el negocio necesita.</p><p>Esto cambia lo que hay que pedir. El prompt no describe un algoritmo: describe <b>qué debe garantizarse</b> y <b>qué biblioteca</b> ya lo garantiza.</p></div><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para elegir líder de la tarea de correos del día</h3></div><div class="code-copia"><pre><code>Contexto: tres réplicas del servicio de correos de Café Ejemplo; solo una debe ejecutar la tarea
+diaria a la vez. Ya hay un clúster de etcd de tres miembros. Sigue AGENTS.md.
+
+Objetivo: que la réplica que gane la elección ejecute la tarea y que, si cae, otra la tome.
+- Usa la elección de líder de etcd sobre un arriendo de 10 segundos: en Python, la pasarela
+  HTTP/JSON (concede el arriendo con /v3/lease/grant y crea la clave del candidato con /v3/kv/txn
+  solo si no existe) o `etcdctl elect` como subproceso; en Go, concurrency.Election. No escribas una elección propia, ni con ping, ni con identificadores, ni con
+  la hora de las máquinas.
+- La réplica debe saber que perdió el liderazgo: si el arriendo se pierde o la sesión cae, deja de
+  trabajar y vuelve a postularse. No se asume que sigue siendo líder por haberlo sido.
+- La tarea escribe en el almacén de correos enviados: cada escritura lleva el token de cercado
+  (la revisión de la clave del líder) y el almacén rechaza el menor al más alto visto.
+- Las lecturas de configuración compartida en etcd son linealizables (el valor por omisión).
+Restricciones: sin bibliotecas nuevas (requests y la biblioteca estándar); ningún sleep como sincronización.
+Antes del código, dime qué pasa en tu diseño con (a) una partición que aísla al líder, (b) una pausa
+de 15 segundos del proceso líder, (c) etcd sin mayoría. Espera mi respuesta.
+Terminado: el código y una prueba que pause al líder 15 s y compruebe que no hay dos réplicas
+escribiendo con efecto a la vez.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="prose"><p>La pregunta sobre (a), (b) y (c) obliga al asistente a razonar sobre el modelo de fallas antes de escribir: un diseño que responde «con (c) la tarea se detiene hasta que haya mayoría, porque prefiere no hacer nada a hacerlo por duplicado» es el correcto; uno que no sabe responder (c) supone que etcd siempre contesta. Y se pide el token en la tarea, no solo la elección: ser líder es una creencia que puede quedar vieja.</p></div></section>
+<section><h2>Prompt para cerrojos y arriendos: tokens de cercado (<i>fencing tokens</i>) y nunca confiar en el reloj local</h2><div class="prose"><p>Un <b>cerrojo distribuido</b> (<i>distributed lock</i>) es como el de un solo computador, con una diferencia que lo cambia todo: el que lo tiene puede <b>no enterarse de que dejó de tenerlo</b>. Como el dueño puede caerse con el cerrojo puesto, el servicio de cerrojos lo concede como un <b>arriendo</b> (<i>lease</i>): un permiso con vencimiento. Si el dueño no lo renueva, el arriendo expira y otro puede tomarlo.</p><p>El peligro lo explicó Martin Kleppmann con un ejemplo que se volvió clásico, y usa los números del curso. El proceso A toma el cerrojo y recibe el <b>token 33</b>. Se pausa (un recolector de basura, una máquina virtual detenida) por más de lo que dura el arriendo. El arriendo vence y el servicio se lo concede al proceso B, con el <b>token 34</b>. B escribe en el almacén. Después A despierta: su código dice «tengo el cerrojo», y su reloj local no le contradice, porque lo último que miró antes de la pausa decía que le quedaban 3 segundos. Escribe. Ahora <b>dos procesos fueron dueños a la vez</b>, y el segundo borró lo del primero (en Café Ejemplo: los dos cajeros venden el último pastel de <code>stock:3:14</code>).</p><p>Nada del código de A puede detectarlo. El arreglo está en el otro lado: el <b>token de cercado</b> (<i>fencing token</i>) es el número que el servicio de cerrojos asigna a cada concesión, creciente. El dueño lo envía con <b>cada escritura</b>, y el <b>almacén</b> lo compara con el más alto que ha visto: si el token es menor, rechaza. A, con 33, choca contra el 34 de B. La decisión no la toma quien cree ser dueño, sino quien guarda el dato.</p></div><figure class="fig fig-flujo" id="14-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 500" style="min-width:760px" role="img" aria-label="Tokens de cercado, un diagrama espacio-tiempo con cuatro líneas: el cliente A, el servicio de cerrojos, el cliente B y el almacén. 1 y 2: A toma el cerrojo y recibe el token 33. 3: A se pausa 15 segundos. 4: el arriendo de 10 segundos vence. 5: B toma el cerrojo y recibe el token 34. 6: B escribe stock:3:14 igual a 0 con el token 34 y el almacén lo acepta y recuerda 34. 7: A despierta, cree que sigue siendo el dueño y escribe con el token 33. 8: el almacén rechaza la escritura porque 33 es menor que 34." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b144-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b144-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b144-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b144-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b144-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b144-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b144-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">TOKENS DE CERCADO: EL ALMACÉN RECHAZA AL DUEÑO ATRASADO</text>
+<text x="20" y="74" class="t t-b" text-anchor="start">A</text>
+<text x="20" y="88" class="t t-xs t-m" text-anchor="start">proceso lento</text>
+<line x1="130" y1="70" x2="880" y2="70" class="vida" />
+<text x="20" y="139" class="t t-b" text-anchor="start">cerrojos</text>
+<text x="20" y="153" class="t t-xs t-m" text-anchor="start">servicio</text>
+<line x1="130" y1="135" x2="880" y2="135" class="vida" />
+<text x="20" y="204" class="t t-b" text-anchor="start">B</text>
+<text x="20" y="218" class="t t-xs t-m" text-anchor="start">otro proceso</text>
+<line x1="130" y1="200" x2="880" y2="200" class="vida" />
+<text x="20" y="279" class="t t-b" text-anchor="start">almacén</text>
+<text x="20" y="293" class="t t-xs t-m" text-anchor="start">stock:3:14</text>
+<line x1="130" y1="275" x2="880" y2="275" class="vida" />
+<line x1="150" y1="70" x2="190" y2="135" class="ln s-red" marker-end="url(#b144-red)" />
+<line x1="205" y1="135" x2="245" y2="70" class="ln s-red" marker-end="url(#b144-red)" />
+<circle cx="165" cy="108" r="9" class="k-warm"/>
+<text x="165" y="112" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<circle cx="235" cy="108" r="9" class="k-warm"/>
+<text x="235" y="112" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<text x="245" y="58" class="t t-s t-b" text-anchor="middle">token 33</text>
+<rect x="270" y="61" width="330" height="18" rx="4" class="caja" />
+<text x="435" y="74" class="t t-s" text-anchor="middle">3 · pausa de 15 s (recolector de basura)</text>
+<circle cx="380" cy="135" r="6" class="k-warm"/>
+<text x="380" y="155" class="t t-s t-b k-warm" text-anchor="middle">4 · el arriendo (10 s) vence</text>
+<line x1="430" y1="200" x2="470" y2="135" class="ln s-red" />
+<line x1="485" y1="135" x2="525" y2="200" class="ln s-red" marker-end="url(#b144-red)" />
+<circle cx="445" cy="168" r="9" class="k-warm"/>
+<text x="445" y="172" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<text x="525" y="188" class="t t-s t-b" text-anchor="middle">token 34</text>
+<line x1="545" y1="200" x2="590" y2="275" class="ln s-enl" marker-end="url(#b144-enl)" />
+<circle cx="560" cy="238" r="9" class="k-warm"/>
+<text x="560" y="242" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<circle cx="590" cy="275" r="6" class="k-enl"/>
+<text x="590" y="297" class="t t-s" text-anchor="middle">acepta; recuerda 34</text>
+<circle cx="610" cy="70" r="5" class="k-warm"/>
+<line x1="610" y1="70" x2="700" y2="275" class="ln s-warm" marker-end="url(#b144-warm)" />
+<circle cx="650" cy="160" r="9" class="k-warm"/>
+<text x="650" y="164" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">7</text>
+<path d="M694 269L706 281M706 269L694 281" class="ln s-warm" style="stroke-width:2.6"/>
+<text x="700" y="297" class="t t-s t-b k-warm" text-anchor="middle">8 · rechaza: 33 &lt; 34</text>
+<text x="800" y="74" class="t t-s" text-anchor="middle">«sigo siendo el dueño»</text>
+<text x="450" y="335" class="t t-s t-m" text-anchor="middle">La pausa del proceso no se puede detectar desde adentro: al despertar, el reloj local dice que todo va bien.</text>
+<text x="450" y="350" class="t t-s t-m" text-anchor="middle">Solo quien guarda el dato puede decidir quién es el dueño, comparando el token.</text>
+<circle cx="29" cy="371" r="9" class="k-red"/>
+<text x="29" y="375" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<text x="46" y="375" class="t t-s" text-anchor="start">A pide el cerrojo a etcd y recibe el token 33</text>
+<circle cx="29" cy="387" r="9" class="k-red"/>
+<text x="29" y="391" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<text x="46" y="391" class="t t-s" text-anchor="start">etcd confirma: A cree que es el dueño</text>
+<circle cx="29" cy="403" r="9" class="k-red"/>
+<text x="29" y="407" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">3</text>
+<text x="46" y="407" class="t t-s" text-anchor="start">A se pausa 15 s (recolector de basura o máquina detenida) y no renueva el arriendo</text>
+<circle cx="29" cy="419" r="9" class="k-red"/>
+<text x="29" y="423" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">4</text>
+<text x="46" y="423" class="t t-s" text-anchor="start">El arriendo de 10 s vence y el servicio de cerrojos lo libera</text>
+<circle cx="29" cy="435" r="9" class="k-red"/>
+<text x="29" y="439" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<text x="46" y="439" class="t t-s" text-anchor="start">B toma el cerrojo y recibe el token 34</text>
+<circle cx="29" cy="451" r="9" class="k-red"/>
+<text x="29" y="455" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<text x="46" y="455" class="t t-s" text-anchor="start">B escribe stock:3:14 = 0 con el token 34: el almacén acepta y recuerda el 34</text>
+<circle cx="29" cy="467" r="9" class="k-red"/>
+<text x="29" y="471" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">7</text>
+<text x="46" y="471" class="t t-s" text-anchor="start">A despierta, cree que sigue siendo el dueño y escribe con el token 33</text>
+<circle cx="29" cy="483" r="9" class="k-red"/>
+<text x="29" y="487" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">8</text>
+<text x="46" y="487" class="t t-s" text-anchor="start">El almacén rechaza la escritura de A: 33 es menor que 34</text>
+</svg></div><figcaption><b>Tokens de cercado.</b> Cuatro líneas: A, el servicio de cerrojos, B y el almacén. A toma el cerrojo con el token 33 y se pausa 15 s. El arriendo (10 s) vence; B toma el cerrojo con el token 34 y escribe <code>stock:3:14 = 0</code>; el almacén acepta y recuerda el 34. A despierta, cree que sigue siendo el dueño y escribe con el 33: el almacén rechaza porque 33 &lt; 34.</figcaption></figure><div class="prose"><p>Con «dame un cerrojo distribuido en Python con Redis o etcd», lo habitual es una función que toma una clave con vencimiento, trabaja y la borra, y que antes de escribir <i>comprueba</i> si «todavía tiene el cerrojo» con la hora local. Esa comprobación se ve responsable y es inútil: el reloj se mira <b>antes</b> de la pausa, y los relojes de dos máquinas ni coinciden (<a href="03-tiempo-y-relojes.html">capítulo 3</a>). Renovar el arriendo desde otro hilo (<i>keepalive</i>) protege del trabajo lento, pero una pausa que detiene todo el proceso detiene también a ese hilo.</p></div><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para un cerrojo con arriendo y token de cercado</h3></div><div class="code-copia"><pre><code>Contexto: dos procesos de la caja pueden vender el último pastel (clave stock:3:14 en el almacén).
+Sigue AGENTS.md. El servicio de cerrojos es etcd.
+
+Objetivo: que solo un proceso modifique stock:3:14 a la vez, aun si uno se pausa.
+- Toma el cerrojo con un arriendo de 10 segundos y guarda su token de cercado: la revisión de
+  creación de la clave del cerrojo.
+- Cada escritura en el almacén lleva ese token. El almacén guarda el token más alto que ha visto
+  y rechaza con un error explícito cualquier escritura con un token menor.
+- Renueva el arriendo mientras trabajas, pero NO supongas que la renovación te protege de una
+  pausa del proceso: el cercado es lo que protege.
+- No decidas «sigo siendo dueño» comparando relojes. Ni time.time() ni la hora del servidor.
+- Si el almacén rechaza tu escritura, no la reintentes con el mismo token: pierdes el cerrojo,
+  abandona la operación y avisa.
+Restricciones: nada de sleep como sincronización; las duraciones con time.monotonic().
+Antes del código, descríbeme la secuencia de eventos con una pausa de 15 s del proceso dueño.
+Terminado: el código y una prueba que pause al primer dueño 15 s y compruebe que su escritura es
+rechazada y que stock:3:14 termina en 0, no en -1.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="prose"><p>La última línea importa: la prueba no mira el código, mira el resultado <b>con la falla puesta</b>. Es la idea del capítulo 13 sobre comprobar, aplicada a un prompt. Un matiz: cuando el dato protegido vive en el <b>mismo</b> etcd, no hace falta un almacén aparte que compare tokens: la transacción de escritura puede incluir la condición «la clave de mi cerrojo sigue existiendo con esta revisión», y etcd rechaza la escritura si no. El token hay que construirlo a mano cuando el dato vive en otro sistema.</p><p>El laboratorio lo pone a prueba en un clúster simulado: elige el prompt y la causa de la demora de A, y mira si el último pastel se vendió una o dos veces.</p></div><div class="lab" id="14-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Demo o producción: un cerrojo distribuido generado con un prompt corto y con uno completo, puestos en el clúster simulado con una pausa larga del proceso; mira cuál deja escribir a dos dueños a la vez</h3></div><p class="hint">Elige qué le pides al asistente. El asistente simulado pone en el código lo que le pides y nada más. Con «Prompt corto» no hay ningún criterio marcado; con «Prompt completo», todos. Elige la causa de la demora de A (una pausa que detiene todo el proceso o un trabajo lento) y cuánto dura. Pulsa «Paso» para avanzar evento por evento, o «Ejecutar todo». Con el prompt corto, el último pastel se vende dos veces. Mira qué criterio lo arregla en cada causa: el <i>keepalive</i> basta si el trabajo es lento; solo el token de cercado protege de la pausa.</p><style>
+[id="14-lab-1"] .c14l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 4px}
+[id="14-lab-1"] .c14l1-pre{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}
+[id="14-lab-1"] .c14l1-lin{display:grid;gap:4px;margin:6px 0 10px}
+[id="14-lab-1"] .c14l1-lin label{display:flex;gap:8px;align-items:flex-start;font:500 .86rem/1.35 var(--f-display);cursor:pointer;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+[id="14-lab-1"] .c14l1-lin label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+[id="14-lab-1"] .c14l1-caja{overflow-x:auto;max-width:100%;border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:6px}
+[id="14-lab-1"] svg.c14l1-g{display:block;width:100%;min-width:640px;height:auto;font-family:var(--f-display)}
+[id="14-lab-1"] .c14l1-fila{stroke:var(--line);stroke-width:1.2;stroke-dasharray:3 5}
+[id="14-lab-1"] .c14l1-q{fill:var(--ink);font-weight:700;font-size:13px}
+[id="14-lab-1"] .c14l1-a{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.5}
+[id="14-lab-1"] .c14l1-b{fill:var(--good-soft);stroke:var(--good);stroke-width:1.5}
+[id="14-lab-1"] .c14l1-p{fill:var(--paper);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3}
+[id="14-lab-1"] .c14l1-d{fill:var(--accent)}
+[id="14-lab-1"] .c14l1-dx{fill:var(--warm)}
+[id="14-lab-1"] .c14l1-dn{fill:var(--paper);font-size:10px;font-weight:700;text-anchor:middle}
+[id="14-lab-1"] .c14l1-tl{fill:var(--muted);font-size:10px;text-anchor:middle}
+[id="14-lab-1"] .c14l1-ev{margin:4px 0 0;padding-left:0;list-style:none;display:grid;gap:2px;font:500 .84rem/1.4 var(--f-display)}
+[id="14-lab-1"] .c14l1-ev li{display:flex;gap:8px;padding:2px 6px;border-radius:5px}
+[id="14-lab-1"] .c14l1-ev li.x{background:var(--warm-soft)}
+[id="14-lab-1"] .c14l1-ev li b{font-family:var(--f-mono);min-width:3.2em;color:var(--muted)}
+[id="14-lab-1"] pre.c14l1-cod{margin:4px 0 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);font:500 .8rem/1.45 var(--f-mono);overflow-x:auto;white-space:pre}
+</style>
+<span class="c14l1-rot">Qué le pides al asistente</span>
+<div class="c14l1-pre" role="group" aria-label="Prompts de ejemplo">
+  <button type="button" id="c14l1-pc">Prompt corto</button>
+  <button type="button" id="c14l1-pp">Prompt completo</button>
+</div>
+<div class="c14l1-lin">
+  <label><input type="checkbox" id="c14l1-fen"> Cada escritura lleva el token de cercado y el almacén rechaza el menor al más alto que ya vio</label>
+  <label><input type="checkbox" id="c14l1-kee"> Renovar el arriendo desde otro hilo mientras se trabaja (<i>keepalive</i>)</label>
+  <label><input type="checkbox" id="c14l1-rel"> No decidir «sigo siendo dueño» con la hora local</label>
+</div>
+<div class="opciones" style="align-items:end">
+  <label>Qué retrasa al proceso A
+    <select id="c14l1-cau"><option value="pausa" selected>Una pausa que detiene todo el proceso (recolector de basura, máquina virtual detenida)</option><option value="lento">Un trabajo lento (su escritura tarda mucho en llegar)</option></select>
+  </label>
+  <label>Duración de la demora (s): <b id="c14l1-dv">15</b>
+    <input type="range" id="c14l1-d" min="0" max="20" step="1" value="15">
+  </label>
+  <label>Duración del arriendo (s): <b id="c14l1-tv">10</b>
+    <input type="range" id="c14l1-t" min="5" max="20" step="1" value="10">
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Controles de la simulación">
+  <button type="button" class="primary" id="c14l1-paso">Paso</button>
+  <button type="button" id="c14l1-todo">Ejecutar todo</button>
+  <button type="button" id="c14l1-rei">Reiniciar</button>
+</div>
+<span class="c14l1-rot">Los dos procesos, el servicio de cerrojos y el almacén (tiempo en segundos hacia la derecha)</span>
+<div class="c14l1-caja"><div id="c14l1-svg"></div></div>
+<ol class="c14l1-ev" id="c14l1-ev"></ol>
+<div class="readout texto" id="c14l1-out" aria-live="polite"></div>
+<span class="c14l1-rot">El código que el asistente simulado generó con tu prompt</span>
+<pre class="c14l1-cod" id="c14l1-cod"></pre>
+<p class="hint">Escenario: dos cajas quieren vender el último pastel de zanahoria de Mirador, <code>stock:3:14</code> = 1. A toma el cerrojo con el token 33 y lee el stock en el segundo 1; entonces se demora. B pide el cerrojo en el segundo 2 y, cuando lo obtiene, tarda un segundo en vender. Los tokens 33 y 34 son los del capítulo. El asistente simulado aplica una regla simple: pone en el código lo que le pides y nada más.</p></div></section>
+<section><h2>Prompt para consumidores y estado replicado: entrega al menos una vez con efecto exactamente una vez</h2><div class="prose"><p>Una cola de mensajes (<a href="https://aaramirez.github.io/backend/20-mensajeria.html" target="_blank" rel="noopener">Backend y APIs, cap. 20</a>) entrega cada mensaje <b>al menos una vez</b>: si el consumidor se cae antes de confirmar (<i>ack</i>), la reentrega. Una entrega «exactamente una vez» de punta a punta no es alcanzable en general (los dos generales del <a href="02-modelos-de-sistema-y-fallas.html">capítulo 2</a>); lo que sí se logra es un <b>efecto exactamente una vez</b>.</p><p>El truco es el de la idempotencia, en el lado del consumidor: cada mensaje trae un identificador, y el consumidor registra los identificadores que ya procesó. Lo importante es <b>cuándo</b> se registra. Si lo hace antes del efecto y se cae, el mensaje se pierde; si lo hace después y se cae entre medio, el efecto se repite. La única forma segura es que <b>el efecto y el registro ocurran en la misma transacción atómica</b> de la base de datos (<a href="https://aaramirez.github.io/bases-de-datos/11-transacciones-y-recuperacion.html" target="_blank" rel="noopener">Bases de datos, cap. 11</a>): o pasan los dos o no pasa ninguno. El <i>ack</i> a la cola va después de confirmar la transacción.</p></div><figure class="fig fig-flujo" id="14-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Consumidor con entrega al menos una vez y efecto exactamente una vez, un diagrama espacio-tiempo con tres líneas: la cola, el consumidor y la base de datos. 1: la cola entrega el mensaje m-81. 2: el consumidor abre una transacción que aplica el efecto y guarda el identificador m-81. 3: el consumidor se cae antes de confirmar a la cola. 4: sin confirmación, la cola reentrega m-81. 5: el consumidor intenta guardar m-81 y la base responde que ya existe, así que no aplica el efecto. 6: el consumidor confirma a la cola." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b145-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b145-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b145-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b145-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b145-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b145-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b145-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">AL MENOS UNA VEZ + DEDUPLICACIÓN EN LA MISMA TRANSACCIÓN = EFECTO UNA VEZ</text>
+<text x="20" y="79" class="t t-b" text-anchor="start">cola</text>
+<text x="20" y="93" class="t t-xs t-m" text-anchor="start">broker</text>
+<line x1="130" y1="75" x2="880" y2="75" class="vida" />
+<text x="20" y="154" class="t t-b" text-anchor="start">consumidor</text>
+<text x="20" y="168" class="t t-xs t-m" text-anchor="start">reiniciable</text>
+<line x1="130" y1="150" x2="880" y2="150" class="vida" />
+<text x="20" y="229" class="t t-b" text-anchor="start">base</text>
+<text x="20" y="243" class="t t-xs t-m" text-anchor="start">efecto + procesados</text>
+<line x1="130" y1="225" x2="880" y2="225" class="vida" />
+<line x1="160" y1="75" x2="215" y2="150" class="ln s-red" marker-end="url(#b145-red)" />
+<circle cx="172" cy="108" r="9" class="k-warm"/>
+<text x="172" y="112" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<line x1="230" y1="150" x2="275" y2="225" class="ln s-enl" marker-end="url(#b145-enl)" />
+<circle cx="246" cy="190" r="9" class="k-warm"/>
+<text x="246" y="194" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<circle cx="275" cy="225" r="6" class="k-enl"/>
+<text x="275" y="245" class="t t-s" text-anchor="middle">efecto + marca m-81</text>
+<path d="M324 144L336 156M336 144L324 156" class="ln s-warm" style="stroke-width:2.6"/>
+<circle cx="330" cy="130" r="9" class="k-warm"/>
+<text x="330" y="134" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">3</text>
+<rect x="345" y="66" width="150" height="18" rx="4" class="c-fis" />
+<text x="420" y="79" class="t t-xs" text-anchor="middle">espera sin ack</text>
+<line x1="500" y1="75" x2="555" y2="150" class="ln s-red" marker-end="url(#b145-red)" />
+<circle cx="512" cy="108" r="9" class="k-warm"/>
+<text x="512" y="112" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">4</text>
+<line x1="570" y1="150" x2="615" y2="225" class="ln s-fis" marker-end="url(#b145-fis)" />
+<circle cx="588" cy="190" r="9" class="k-warm"/>
+<text x="588" y="194" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<circle cx="615" cy="225" r="6" class="k-fis"/>
+<text x="615" y="245" class="t t-s" text-anchor="middle">m-81 ya existe: no repite</text>
+<line x1="630" y1="225" x2="690" y2="150" class="ln s-fis" marker-end="url(#b145-fis)" />
+<line x1="690" y1="150" x2="745" y2="75" class="ln s-red" marker-end="url(#b145-red)" />
+<circle cx="720" cy="108" r="9" class="k-warm"/>
+<text x="720" y="112" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<circle cx="29" cy="281" r="9" class="k-red"/>
+<text x="29" y="285" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">1</text>
+<text x="46" y="285" class="t t-s" text-anchor="start">La cola entrega m-81 (al menos una vez: puede entregar más)</text>
+<circle cx="29" cy="297" r="9" class="k-red"/>
+<text x="29" y="301" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">2</text>
+<text x="46" y="301" class="t t-s" text-anchor="start">El consumidor aplica el efecto Y guarda el id en una sola transacción de la base</text>
+<circle cx="29" cy="313" r="9" class="k-red"/>
+<text x="29" y="317" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">3</text>
+<text x="46" y="317" class="t t-s" text-anchor="start">Se cae antes de avisar a la cola</text>
+<circle cx="29" cy="329" r="9" class="k-red"/>
+<text x="29" y="333" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">4</text>
+<text x="46" y="333" class="t t-s" text-anchor="start">Sin ack, la cola reentrega m-81</text>
+<circle cx="29" cy="345" r="9" class="k-red"/>
+<text x="29" y="349" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">5</text>
+<text x="46" y="349" class="t t-s" text-anchor="start">La inserción del id falla porque ya existe: la transacción no cambia nada</text>
+<circle cx="29" cy="361" r="9" class="k-red"/>
+<text x="29" y="365" class="t t-s t-b" text-anchor="middle" style="fill:var(--paper)">6</text>
+<text x="46" y="365" class="t t-s" text-anchor="start">Ahora sí confirma a la cola; el efecto ocurrió una vez</text>
+</svg></div><figcaption><b>Al menos una vez más deduplicación, efecto una vez.</b> Tres líneas: la cola, el consumidor y la base. ① La cola entrega el mensaje <code>m-81</code>. ② El consumidor abre una transacción que aplica el efecto y guarda <code>m-81</code> como procesado. ③ El consumidor se cae antes de confirmar a la cola. ④ Sin <i>ack</i>, la cola reentrega <code>m-81</code>. ⑤ La inserción de <code>m-81</code> falla porque ya existe: la transacción no cambia nada. ⑥ El consumidor confirma a la cola.</figcaption></figure><div class="prose"><p>Es lo que un asistente casi nunca hace solo: lo habitual es procesar y hacer <i>ack</i>, o al revés, con la ventana de pérdida o de repetición abierta entre los dos pasos. Con el estado replicado vale lo mismo: la actualización debe ser <b>condicional</b> (comparar y escribir, como la transacción de etcd de la práctica) y no una lectura seguida de una escritura.</p><p>Para la práctica del capítulo hace falta otro prompt, esta vez para un <b>contador replicado</b>. Se habla con la pasarela HTTP de etcd, que intercambia <b>JSON</b> (<i>JavaScript Object Notation</i>, texto estructurado en pares clave-valor) y escribe los bytes en <b>base64</b> (una codificación que los reduce a letras y números). El estado vive en etcd (un clúster de verdad, en tu computador) y varios clientes lo incrementan al mismo tiempo, con reintentos.</p></div><div class="prompt"><div class="prompt-title"><span class="tag">Prompt para la IA</span><h3>Prompt para un contador replicado sobre etcd</h3></div><div class="code-copia"><pre><code>Contexto: etcd v3.7 corre en http://127.0.0.1:2379. Habla con su pasarela HTTP/JSON (/v3/kv/range,
+/v3/kv/put, /v3/kv/txn) usando requests; las claves y valores van en base64. Sigue AGENTS.md.
+
+Objetivo: un programa que incremente la clave «contador» N veces, y que pueda correr en dos
+procesos a la vez sin perder ni duplicar incrementos, aunque etcd se detenga unos segundos.
+- Cada incremento tiene un id único (cliente + número). El incremento es una transacción de etcd:
+  «si no existe aplicado/&lt;id&gt; y la clave contador no cambió desde que la leí (mod_revision),
+  entonces escribe contador+1 y aplicado/&lt;id&gt;».
+- Si la transacción falla, pide a etcd la clave aplicado/&lt;id&gt; en el mismo paso: si existe, el
+  incremento ya estaba aplicado (cuenta como hecho); si no, otro cliente ganó: lee de nuevo.
+- Cada llamada con timeout de 1 s. Los errores de red se reintentan con espera exponencial y
+  jitter completo, con un plazo total de 60 s por incremento, y el mismo id.
+- No reintentes sin id, no uses la hora para nada.
+Restricciones: solo requests y la biblioteca estándar. Nada de las bibliotecas etcd3 de PyPI.
+Terminado: el programa, un modo «total» que muestre el contador y cuántos ids aplicados hay,
+y la explicación de qué pasa si la respuesta de la transacción se pierde después de aplicarse.</code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un contador replicado sobre etcd: dos clientes, un etcd que se detiene y se reinicia, y el prompt del capítulo</h3></div><p>Vas a levantar <b>un</b> miembro de etcd en tu computador, correr dos clientes que incrementan el mismo contador y comprobar si algún incremento se perdió o se aplicó dos veces, primero con un cliente ingenuo (el de un prompt corto) y después con el que sale del prompt de arriba. Hay dos caminos: el programa de referencia de abajo (sin asistente ni cuenta) o pedírselo con el prompt anterior a un asistente de IA (algunos chats piden registrarse: es opcional). Necesitas Python 3 y el binario de etcd v3.7.4 de la práctica del capítulo 13 (si no la hiciste, descárgalo como allá). Detener tu propio etcd con Ctrl+C es seguro.</p><p>Crea la carpeta de trabajo con su entorno virtual e instala <code>requests</code>:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>New-Item -ItemType Directory -Force $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install requests</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>mkdir -p ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>pip install requests</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda este programa como <code>contador.py</code> en <code>distribuidos</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import base64</span>
+<span class="ln">import random</span>
+<span class="ln">import sys</span>
+<span class="ln">import time</span>
+<span class="ln"></span>
+<span class="ln">import requests</span>
+<span class="ln"></span>
+<span class="ln">BASE = "http://127.0.0.1:2379/v3/kv/"</span>
+<span class="ln">PLAZO_TOTAL = 60      # segundos que se está dispuesto a esperar por un incremento</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def b64(s):</span>
+<span class="ln">    return base64.b64encode(s.encode()).decode()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def llamar(ruta, cuerpo, pierde=0.0):</span>
+<span class="ln">    """Una llamada HTTP con plazo de 1 s. Con probabilidad `pierde` se simula que la respuesta</span>
+<span class="ln">    se perdió DESPUÉS de que etcd ya procesó la petición (el caso incierto del capítulo 1)."""</span>
+<span class="ln">    r = requests.post(BASE + ruta, json=cuerpo, timeout=1)</span>
+<span class="ln">    r.raise_for_status()</span>
+<span class="ln">    if random.random() &lt; pierde:</span>
+<span class="ln">        raise requests.Timeout("respuesta perdida (simulada)")</span>
+<span class="ln">    return r.json()</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def leer(clave):</span>
+<span class="ln">    r = llamar("range", {"key": b64(clave)})</span>
+<span class="ln">    if "kvs" not in r:</span>
+<span class="ln">        return 0, 0</span>
+<span class="ln">    kv = r["kvs"][0]</span>
+<span class="ln">    return int(base64.b64decode(kv["value"])), int(kv["mod_revision"])</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def incremento_ingenuo(pierde):</span>
+<span class="ln">    valor, _ = leer("contador")</span>
+<span class="ln">    llamar("put", {"key": b64("contador"), "value": b64(str(valor + 1))}, pierde)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def incremento_seguro(id_op, pierde):</span>
+<span class="ln">    """Una transacción: solo si este id_op no se aplicó antes y el contador no cambió desde que lo leí."""</span>
+<span class="ln">    valor, rev = leer("contador")</span>
+<span class="ln">    cuerpo = {</span>
+<span class="ln">        "compare": [</span>
+<span class="ln">            {"key": b64("aplicado/" + id_op), "target": "VERSION", "result": "EQUAL", "version": "0"},</span>
+<span class="ln">            {"key": b64("contador"), "target": "MOD", "result": "EQUAL", "mod_revision": str(rev)},</span>
+<span class="ln">        ],</span>
+<span class="ln">        "success": [</span>
+<span class="ln">            {"request_put": {"key": b64("contador"), "value": b64(str(valor + 1))}},</span>
+<span class="ln">            {"request_put": {"key": b64("aplicado/" + id_op), "value": b64("1")}},</span>
+<span class="ln">        ],</span>
+<span class="ln">        "failure": [{"request_range": {"key": b64("aplicado/" + id_op)}}],</span>
+<span class="ln">    }</span>
+<span class="ln">    r = llamar("txn", cuerpo, pierde)</span>
+<span class="ln">    if r.get("succeeded"):</span>
+<span class="ln">        return "aplicado"</span>
+<span class="ln">    ya = r["responses"][0]["response_range"].get("kvs")</span>
+<span class="ln">    return "ya estaba aplicado" if ya else "conflicto"</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def ejecutar(cliente, n, modo, pierde):</span>
+<span class="ln">    contadores = {"aplicado": 0, "ya estaba aplicado": 0, "conflicto": 0, "reintentos": 0}</span>
+<span class="ln">    for k in range(n):</span>
+<span class="ln">        id_op = f"{cliente}-{k}"</span>
+<span class="ln">        inicio = time.monotonic()</span>
+<span class="ln">        espera = 0.1</span>
+<span class="ln">        while True:</span>
+<span class="ln">            try:</span>
+<span class="ln">                if modo == "ingenuo":</span>
+<span class="ln">                    incremento_ingenuo(pierde)</span>
+<span class="ln">                    resultado = "aplicado"</span>
+<span class="ln">                else:</span>
+<span class="ln">                    resultado = incremento_seguro(id_op, pierde)</span>
+<span class="ln">            except (requests.RequestException, KeyError):</span>
+<span class="ln">                contadores["reintentos"] += 1</span>
+<span class="ln">                if time.monotonic() - inicio &gt; PLAZO_TOTAL:</span>
+<span class="ln">                    raise SystemExit(f"{id_op}: se agotó el plazo total")</span>
+<span class="ln">                espera = min(espera * 2, 2.0)</span>
+<span class="ln">                time.sleep(random.uniform(0, espera))      # espera exponencial con jitter completo</span>
+<span class="ln">                continue</span>
+<span class="ln">            if resultado == "conflicto":</span>
+<span class="ln">                contadores["conflicto"] += 1</span>
+<span class="ln">                continue                                   # otro cliente ganó: se lee de nuevo</span>
+<span class="ln">            contadores[resultado] += 1</span>
+<span class="ln">            break</span>
+<span class="ln">        time.sleep(0.1)</span>
+<span class="ln">    print(f"{cliente}: {n} incrementos pedidos, {contadores}")</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == "__main__":</span>
+<span class="ln">    modo = sys.argv[1]</span>
+<span class="ln">    if modo == "iniciar":</span>
+<span class="ln">        llamar("deleterange", {"key": b64("aplicado/"), "range_end": b64("aplicado0")})</span>
+<span class="ln">        llamar("put", {"key": b64("contador"), "value": b64("0")})</span>
+<span class="ln">        print("contador = 0")</span>
+<span class="ln">    elif modo == "total":</span>
+<span class="ln">        valor, _ = leer("contador")</span>
+<span class="ln">        marcas = llamar("range", {"key": b64("aplicado/"), "range_end": b64("aplicado0"), "count_only": True})</span>
+<span class="ln">        print(f"contador = {valor}; ids aplicados distintos = {marcas.get('count', 0)}")</span>
+<span class="ln">    else:</span>
+<span class="ln">        random.seed(int(sys.argv[5]) if len(sys.argv) &gt; 5 else None)</span>
+<span class="ln">        ejecutar(sys.argv[2], int(sys.argv[3]), modo, float(sys.argv[4]) if len(sys.argv) &gt; 4 else 0.0)</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 101 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En la terminal E, dentro de la carpeta de etcd (la que descomprimiste), arranca <b>un</b> miembro; se queda corriendo. Escribe sus datos en <code>default.etcd</code>, que se conserva entre reinicios:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>.\etcd</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>./etcd</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En otras dos terminales (A y B), dentro de <code>distribuidos</code> y con el entorno activado, haz primero la prueba del cliente <b>ingenuo</b>, con <b>pérdida de respuestas simulada</b> (con probabilidad 0,2, la respuesta se pierde después de que etcd ya procesó la petición). En A, prepara el contador y lanza el primer cliente; en B, lanza el segundo casi a la vez; cuando los dos terminen, pide el total en cualquiera:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python contador.py iniciar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python contador.py ingenuo A 50 0.2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python contador.py ingenuo B 50 0.2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python contador.py total</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 contador.py iniciar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 contador.py ingenuo A 50 0.2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 contador.py ingenuo B 50 0.2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 contador.py total</code><button type="button" class="copiar">Copiar</button></div></div></div><p>(El segundo <code>ingenuo</code>, <code>B</code>, va en la terminal B, y el <code>total</code>, al final, en la que quieras.) Después repite con el cliente <b>seguro</b>: <code>iniciar</code>, luego <code>seguro A 50 0.2</code> en A y <code>seguro B 50 0.2</code> en B a la vez, y <code>total</code>. La tercera prueba es con una falla real: <code>iniciar</code> otra vez y lanza a la vez <code>seguro A 100 0</code> en A y <code>seguro B 100 0</code> en B (sin pérdidas simuladas; duran unos once segundos). Apenas los lances, detén etcd con Ctrl+C en la terminal E, espera tres o cuatro segundos y vuélvelo a arrancar con el mismo comando; cuando los dos clientes terminen, pide el <code>total</code>.</p><ol class="steps"><li><span>Cuenta lo que esperabas: dos clientes por 50 incrementos son 100 (200 en la tercera prueba). Compara con lo que dice <code>total</code> en cada prueba.</span></li><li><span>Mira la línea que imprime cada cliente: cuántos reintentos hubo y, en el seguro, cuántos «ya estaba aplicado» (respuestas perdidas que el reintento descubrió).</span></li><li><span>Con un asistente, repite con el prompt corto («un contador en etcd con dos clientes») y compara; después revisa con la lista de criterios de la última sección cuál criterio falta.</span></li></ol><p><b>Qué observar:</b> con el cliente ingenuo el contador casi nunca llega a 100: pierde incrementos cuando los dos clientes leen el mismo valor a la vez, y a veces cuenta <b>de más</b> porque reintentó un incremento que ya se había aplicado (el resultado varía de una corrida a otra); además, no hay ids con los que reconstruir qué pasó. Con el cliente seguro el contador es <b>exactamente 100</b> (200 en la tercera prueba) y coincide con el número de ids aplicados distintos, incluso con respuestas perdidas (los reintentos que descubren que el id ya estaba aplicado) y con etcd detenido unos segundos: los clientes reciben errores de conexión, esperan con <i>jitter</i> y retoman donde estaban al volver etcd. Si un asistente generó el programa, anota qué criterio tuviste que volver a pedir (el plazo, el mismo id en cada reintento, la comparación por <code>mod_revision</code>): esos son los que su primera versión omitió.</p></div></section>
+<section><h2>Revisar lo generado: la lista de criterios distribuidos y las pruebas con particiones, relojes desfasados y nodos lentos</h2><div class="prose"><p>Lo que el asistente genera es el borrador de un colega rápido que <b>no ha visto fallar un sistema</b>. Se revisa con una lista de criterios y, sobre todo, con pruebas que provocan la falla. Cada criterio tiene su capítulo y su forma de comprobarlo:</p><div class="tbl"><table><thead><tr><th>#</th><th>Criterio</th><th>Cómo se comprueba</th><th>Capítulo</th></tr></thead><tbody><tr><td>1</td><td>Toda llamada de red tiene plazo explícito</td><td>Buscar en el código llamadas sin <code>timeout</code>; probar con un servidor que no responde</td><td>1</td></tr><tr><td>2</td><td>El plazo se propaga: cada salto recibe lo que queda</td><td>Leer el código y probar con dos servicios en cadena y uno lento</td><td>1</td></tr><tr><td>3</td><td>Reintentos acotados, con espera exponencial y <i>jitter</i></td><td>Probar con un servidor que devuelve 503: contar intentos y esperas</td><td>1</td></tr><tr><td>4</td><td>Los reintentos solo son de operaciones idempotentes o con clave</td><td>Probar con una respuesta perdida: el efecto ocurre una vez</td><td>1</td></tr><tr><td>5</td><td>La clave de idempotencia es una por operación, no por intento</td><td>Leer: ¿dónde se genera?</td><td>1</td></tr><tr><td>6</td><td>Ninguna decisión depende de la hora local</td><td>Buscar <code>time.time</code>; desfasar el reloj en una prueba</td><td>3</td></tr><tr><td>7</td><td>El líder o el dueño del cerrojo lo es por un consenso probado</td><td>Verificar que usa etcd o ZooKeeper y no una elección propia</td><td>8 y 9</td></tr><tr><td>8</td><td>Todo cerrojo lleva token de cercado y el dato lo comprueba</td><td>Pausar al dueño más que el arriendo</td><td>9 y 13</td></tr><tr><td>9</td><td>Entrega al menos una vez con efecto una vez (id + misma transacción)</td><td>Matar al consumidor entre la transacción y el ack</td><td>5</td></tr><tr><td>10</td><td>Lecturas del almacén linealizables donde el negocio lo pide</td><td>Leer el nivel de consistencia pedido</td><td>7</td></tr><tr><td>11</td><td>El archivo de instrucciones se siguió</td><td>Compararlo con el código</td><td>14</td></tr><tr><td>12</td><td>Las pruebas con fallas inyectadas pasan</td><td>La parte siguiente</td><td>14</td></tr></tbody></table></div><p>Casi todos los criterios se comprueban con una prueba que <b>provoca</b> la falla, y las fallas que hay que poder provocar son cuatro: una <b>partición de red</b> (cortar a un nodo del resto), un <b>nodo lento</b> (un servicio que responde después del plazo), un <b>reloj desfasado</b> (adelantar o atrasar la hora de una máquina) y un <b>reinicio a mitad</b> (matar al proceso entre dos pasos de una operación). En el entorno de pruebas se logran con servidores simulados que se portan mal a propósito, con un proxy que retrasa o descarta paquetes, o con las herramientas de inyección de fallas del capítulo 13. El criterio de terminado de cada prompt de arriba ya pide estas pruebas; la lista sirve para revisar que se hayan escrito de verdad y no solo mencionado.</p></div><figure class="fig fig-esquema" id="14-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 350" style="min-width:760px" role="img" aria-label="El circuito de la revisión. Cinco cajas en ciclo: el prompt con el archivo de instrucciones, el plan y los supuestos del asistente, el código generado, las pruebas con fallas inyectadas junto con la lista de criterios, y la decisión de aprobar. Una flecha de falló un criterio vuelve de las pruebas al prompt con la frase de corrección. Solo lo que pasa por todas las cajas llega a producción." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="b146-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="b146-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="b146-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="b146-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="b146-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="b146-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="b146-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker></defs>
+<text x="20" y="24" class="t t-xs t-b t-m" text-anchor="start">EL CIRCUITO DE LA REVISIÓN DE CÓDIGO DISTRIBUIDO</text>
+<rect x="20" y="110" width="160" height="80" rx="6" class="c-fis" />
+<text x="100.0" y="139.0" class="t t-s t-b" text-anchor="middle">Prompt</text>
+<text x="100.0" y="154.0" class="t t-s" text-anchor="middle">+ archivo de</text>
+<text x="100.0" y="169.0" class="t t-s" text-anchor="middle">instrucciones</text>
+<line x1="182" y1="150" x2="188" y2="150" class="ln s-red" marker-end="url(#b146-red)" />
+<rect x="190" y="110" width="160" height="80" rx="6" class="c-red" />
+<text x="270.0" y="139.0" class="t t-s t-b" text-anchor="middle">Plan y</text>
+<text x="270.0" y="154.0" class="t t-s" text-anchor="middle">supuestos,</text>
+<text x="270.0" y="169.0" class="t t-s" text-anchor="middle">tu visto bueno</text>
+<line x1="352" y1="150" x2="358" y2="150" class="ln s-red" marker-end="url(#b146-red)" />
+<rect x="360" y="110" width="160" height="80" rx="6" class="c-enl" />
+<text x="440.0" y="146.5" class="t t-s t-b" text-anchor="middle">Código</text>
+<text x="440.0" y="161.5" class="t t-s" text-anchor="middle">generado</text>
+<line x1="522" y1="150" x2="528" y2="150" class="ln s-red" marker-end="url(#b146-red)" />
+<rect x="530" y="110" width="160" height="80" rx="6" class="c-tra" />
+<text x="610.0" y="146.5" class="t t-s t-b" text-anchor="middle">Pruebas con fallas</text>
+<text x="610.0" y="161.5" class="t t-s" text-anchor="middle">+ lista de criterios</text>
+<line x1="692" y1="150" x2="698" y2="150" class="ln s-red" marker-end="url(#b146-red)" />
+<rect x="700" y="110" width="160" height="80" rx="6" class="c-apl" />
+<text x="780.0" y="146.5" class="t t-s t-b" text-anchor="middle">Aprobar</text>
+<text x="780.0" y="161.5" class="t t-s" text-anchor="middle">o volver a pedir</text>
+<path d="M610 192 V270 H100 V192" class="ln s-warm" marker-end="url(#b146-warm)" style="fill:none"/>
+<text x="355" y="290" class="t t-s t-b k-warm" text-anchor="middle">falló un criterio: se corrige el prompt con una frase y se repite</text>
+<text x="610" y="70" class="t t-xs t-m" text-anchor="middle">partición de red · reloj desfasado</text>
+<text x="610" y="85" class="t t-xs t-m" text-anchor="middle">nodo lento · reinicio a mitad</text>
+<line x1="610" y1="85" x2="610" y2="108" class="ln ln-d" marker-end="url(#b146-m)" />
+<text x="780" y="215" class="t t-s t-b k-enl" text-anchor="middle">pasa todo → producción</text>
+</svg></div><figcaption><b>El circuito de la revisión.</b> Cinco cajas en ciclo: el prompt con el archivo de instrucciones, el plan y los supuestos del asistente (con tu visto bueno), el código, las pruebas con fallas junto con la lista de criterios, y la decisión de aprobar o volver a pedir. Una flecha de «falló un criterio» vuelve de las pruebas al prompt con la frase de corrección. Solo lo que pasa por todas las cajas llega a producción.</figcaption></figure><div class="prose"><p>Una precaución: <b>el asistente también escribe pruebas</b>, y las suyas tienden a reflejar el código, no la falla (un servicio simulado que responde siempre bien pasa siempre). Pide que la prueba <b>falle primero contra la versión ingenua</b> y pase con la corregida, como hace la práctica.</p><p>El segundo laboratorio arma el prompt por piezas: cada casilla es un criterio, y una simulación (200 clientes que llaman a un servicio por una red que pierde respuestas) muestra el efecto de cada pieza.</p></div><div class="lab" id="14-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Arma el prompt por piezas: activa cada criterio (plazos, idempotencia, tokens de cercado, pruebas con fallas) y mira el código y las pruebas que se agregan</h3></div><p class="hint">Cada casilla agrega una línea al prompt, líneas al código que el asistente simulado genera y una prueba. Debajo, la simulación: 200 regalos de 100 puntos por una red que pierde el 20 % de las respuestas, con el servicio reiniciándose durante los primeros 60 ms. Sin ningún criterio, todos los clientes quedan colgados; al activar plazo y reintentos aparecen los regalos duplicados (hasta añadir la clave de idempotencia). Activa uno por uno y mira cuál cifra cambia. Con el <i>jitter</i>, mira cómo baja el máximo de clientes que reintentan en el mismo instante.</p><style>
+[id="14-lab-2"] .c14l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:10px 0 4px}
+[id="14-lab-2"] .c14l2-lin{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:4px;margin:6px 0 10px}
+[id="14-lab-2"] .c14l2-lin label{display:flex;gap:8px;align-items:flex-start;font:500 .84rem/1.35 var(--f-display);cursor:pointer;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+[id="14-lab-2"] .c14l2-lin label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+[id="14-lab-2"] .c14l2-pan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;align-items:start}
+[id="14-lab-2"] .c14l2-c{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);min-width:0}
+[id="14-lab-2"] pre.c14l2-p{margin:0;font:500 .78rem/1.45 var(--f-mono);white-space:pre;overflow-x:auto}
+[id="14-lab-2"] .c14l2-t{list-style:none;margin:0;padding:0;display:grid;gap:3px;font:500 .8rem var(--f-mono)}
+[id="14-lab-2"] .c14l2-t li{padding:2px 6px;border-radius:5px;background:var(--paper)}
+[id="14-lab-2"] .c14l2-t li.ok{background:var(--good-soft);color:var(--good)}
+[id="14-lab-2"] .c14l2-t li.no{background:var(--warm-soft);color:var(--warm)}
+[id="14-lab-2"] .c14l2-m{border-collapse:collapse;font:500 .84rem var(--f-mono);width:100%}
+[id="14-lab-2"] .c14l2-m td{padding:3px 6px;border-bottom:1px solid var(--line)}
+[id="14-lab-2"] .c14l2-m td.n{text-align:right;font-weight:700}
+[id="14-lab-2"] .c14l2-m tr.mal td.n{color:var(--warm)}
+[id="14-lab-2"] .c14l2-m tr.bien td.n{color:var(--good)}
+[id="14-lab-2"] .c14l2-barra{display:flex;height:14px;border-radius:7px;overflow:hidden;border:1px solid var(--line);margin:6px 0 2px;background:var(--paper)}
+[id="14-lab-2"] .c14l2-barra i{display:block;height:100%}
+</style>
+<div class="btns" role="group" aria-label="Prompts de ejemplo">
+  <button type="button" id="c14l2-pc">Prompt corto</button>
+  <button type="button" id="c14l2-pp">Prompt completo</button>
+</div>
+<span class="c14l2-rot">Criterios que agregas al prompt</span>
+<div class="c14l2-lin">
+  <label><input type="checkbox" id="c14l2-pla"> Plazo (<i>timeout</i>) de 0,4 s en cada llamada</label>
+  <label><input type="checkbox" id="c14l2-rei"> Reintentos acotados (hasta 4)</label>
+  <label><input type="checkbox" id="c14l2-bac"> Espera exponencial entre reintentos</label>
+  <label><input type="checkbox" id="c14l2-jit"> <i>Jitter</i> completo en la espera</label>
+  <label><input type="checkbox" id="c14l2-ide"> Clave de idempotencia, una por regalo</label>
+  <label><input type="checkbox" id="c14l2-cer"> Token de cercado en los cerrojos</label>
+  <label><input type="checkbox" id="c14l2-mon"> Reloj monotónico, nunca la hora local</label>
+  <label><input type="checkbox" id="c14l2-pru"> Pruebas con fallas inyectadas</label>
+</div>
+<div class="c14l2-pan">
+  <div class="c14l2-c"><span class="c14l2-rot">El prompt</span><pre class="c14l2-p" id="c14l2-prm"></pre></div>
+  <div class="c14l2-c"><span class="c14l2-rot">El código que se agrega</span><pre class="c14l2-p" id="c14l2-cod"></pre></div>
+  <div class="c14l2-c"><span class="c14l2-rot">Las pruebas</span><ul class="c14l2-t" id="c14l2-tst"></ul></div>
+</div>
+<span class="c14l2-rot">200 regalos de 100 puntos por una red que pierde el 20 % de las respuestas, con el servicio reiniciándose los primeros 60 ms</span>
+<div class="c14l2-c"><table class="c14l2-m" id="c14l2-met"></table>
+  <div class="c14l2-barra" id="c14l2-bar" aria-hidden="true"></div></div>
+<div class="readout texto" id="c14l2-out" aria-live="polite"></div>
+<div class="btns" role="group" aria-label="Controles">
+  <button type="button" id="c14l2-sem">Otra semilla</button>
+  <button type="button" id="c14l2-r">Reiniciar</button>
+</div>
+<p class="hint">El asistente simulado pone en el código lo que le pides y nada más. El prompt y el código usan las cifras del capítulo (plazo de 0,4 s, espera de 0,1 s · 2^n); la simulación es un modelo simplificado y determinista (la semilla fija el azar) que las reduce de escala para que los 200 clientes quepan en pocos milisegundos: un plazo de 30 ms por intento, una base de espera de 20 ms y 2 ms de ida y 2 de vuelta. Sin plazo, un cliente cuya petición o respuesta se pierde queda colgado para siempre. Sin clave de idempotencia, un reintento después de una respuesta perdida regala los puntos dos veces. El «pico de reintentos» cuenta los reintentos que caen en cualquier ventana de 10 ms.</p></div><div class="ml"><b>En la práctica</b><p>Tres hábitos al usar un asistente en código distribuido. <b>Uno</b>: el archivo de instrucciones vive en el repositorio y crece con cada «se me olvidó pedirlo»; cada falla vista en una revisión es una línea nueva. <b>Dos</b>: ningún criterio se da por cumplido porque el código «se ve bien»: se comprueba con la falla puesta. <b>Tres</b>: lo que el asistente no puede saber (qué consistencia necesita el negocio, cuánto tiempo vale una operación, qué hacer con un resultado incierto) lo decides tú y lo escribes en el prompt.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Las garantías distribuidas <b>se piden por escrito y se comprueban con fallas inyectadas</b>: el asistente supone una red perfecta. Lo que no se pide se queda en la demo: una llamada sin plazo que congela el proceso, un reintento que regala los puntos dos veces, un cerrojo que expira por la hora local y deja a dos dueños, un consumidor que repite el efecto al reiniciarse. El archivo de instrucciones fija una vez el modelo de fallas, las garantías, las bibliotecas aprobadas y las reglas; un prompt por pieza pide el cliente (plazo propagado, reintentos con <i>jitter</i>, una clave de idempotencia por operación), el líder (un consenso probado, no uno propio), el cerrojo (arriendo y token de cercado, nunca el reloj local) y el consumidor (al menos una vez, con efecto una vez en la misma transacción); y una lista de criterios, más las pruebas con partición, reloj desfasado, nodo lento y reinicio a mitad, decide qué llega a producción.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué un cliente que reintenta sin clave de idempotencia puede regalar los puntos dos veces?</summary><p>Porque si el servicio aplicó la operación y solo se perdió la respuesta, el cliente no puede saberlo y repite la petición: el servicio la ve como nueva y la aplica otra vez. Con una clave única por operación, el servicio reconoce la repetida y devuelve la respuesta guardada.</p></details><details><summary>¿Para qué sirve el <i>jitter</i> en el retroceso exponencial?</summary><p>Para que los clientes que fallaron al mismo tiempo no reintenten todos en los mismos instantes y vuelvan a aplastar al servicio: el azar reparte los reintentos en el tiempo.</p></details><details><summary>¿Por qué comprobar «todavía tengo el cerrojo» con la hora local antes de escribir no evita que haya dos dueños?</summary><p>Porque la hora se mira antes de una pausa del proceso y no cambia durante ella; al despertar, el código cree que el arriendo sigue vigente. Además, los relojes de dos máquinas no coinciden. Solo el almacén, comparando tokens de cercado, puede rechazar al dueño atrasado.</p></details><details><summary>¿Por qué no se le pide a un asistente que escriba una elección de líder propia?</summary><p>Porque el consenso es difícil de escribir bien y una elección ingenua (por <i>ping</i> o por identificador) produce cerebro dividido ante una partición. Es mejor usar etcd o ZooKeeper, que ya tienen consenso y años de fallas reales encima.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Cómo calcula un servicio el plazo que le queda cuando el reloj de cada máquina marca una hora distinta, y por qué gRPC envía un tiempo restante y no una hora límite?<small>Pista: busca «grpc-timeout header relative deadline clock skew».</small></li><li>¿Cómo se crea en etcd, con una transacción (Txn) y un arriendo, una clave que solo existe si nadie la tenía y que desaparece si su dueño se cae?<small>Pista: busca «etcd Txn compare create revision lease».</small></li><li>¿Qué es un presupuesto de reintentos (<i>retry budget</i>) y cómo evita que los reintentos de varios servicios encadenados aplasten a uno que ya está lento?<small>Pista: busca «retry budget microservices retry storm».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html" target="_blank" rel="noopener">How to do distributed locking <small>el análisis de Martin Kleppmann sobre arriendos y tokens de cercado, en inglés</small></a><a class="vid" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener">Timeouts, retries and backoff with jitter <small>la guía de la Builders' Library de Amazon, en inglés</small></a><a class="vid" href="https://etcd.io/docs/v3.7/learning/api/" target="_blank" rel="noopener">Documentación de etcd: API de gRPC y pasarela <small>las llamadas Range, Put y Txn que usa la práctica, en inglés</small></a><a class="vid" href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen <small>cómo se prueban de verdad los sistemas distribuidos con fallas, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="14-lab-1"]');
+  const $=s=>raiz.querySelector(s);
+  const NS='http://www.w3.org/2000/svg';
+  function sv(tag,at){const e=document.createElementNS(NS,tag);Object.keys(at||{}).forEach(k=>e.setAttribute(k,at[k]));return e;}
+  function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+  const f1=x=>(Math.round(x*10)/10).toString().replace('.',',');
+  //<logica>
+  function plan(p){
+    const ev=[],ttl=p.ttl,D=p.D,tw=1+D;
+    const add=(t,q,x,k)=>ev.push({t:t,q:q,x:x,k:k});
+    const renov=p.kee&&p.cau==='lento';
+    const exp=renov?Infinity:ttl;
+    const sol=!renov&&tw>ttl;
+    add(0,'A','toma el cerrojo con un arriendo de '+ttl+' s: recibe el token 33','a');
+    add(1,'A','lee stock:3:14 = 1 y '+(p.rel?'sigue sin mirar el reloj':'comprueba su reloj: aún le quedan '+(ttl-1)+' s de arriendo (la comprobación ocurre antes de la demora)'),'a');
+    add(1,'A',(p.cau==='pausa'?'se pausa '+D+' s: se detiene todo el proceso':'su escritura se alarga '+D+' s')+(p.kee?(p.cau==='pausa'?' (su hilo de renovación también)':'; el hilo de renovación sigue renovando el arriendo'):''),'a');
+    add(2,'B','pide el cerrojo: lo tiene A, espera','b');
+    let ventas=1,sol2=sol,acept=true;
+    if(sol){
+      add(exp,'L','el arriendo de A vence: el servicio borra su cerrojo','a');
+      add(exp,'B','obtiene el cerrojo: token 34','b');
+      add(exp+1,'B','lee stock = 1 y escribe stock = 0 con el token 34: vende el último pastel','b');
+      add(exp+1,'S','acepta la escritura de B (token más alto visto: 34)','s');
+      add(tw,'A','despierta creyendo que sigue siendo el dueño y escribe stock = 0'+(p.fen?' con el token 33':''),'a');
+      if(p.fen){add(tw,'S','RECHAZA la escritura de A: token 33 < 34','x');add(tw,'A','el almacén lo rechazó: abandona, no confirma la venta','a');ventas=1;acept=false;}
+      else{add(tw,'S','acepta la escritura de A y pisa la de B (no sabe quién es el dueño)','x');add(tw,'A','confirma la venta','x');ventas=2;}
+    }else{
+      if(renov)add(ttl/3,'A','el hilo de renovación extiende el arriendo (y lo sigue haciendo cada '+f1(ttl/3)+' s)','a');
+      add(tw,'A','escribe stock = 0'+(p.fen?' con el token 33':'')+': vende el último pastel','a');
+      add(tw,'S','acepta la escritura de A','s');
+      add(tw,'A','suelta el cerrojo','a');
+      add(tw,'L','concede el cerrojo a B: token 34','b');
+      add(tw+1,'B','lee stock = 0: ya no hay pastel, no vende','b');
+    }
+    ev.sort((a,b)=>a.t-b.t);
+    return {ev:ev,ventas:ventas,dos:sol,acepto:acept,tw:tw,exp:exp,renov:renov};
+  }
+  //</logica>
+  const DEF={fen:false,kee:false,rel:false,cau:'pausa',D:15,ttl:10};
+  const p=Object.assign({},DEF);let shown=0,P=plan(p);
+  function codigo(){
+    const L=[];
+    L.push('token = cerrojos.tomar("pastel", arriendo='+p.ttl+')        # arriendo de '+p.ttl+' s');
+    if(p.kee)L.push('hilo_renovacion(token)                              # renueva el arriendo cada '+f1(p.ttl/3)+' s');
+    if(!p.rel){L.push('if time.time() > token.vence:                     # confía en el reloj local');L.push('    return                                        #   (se mira ANTES de la demora)');}
+    L.push('stock = almacen.leer("stock:3:14")');
+    L.push('...                                              # aquí ocurre la demora');
+    L.push(p.fen?'almacen.escribir("stock:3:14", stock - 1, token=token.numero)  # el almacén compara el token':'almacen.escribir("stock:3:14", stock - 1)');
+    L.push('cerrojos.soltar(token)');
+    return L.join('\n');
+  }
+  function pinta(){
+    $('#c14l1-dv').textContent=p.D;$('#c14l1-tv').textContent=p.ttl;
+    $('#c14l1-fen').checked=p.fen;$('#c14l1-kee').checked=p.kee;$('#c14l1-rel').checked=p.rel;
+    $('#c14l1-cod').textContent=codigo();
+    const ev=P.ev,Tm=Math.max(P.tw,isFinite(P.exp)?P.exp+2:0,8)+2,x0=80,W=x0+680,k=(W-x0-20)/Tm,H=210;
+    const svg=sv('svg',{viewBox:'0 0 '+W+' '+H,'class':'c14l1-g',role:'img','aria-label':'Línea de tiempo de A, el servicio de cerrojos, B y el almacén'});
+    const Y={A:34,L:84,B:134,S:184},nom={A:'A',L:'cerrojos',B:'B',S:'almacén'};
+    Object.keys(Y).forEach(q=>{svg.appendChild(sv('line',{x1:x0,y1:Y[q],x2:W-6,y2:Y[q],'class':'c14l1-fila'}));
+      const t=sv('text',{x:8,y:Y[q]+4,'class':'c14l1-q'});t.textContent=nom[q];svg.appendChild(t);});
+    for(let t=0;t<=Tm;t+=2){const e=sv('text',{x:x0+t*k,y:H-2,'class':'c14l1-tl'});e.textContent=t;svg.appendChild(e);}
+    const X=t=>x0+t*k;
+    // barras: demora de A, arriendos
+    svg.appendChild(sv('rect',{x:X(1),y:Y.A-10,width:Math.max(3,P.tw*k-k),height:20,rx:4,'class':'c14l1-p'}));
+    const tx=sv('text',{x:X(1)+4,y:Y.A+4,'class':'c14l1-tl',style:'text-anchor:start'});tx.textContent=p.cau==='pausa'?'pausa':'lento';svg.appendChild(tx);
+    const finA=P.dos?P.exp:(P.renov?P.tw:P.tw);
+    svg.appendChild(sv('rect',{x:X(0),y:Y.L-10,width:Math.max(3,(P.dos?P.exp:P.tw)*k),height:20,rx:4,'class':'c14l1-a'}));
+    const ta=sv('text',{x:X(0)+4,y:Y.L+4,'class':'c14l1-tl',style:'text-anchor:start'});ta.textContent='33';svg.appendChild(ta);
+    const bIni=P.dos?P.exp:P.tw;
+    svg.appendChild(sv('rect',{x:X(bIni),y:Y.L-10,width:Math.max(3,(Tm-bIni-1)*k),height:20,rx:4,'class':'c14l1-b'}));
+    const tb=sv('text',{x:X(bIni)+4,y:Y.L+4,'class':'c14l1-tl',style:'text-anchor:start'});tb.textContent='34';svg.appendChild(tb);
+    ev.forEach((e,i)=>{
+      if(i>=shown)return;
+      const x=X(e.t)+((i%3)-1)*4;
+      svg.appendChild(sv('circle',{cx:x,cy:Y[e.q],r:8,'class':e.k==='x'?'c14l1-dx':'c14l1-d'}));
+      const n=sv('text',{x:x,y:Y[e.q]+3.5,'class':'c14l1-dn'});n.textContent=i+1;svg.appendChild(n);
+    });
+    const g=$('#c14l1-svg');g.textContent='';g.appendChild(svg);
+    const ol=$('#c14l1-ev');ol.textContent='';
+    ev.forEach((e,i)=>{if(i>=shown)return;const li=h('li',e.k==='x'?'x':'');li.appendChild(h('b',null,(i+1)+' · '+f1(e.t)+' s'));li.appendChild(h('span',null,e.q+': '+e.x));ol.appendChild(li);});
+    const o=$('#c14l1-out');o.textContent='';const sp=h('span');
+    if(shown<ev.length){sp.textContent='Evento '+shown+' de '+ev.length+'. Pulsa «Paso» para continuar o «Ejecutar todo».';if(!shown)sp.textContent='Pulsa «Paso» para avanzar evento por evento, o «Ejecutar todo».';}
+    else if(P.dos&&P.ventas===2)sp.innerHTML='<b class="warn">Dos dueños a la vez: el último pastel se vendió dos veces.</b> El arriendo de A venció en el segundo '+P.exp+' mientras A seguía demorado; B tomó el cerrojo con el 34 y vendió, y A, que no se enteró, escribió igual. Nada en el código de A podía detectarlo, y el almacén no tenía con qué rechazarlo. Prueba a marcar la primera casilla (el token de cercado).';
+    else if(P.dos)sp.innerHTML='<b class="ok">Hubo dos dueños a la vez, pero el almacén los cercó:</b> la escritura de A con el token 33 fue rechazada porque ya había visto el 34. El último pastel se vendió una sola vez. A tuvo que abandonar, que es lo correcto.';
+    else sp.innerHTML='<b class="ok">Nunca hubo dos dueños:</b> '+(P.renov?'el hilo de renovación mantuvo el arriendo de A mientras trabajaba, así que B esperó. ':'A terminó antes de que venciera su arriendo ('+f1(P.tw)+' s frente a '+p.ttl+' s). ')+'El último pastel se vendió una sola vez. Prueba a alargar la demora, o a elegir una pausa del proceso con el <i>keepalive</i> marcado: el hilo de renovación también se detiene.';
+    o.appendChild(sp);
+  }
+  function cambia(){shown=0;P=plan(p);pinta();}
+  $('#c14l1-pc').addEventListener('click',()=>{p.fen=false;p.kee=false;p.rel=false;cambia();});
+  $('#c14l1-pp').addEventListener('click',()=>{p.fen=true;p.kee=true;p.rel=true;cambia();});
+  [['fen','#c14l1-fen'],['kee','#c14l1-kee'],['rel','#c14l1-rel']].forEach(([k,q])=>$(q).addEventListener('change',e=>{p[k]=e.target.checked;cambia();}));
+  $('#c14l1-cau').addEventListener('change',e=>{p.cau=e.target.value;cambia();});
+  $('#c14l1-d').addEventListener('input',e=>{p.D=+e.target.value;cambia();});
+  $('#c14l1-t').addEventListener('input',e=>{p.ttl=+e.target.value;cambia();});
+  $('#c14l1-paso').addEventListener('click',()=>{if(shown<P.ev.length)shown++;pinta();});
+  $('#c14l1-todo').addEventListener('click',()=>{shown=P.ev.length;pinta();});
+  $('#c14l1-rei').addEventListener('click',()=>{Object.assign(p,DEF);$('#c14l1-cau').value=DEF.cau;$('#c14l1-d').value=DEF.D;$('#c14l1-t').value=DEF.ttl;cambia();});
+  pinta();
+})();
+</script>
+<script>
+(function(){
+  const raiz=document.querySelector('[id="14-lab-2"]');
+  const $=s=>raiz.querySelector(s);
+  function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+  //<logica>
+  const NC=200,TO=30,BASE=20,PL=0.2,CAIDO=60,LAT=2,MAXR=4;
+  function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function simula(c,seed){
+    const rnd=mulberry(seed),apl=new Array(NC).fill(0),cuelga=[],incierto=[],hechos=[];
+    const rt=[];let colg=0,inc=0,ok=0;
+    for(let i=0;i<NC;i++){
+      let s=rnd()*10,intento=0,visto=false,fin=false;
+      while(!fin){
+        const llega=s+LAT,sube=llega>=CAIDO;
+        let resp=false;
+        if(sube){if(!c.ide||!visto){apl[i]++;visto=true;}else visto=true;
+          resp=rnd()>=PL;}
+        if(c.pla){
+          if(resp){ok++;fin=true;}
+          else if(c.rei&&intento<MAXR){
+            intento++;
+            const cap=c.bac?BASE*Math.pow(2,intento-1):(c.jit?BASE:0);
+            const w=c.jit?rnd()*cap:cap;
+            s=s+TO+w;rt.push(s);
+          }else{inc++;fin=true;}
+        }else{
+          if(resp){ok++;}else colg++;
+          fin=true;
+        }
+      }
+    }
+    let pico=0;rt.sort((a,b)=>a-b);
+    for(let i=0,j=0;i<rt.length;i++){while(rt[i]-rt[j]>=10)j++;pico=Math.max(pico,i-j+1);}
+    const una=apl.filter(x=>x===1).length,dup=apl.filter(x=>x>1).length,nada=apl.filter(x=>x===0).length;
+    return {una:una,dup:dup,nada:nada,colg:colg,inc:inc,ok:ok,pico:pico,rt:rt.length};
+  }
+  function pruebas(c){
+    return [
+      ['test_servidor_no_responde','la llamada falla en 0,4 s en vez de colgarse',c.pla],
+      ['test_503_tres_veces','reintenta y termina bien a la cuarta',c.rei&&c.pla],
+      ['test_respuesta_perdida','el regalo se aplica una sola vez',c.pla&&(c.ide||!c.rei)],
+      ['test_espera_con_jitter','las esperas crecen y no coinciden',c.bac&&c.jit&&c.rei],
+      ['test_reloj_desfasado','con el reloj 5 s adelantado, mismo resultado',c.mon],
+      ['test_pausa_del_dueno','la escritura del dueño pausado es rechazada',c.cer]
+    ];
+  }
+  //</logica>
+  const DEF={pla:false,rei:false,bac:false,jit:false,ide:false,cer:false,mon:false,pru:false,seed:11};
+  const c=Object.assign({},DEF);
+  const ID={pla:'#c14l2-pla',rei:'#c14l2-rei',bac:'#c14l2-bac',jit:'#c14l2-jit',ide:'#c14l2-ide',cer:'#c14l2-cer',mon:'#c14l2-mon',pru:'#c14l2-pru'};
+  function prompt(){
+    const L=['Objetivo: la función regalar(de, a, puntos) que llama POST /regalos.'];
+    if(c.ide)L.push('- Una clave de idempotencia por regalo (uuid4), generada antes del primer intento y reenviada en cada reintento.');
+    if(c.pla)L.push('- Cada llamada con timeout de 0,4 s; si no hay respuesta, se considera fallida.');
+    if(c.rei)L.push('- Reintenta solo errores transitorios, como máximo 4 veces.');
+    if(c.bac)L.push('- Entre reintentos, espera exponencial: 0,1 s · 2^n.');
+    if(c.jit)L.push('- La espera es un número al azar entre 0 y ese tope (jitter completo).');
+    if(c.cer)L.push('- Los cerrojos llevan token de cercado; el almacén rechaza el menor al más alto visto.');
+    if(c.mon)L.push('- Las duraciones se miden con reloj monotónico; la hora local no decide nada.');
+    if(c.pru)L.push('Terminado: pruebas con servidor caído, 503, respuesta perdida, reloj desfasado y pausa del dueño.');
+    if(L.length===1)L.push('(sin más indicaciones)');
+    return L.join('\n');
+  }
+  function codigo(){
+    const L=[];
+    if(c.ide)L.push('clave = str(uuid.uuid4())            # una por regalo');
+    if(c.mon)L.push('limite = time.monotonic() + 2.0       # reloj monotónico');
+    L.push('for intento in range('+(c.rei?5:1)+'):');
+    L.push('    try:');
+    L.push('        r = requests.post(URL, json=datos'+(c.ide?', headers={"Idempotency-Key": clave}':'')+(c.pla?', timeout=0.4':'')+')');
+    L.push('        return r.json()');
+    L.push('    except requests.RequestException:');
+    if(c.rei){
+      if(c.bac||c.jit){
+        const tope=c.bac?'0.1 * 2 ** intento':'0.1';
+        L.push('        time.sleep('+(c.jit?'random.uniform(0, '+tope+')':tope)+')');
+      }else L.push('        continue                         # sin espera: reintenta ya');
+    }else L.push('        raise');
+    if(c.cer)L.push('almacen.escribir(clave, valor, token=token)   # el almacén compara el token');
+    return L.join('\n');
+  }
+  function pinta(){
+    Object.keys(ID).forEach(k=>{$(ID[k]).checked=c[k];});
+    $('#c14l2-prm').textContent=prompt();$('#c14l2-cod').textContent=codigo();
+    const ul=$('#c14l2-tst');ul.textContent='';
+    if(!c.pru){ul.appendChild(h('li','ok','test_regalo_feliz: pasa'));ul.appendChild(h('li',null,'(no pediste pruebas con fallas: nada se pone en rojo)'));}
+    else pruebas(c).forEach(t=>ul.appendChild(h('li',t[2]?'ok':'no',t[0]+': '+(t[2]?'pasa':'FALLA')+' · '+t[1])));
+    const r=simula(c,c.seed);
+    const tb=$('#c14l2-met');tb.textContent='';
+    [['Aplicados una sola vez',r.una,'bien'],['Aplicados dos o más veces (puntos regalados de más)',r.dup,r.dup?'mal':'bien'],['Nunca aplicados',r.nada,'' ],['Clientes colgados para siempre',r.colg,r.colg?'mal':'bien'],['Terminaron sin saber si se aplicó',r.inc,''],['Pico de reintentos en 10 ms',r.pico,'']].forEach(f=>{
+      const tr=h('tr',f[2]);tr.appendChild(h('td',null,f[0]));tr.appendChild(h('td','n',f[1]));tb.appendChild(tr);});
+    const bar=$('#c14l2-bar');bar.textContent='';
+    [[r.una,'var(--good)'],[r.dup,'var(--warm)'],[r.nada,'var(--muted)']].forEach(([n,col])=>{const i=h('i');i.style.width=(n/NC*100)+'%';i.style.background=col;bar.appendChild(i);});
+    const o=$('#c14l2-out');o.textContent='';const sp=h('span');
+    const malos=r.dup+r.colg;
+    sp.innerHTML=(malos?'<b class="warn">Con este prompt: '+r.dup+' regalos duplicados y '+r.colg+' clientes colgados.</b> ':'<b class="ok">Sin duplicados ni clientes colgados.</b> ')
+      +'De 200 regalos, '+r.una+' se aplicaron una sola vez ('+r.rt+' reintentos en total, con un pico de '+r.pico+' en 10 ms). '
+      +(!c.pru&&malos?'Y ninguna prueba se puso en rojo, porque ninguna prueba provoca la falla.':'')
+      +(c.pru?' Las pruebas que fallan señalan el criterio que falta en el prompt.':'');
+    o.appendChild(sp);
+  }
+  Object.keys(ID).forEach(k=>$(ID[k]).addEventListener('change',e=>{c[k]=e.target.checked;pinta();}));
+  $('#c14l2-pc').addEventListener('click',()=>{Object.keys(ID).forEach(k=>{c[k]=false;});pinta();});
+  $('#c14l2-pp').addEventListener('click',()=>{Object.keys(ID).forEach(k=>{c[k]=true;});pinta();});
+  $('#c14l2-sem').addEventListener('click',()=>{c.seed++;pinta();});
+  $('#c14l2-r').addEventListener('click',()=>{Object.assign(c,DEF);pinta();});
+  pinta();
+})();
+</script>
+</body>
+</html>

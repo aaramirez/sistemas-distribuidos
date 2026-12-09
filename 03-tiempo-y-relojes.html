@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tiempo y relojes · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="tiempo-y-relojes">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 03 DE 14</span><h1>Tiempo y relojes: físicos, de Lamport y vectoriales</h1><p class="lede">La app de Café Ejemplo agrega un Croissant al carrito 15 en un servidor, y diez milisegundos después la caja de Mirador quita el Capuchino en otro. Cada escritura llega a las réplicas con su hora y gana la de hora mayor, que no siempre es la más reciente: el carrito pierde un cambio y nadie recibe un error. Este capítulo explica por qué la hora del sistema no sirve para ordenar lo que pasó, qué sí sirve (la relación «ocurrió antes» de Lamport y los relojes que la capturan, de los lógicos a los vectoriales) y cómo se combinan relojes físicos y lógicos, con los relojes lógicos híbridos (*hybrid logical clocks*, HLC) y el TrueTime de Spanner.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Relojes físicos: deriva, sincronización con el algoritmo de Cristian y NTP (NTP explicado para todos está en Cómo funciona un telco)</h2><div class="prose"><p>En un solo computador, preguntar «¿qué pasó primero?» tiene respuesta: hay un reloj, y los eventos se numeran en el orden en que ese reloj los vio. En un clúster de varias máquinas cada una tiene el suyo, y los relojes de dos máquinas nunca marcan exactamente lo mismo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Imagina cinco cajeros de Café Ejemplo, cada uno con su reloj de pared, que anotan en un papel la hora de cada venta. Por la noche se juntan los papeles para ordenarlos por hora. Si un reloj va tres minutos atrasado, sus ventas aparecerán tres minutos antes de lo que ocurrieron, mezcladas con las de otro cajero de una manera que no corresponde a lo que pasó. Mientras los relojes se pongan en hora cada tanto, el error es pequeño, pero no es cero, y en cuanto una decisión depende de ese orden (¿cuál escritura vale?, ¿venció este permiso?), el error se vuelve un defecto.</p></div><div class="prose"><p>Un reloj de computador es un contador que se incrementa con las oscilaciones de un cristal de cuarzo. Dos cristales nunca vibran exactamente a la misma frecuencia, y la frecuencia cambia con la temperatura. A esa diferencia de ritmo se le llama <b>deriva</b> (<i>drift</i>), y se mide en partes por millón (<i>parts per million</i>, ppm): 1 ppm es un microsegundo de error por cada segundo. A la diferencia entre lo que marcan dos relojes en un instante se le llama <b>desfase</b> (<i>skew</i> u <i>offset</i>). El artículo de Spanner (Corbett y otros, 2012) toma como cota conservadora una deriva de 200 microsegundos por segundo, es decir, 200 ppm: <span class="math">200 \times 10^{-6} \times 86.400\,\text{s} \approx 17{,}3</span> segundos por día.</p></div><figure class="fig fig-comparacion" id="03-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 380" style="min-width:760px" role="img" aria-label="Deriva de un reloj de cuarzo con y sin sincronización. Eje horizontal: dos minutos en bloques de 30 segundos; eje vertical: error en milisegundos. Sin sincronizar, un reloj que deriva 200 microsegundos por segundo acumula 24 ms en dos minutos y sigue creciendo en línea recta. Con una corrección cada 30 segundos, el error sube hasta 6 ms y vuelve a cero en cada corrección, formando una sierra que nunca pasa de 6 ms. A la derecha, la cuenta: 200 microsegundos por segundo son 17,3 segundos por día." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c3d1-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c3d1-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c3d1-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c3d1-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c3d1-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c3d1-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c3d1-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">LA DERIVA DE UN RELOJ Y LA SIERRA DE LAS CORRECCIONES</text>
+<line x1="90" y1="320" x2="844.0" y2="320" class="ln"/>
+<line x1="90" y1="320" x2="90" y2="30.0" class="ln"/>
+<line x1="90.0" y1="320" x2="90.0" y2="325" class="ln"/>
+<text x="90.0" y="340" class="t t-s t-m" text-anchor="middle">0 s</text>
+<line x1="276.0" y1="320" x2="276.0" y2="325" class="ln"/>
+<text x="276.0" y="340" class="t t-s t-m" text-anchor="middle">30 s</text>
+<line x1="462.0" y1="320" x2="462.0" y2="325" class="ln"/>
+<text x="462.0" y="340" class="t t-s t-m" text-anchor="middle">60 s</text>
+<line x1="648.0" y1="320" x2="648.0" y2="325" class="ln"/>
+<text x="648.0" y="340" class="t t-s t-m" text-anchor="middle">90 s</text>
+<line x1="834.0" y1="320" x2="834.0" y2="325" class="ln"/>
+<text x="834.0" y="340" class="t t-s t-m" text-anchor="middle">120 s</text>
+<line x1="85" y1="320.0" x2="90" y2="320.0" class="ln"/>
+<text x="80" y="324.0" class="t t-s t-m" text-anchor="end">0 ms</text>
+<line x1="85" y1="264.0" x2="90" y2="264.0" class="ln"/>
+<text x="80" y="268.0" class="t t-s t-m" text-anchor="end">5 ms</text>
+<line x1="85" y1="208.0" x2="90" y2="208.0" class="ln"/>
+<text x="80" y="212.0" class="t t-s t-m" text-anchor="end">10 ms</text>
+<line x1="85" y1="152.0" x2="90" y2="152.0" class="ln"/>
+<text x="80" y="156.0" class="t t-s t-m" text-anchor="end">15 ms</text>
+<line x1="85" y1="96.0" x2="90" y2="96.0" class="ln"/>
+<text x="80" y="100.0" class="t t-s t-m" text-anchor="end">20 ms</text>
+<line x1="85" y1="40.0" x2="90" y2="40.0" class="ln"/>
+<text x="80" y="44.0" class="t t-s t-m" text-anchor="end">25 ms</text>
+<text x="462.0" y="362" class="t t-s t-m" text-anchor="middle">tiempo desde la última vez que se puso en hora</text>
+<line x1="90" y1="320" x2="834.0" y2="51.200000000000045" class="ln ln-d s-warm" style="stroke-width:2"/>
+<text x="826.0" y="43.200000000000045" class="t t-s t-b" text-anchor="end" style="fill:var(--warm)">sin sincronizar: 24 ms a los 2 min</text>
+<path d="M90.0 320 L276.0 252.8 L276.0 320 M276.0 320 L462.0 252.8 L462.0 320 M462.0 320 L648.0 252.8 L648.0 320 M648.0 320 L834.0 252.8 L834.0 320 " class="ln s-red" style="stroke-width:2.4"/>
+<text x="555.0" y="228.8" class="t t-s t-b" text-anchor="middle" style="fill:var(--c-red)">con una corrección cada 30 s: nunca pasa de 6 ms</text>
+<line x1="555.0" y1="234.8" x2="555.0" y2="248.8" class="ln ln-d"/>
+<rect x="700" y="125" width="190" height="112" rx="8" class="caja" style="stroke:var(--accent);stroke-width:1.6"/>
+<text x="795" y="147" class="t t-s t-b" text-anchor="middle">La cuenta</text>
+<text x="795" y="165" class="t t-s" text-anchor="middle">200 µs por segundo</text>
+<text x="795" y="179" class="t t-s" text-anchor="middle">= 200 ppm</text>
+<text x="795" y="193" class="t t-s" text-anchor="middle">× 86.400 s por día</text>
+<text x="795" y="207" class="t t-s" text-anchor="middle">= 17,3 s por día</text>
+<text x="795" y="228" class="t t-xs t-m" text-anchor="middle">× 30 s = 6 ms por bloque</text>
+</svg></div><figcaption><b>La deriva y la sierra de las correcciones.</b> Eje horizontal: dos minutos; eje vertical: el error de un reloj que deriva 200 µs por segundo. La línea punteada es el reloj que nadie corrige: llega a 24 ms en dos minutos y sigue subiendo en línea recta. La sierra azul es el mismo reloj puesto en hora cada 30 segundos: el error sube hasta 6 ms y vuelve a cero en cada corrección. A la derecha, la cuenta de 200 ppm.</figcaption></figure><div class="prose"><p>La solución es <b>sincronizar</b> (<i>clock synchronization</i>): consultar de vez en cuando a una máquina que tiene una hora mejor y corregir el reloj propio. La dificultad es que la consulta viaja por una red con retrasos que no se conocen. Si le preguntas la hora a un servidor y te contesta «las 10:00:00,000», cuando esa respuesta te llega ya pasó un rato, y no sabes cuánto.</p><p><b>El algoritmo de Cristian</b> (<i>Cristian's algorithm</i>, Flaviu Cristian, 1989) estima ese rato con lo único que el cliente sí puede medir: su propio tiempo de ida y vuelta (<i>round-trip time</i>, RTT). El cliente anota la hora de su reloj al enviar la petición (<span class="math">T_1</span>) y al recibir la respuesta (<span class="math">T_4</span>), y el servidor responde con su hora <span class="math">T_s</span>. Como no sabe cuánto tardó cada tramo, supone que fueron iguales y fija su reloj en</p><div class="math-display">T_s + \frac{T_4 - T_1}{2}.</div><p>El error de esa estimación tiene una cota que se puede demostrar sin suposiciones sobre la red, salvo que cada trayecto tarda al menos un mínimo <span class="math">m</span>. Sea <span class="math">\text{RTT} = T_4 - T_1</span>. La respuesta salió del servidor <span class="math">v</span> segundos antes de llegar, con <span class="math">m \le v \le \text{RTT} - m</span> (la ida tardó al menos <span class="math">m</span> también). La hora real del servidor al llegar la respuesta es <span class="math">T_s + v</span>, y la estimada, <span class="math">T_s + \text{RTT}/2</span>: el error es <span class="math">\text{RTT}/2 - v</span>, y está entre <span class="math">-(\text{RTT}/2 - m)</span> y <span class="math">+(\text{RTT}/2 - m)</span>. Con un RTT de 21 ms y un mínimo de 10 ms, el error no pasa de <span class="math">\pm 0{,}5</span> ms. Por eso conviene repetir la consulta varias veces y quedarse con la de menor RTT: es la que tiene la cota más estrecha.</p><p><b>NTP</b> (<i>Network Time Protocol</i>, protocolo de tiempo de red; versión 4 en el <a href="https://www.rfc-editor.org/rfc/rfc5905" target="_blank" rel="noopener">RFC 5905</a>, de 2010) es la forma de hacer eso a escala de Internet. Se apoya en cuatro marcas de tiempo por intercambio (la petición sale y llega, la respuesta sale y llega) en lugar de dos, lo que le permite restar el tiempo que el servidor tardó en procesar:</p><div class="math-display">\theta = \frac{(T_2 - T_1) + (T_3 - T_4)}{2}, \qquad \delta = (T_4 - T_1) - (T_3 - T_2),</div><p>donde <span class="math">\theta</span> es el desfase estimado y <span class="math">\delta</span> el retardo de ida y vuelta, con un error posible de <span class="math">\pm\delta/2</span> (el cálculo del diagrama siguiente). Los servidores se organizan en <b>estratos</b> (<i>strata</i>): el estrato 0 son los relojes de referencia (receptores del sistema de posicionamiento global, <i>Global Positioning System</i>, GPS, y relojes atómicos), el 1 son servidores conectados directamente a ellos, el 2 se sincroniza con el 1, y así. NTP combina varias fuentes, descarta las que se contradicen, y corrige el reloj con suavidad: acelera o frena un poco el ritmo si el error es chico, y solo lo salta de golpe si pasa de unos 125 ms. Qué es cada pieza de NTP, y cómo la usa una empresa de telecomunicaciones para sincronizar su red, está en <a href="https://aaramirez.github.io/telco/08-los-servicios-invisibles.html" target="_blank" rel="noopener">Cómo funciona un telco</a>; aquí solo importa cuánta precisión se puede esperar. En la práctica, NTP mantiene la hora en decenas de milisegundos por Internet y cerca de un milisegundo en una red local en buenas condiciones. Con hardware especial hay protocolos más precisos, como el protocolo de tiempo de precisión (<i>Precision Time Protocol</i>, PTP, IEEE 1588), que logra microsegundos si los equipos de la red ponen las marcas de tiempo.</p></div><figure class="fig fig-flujo" id="03-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 340" style="min-width:760px" role="img" aria-label="Intercambio de cuatro marcas de tiempo entre un cliente y un servidor de hora. El cliente envía la petición cuando su reloj marca T1 igual a 100,000; el servidor la recibe cuando su reloj marca T2 igual a 102,010 y responde cuando marca T3 igual a 102,011; el cliente recibe la respuesta cuando su reloj marca T4 igual a 100,021. El desfase estimado es 2,000 segundos y el retardo de ida y vuelta 20 milisegundos; el error posible es de más o menos 10 ms. El algoritmo de Cristian es el caso en que solo se usa la hora del servidor: ajusta el reloj a T3 más la mitad del viaje." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c3d2-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c3d2-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c3d2-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c3d2-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c3d2-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c3d2-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c3d2-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CRISTIAN Y NTP: CUATRO MARCAS DE TIEMPO, UN DESFASE Y UN RETARDO</text>
+<text x="56" y="84" class="t t-b" text-anchor="end">Cliente</text>
+<line x1="70" y1="80" x2="560" y2="80" class="ln"/>
+<text x="56" y="234" class="t t-b" text-anchor="end">Servidor</text>
+<line x1="70" y1="230" x2="560" y2="230" class="ln"/>
+<circle cx="120" cy="80" r="7" class="c-red"/>
+<circle cx="460" cy="80" r="7" class="c-red"/>
+<circle cx="270" cy="230" r="7" class="c-tra"/>
+<circle cx="310" cy="230" r="7" class="c-tra"/>
+<line x1="124" y1="86" x2="267" y2="222" class="ln s-red" marker-end="url(#c3d2-red)"/>
+<line x1="313" y1="222" x2="456" y2="86" class="ln s-tra" marker-end="url(#c3d2-tra)"/>
+<text x="120" y="56" class="t t-s t-b" text-anchor="middle">T1 = 100,000</text>
+<text x="120" y="69" class="t t-xs t-m" text-anchor="middle">envía la petición</text>
+<text x="460" y="56" class="t t-s t-b" text-anchor="middle">T4 = 100,021</text>
+<text x="460" y="69" class="t t-xs t-m" text-anchor="middle">recibe la respuesta</text>
+<text x="276" y="254" class="t t-s t-b" text-anchor="end">T2 = 102,010</text>
+<text x="276" y="267" class="t t-xs t-m" text-anchor="end">recibe la petición</text>
+<text x="304" y="254" class="t t-s t-b" text-anchor="start">T3 = 102,011</text>
+<text x="304" y="267" class="t t-xs t-m" text-anchor="start">envía la respuesta</text>
+<text x="182" y="160" class="t t-xs t-m" text-anchor="end">ida: 10 ms</text>
+<text x="394" y="160" class="t t-xs t-m" text-anchor="start">vuelta: 10 ms</text>
+<text x="290" y="216" class="t t-xs t-m" text-anchor="middle">1 ms</text>
+<text x="300" y="304" class="t t-xs t-m" text-anchor="middle">el servidor va 2 s adelantado del cliente (dato que el cliente no conoce)</text>
+<rect x="590" y="52" width="290" height="126" rx="6" class="caja"/>
+<text x="735" y="74" class="t t-s t-b" text-anchor="middle">NTP (RFC 5905)</text>
+<text x="604" y="94" class="t t-xs t-mono" text-anchor="start">desfase  θ = ((T2 − T1) + (T3 − T4)) / 2</text>
+<text x="604" y="111" class="t t-xs t-mono" text-anchor="start">            = (2,010 + 1,990) / 2 = +2,000 s</text>
+<text x="604" y="128" class="t t-xs t-mono" text-anchor="start">retardo  δ = (T4 − T1) − (T3 − T2)</text>
+<text x="604" y="145" class="t t-xs t-mono" text-anchor="start">            = 0,021 − 0,001 = 0,020 s</text>
+<text x="604" y="162" class="t t-xs t-mono" text-anchor="start">error posible de θ: ± δ / 2 = ± 10 ms</text>
+<rect x="590" y="192" width="290" height="88" rx="6" class="caja"/>
+<text x="735" y="212" class="t t-s t-b" text-anchor="middle">Cristian (1989)</text>
+<text x="604" y="232" class="t t-xs t-mono" text-anchor="start">poner el reloj en T3 + (T4 − T1) / 2</text>
+<text x="604" y="247" class="t t-xs t-mono" text-anchor="start">= 102,011 + 0,0105 = 102,0215 s</text>
+<text x="604" y="262" class="t t-xs t-mono" text-anchor="start">error posible: ± (RTT / 2 − mínimo)</text>
+</svg></div><figcaption><b>Cuatro marcas de tiempo, un desfase y un retardo.</b> El cliente envía la petición cuando su reloj marca <span class="math">T_1 = 100{,}000</span>; el servidor la recibe cuando el suyo marca <span class="math">T_2 = 102{,}010</span> y responde un milisegundo después (<span class="math">T_3 = 102{,}011</span>); el cliente recibe la respuesta cuando marca <span class="math">T_4 = 100{,}021</span>. El servidor va 2 s adelantado, cosa que el cliente no sabe: NTP calcula <span class="math">\theta = +2{,}000</span> s y <span class="math">\delta = 20</span> ms. Abajo a la derecha, Cristian usa solo la hora del servidor y suma la mitad del viaje.</figcaption></figure><div class="prose"><p>Dos precauciones que importan para lo que sigue. La primera: la hora de pared (<i>wall-clock time</i>, la que dice la fecha y la hora) puede <b>saltar hacia atrás</b> cuando NTP la corrige o cuando se agrega un <b>segundo intercalar</b> (<i>leap second</i>, el segundo que a veces se añade a UTC para que UTC, el tiempo universal coordinado o <i>Coordinated Universal Time</i>, siga a la rotación de la Tierra). Por eso medir cuánto tardó algo con la hora de pared es un error clásico: puede salir negativo. Para medir duraciones existe el <b>reloj monotónico</b> (<i>monotonic clock</i>), que solo avanza (<code>time.monotonic()</code> en Python, <code>CLOCK_MONOTONIC</code> en Linux), pero no tiene sentido entre máquinas: cada una cuenta desde un origen distinto. La segunda: sincronizar no elimina el desfase, lo acota, y ninguna cota vale si el servicio de sincronización falla.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mira cómo va tu reloj y estima un desfase con el algoritmo de Cristian</h3></div><p>Vas a hacer dos cosas. Primero, preguntarle a tu sistema operativo si su reloj está sincronizado, con qué fuente y con qué error. Segundo, ejecutar un servidor que tiene su reloj 2 s adelantado y un cliente que lo estima con el algoritmo de Cristian, sobre <code>localhost</code>: el servidor retrasa cada respuesta de forma aleatoria para imitar una red. Todo corre en tu máquina. Los programas de este curso viven en una carpeta <code>distribuidos</code>, con un entorno virtual. <b>Solo si todavía no la tienes</b>, créala (si ya existe, entra con <code>cd distribuidos</code> y activa el entorno):</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>New-Item -ItemType Directory -Force distribuidos | Out-Null</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Set-Location distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>mkdir -p distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Estos comandos solo leen el estado de la sincronización (los que consultan un servidor público de hora lo hacen como cualquier computador, y ninguno cambia tu reloj):</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac">macOS</button><button type="button" role="tab" data-so="linux">Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>w32tm /query /status</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>w32tm /stripchart /computer:time.windows.com /samples:3 /dataonly</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac"><div class="cmd-l"><code>sntp time.apple.com</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="linux"><div class="cmd-l"><code>chronyc tracking</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>timedatectl</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda este programa como <code>cristian.py</code>. El «reloj del servidor» es el contador de alta resolución de Python más 2 s; el cliente no lo sabe y lo estima.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import multiprocessing as mp</span>
+<span class="ln">import random</span>
+<span class="ln">import socket</span>
+<span class="ln">import time</span>
+<span class="ln"></span>
+<span class="ln">DESFASE = 2.0      # el reloj del servidor va 2 s adelantado (el cliente no lo sabe)</span>
+<span class="ln">PUERTO = 50123</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def reloj_servidor():</span>
+<span class="ln">    return time.perf_counter() + DESFASE</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def servidor(listo):</span>
+<span class="ln">    azar = random.Random(7)</span>
+<span class="ln">    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)</span>
+<span class="ln">    s.bind(('127.0.0.1', PUERTO))</span>
+<span class="ln">    listo.set()</span>
+<span class="ln">    while True:</span>
+<span class="ln">        _, origen = s.recvfrom(64)</span>
+<span class="ln">        time.sleep(azar.uniform(0.005, 0.015))   # lo que tardó en llegar la petición</span>
+<span class="ln">        marca = reloj_servidor()                 # el servidor lee su reloj</span>
+<span class="ln">        time.sleep(azar.uniform(0.005, 0.015))   # lo que tardará en volver la respuesta</span>
+<span class="ln">        s.sendto(repr(marca).encode(), origen)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == '__main__':</span>
+<span class="ln">    listo = mp.Event()</span>
+<span class="ln">    p = mp.Process(target=servidor, args=(listo,), daemon=True)</span>
+<span class="ln">    p.start()</span>
+<span class="ln">    listo.wait()</span>
+<span class="ln">    c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)</span>
+<span class="ln">    rondas = []</span>
+<span class="ln">    for i in range(1, 9):</span>
+<span class="ln">        t1 = time.perf_counter()                 # reloj del cliente al enviar</span>
+<span class="ln">        c.sendto(b'hora?', ('127.0.0.1', PUERTO))</span>
+<span class="ln">        datos, _ = c.recvfrom(64)</span>
+<span class="ln">        t4 = time.perf_counter()                 # reloj del cliente al recibir</span>
+<span class="ln">        rtt = t4 - t1</span>
+<span class="ln">        desfase = float(datos.decode()) + rtt / 2 - t4    # Cristian: hora del servidor ahora, menos la mía</span>
+<span class="ln">        error = desfase - DESFASE</span>
+<span class="ln">        rondas.append((rtt, desfase))</span>
+<span class="ln">        print(f'ronda {i}: RTT {rtt*1000:5.1f} ms   desfase estimado {desfase:+.4f} s   error real {error*1000:+5.1f} ms   cota +/-{rtt*500:.1f} ms')</span>
+<span class="ln">    rtt, desfase = min(rondas)</span>
+<span class="ln">    print(f'mejor ronda (RTT mínimo, {rtt*1000:.1f} ms): desfase {desfase:+.4f} s')</span>
+<span class="ln">    p.terminate()</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 46 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python cristian.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 cristian.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> en el primer bloque, la fuente de hora de tu sistema (en Windows, el «Origen» (<i>Source</i>) y la «Capa» (<i>Stratum</i>), que es el estrato de NTP; en Linux, <code>System time</code> y <code>Reference ID</code> de <code>chronyc</code>, o <code>System clock synchronized: yes</code> de <code>timedatectl</code>) y el desfase que mide contra un servidor público, que en una conexión normal es de unos pocos a unas decenas de milisegundos. En <code>cristian.py</code>, que cada ronda estima un desfase cercano a +2,0000 s y que el «error real» (que el cliente no conoce) queda siempre dentro de la cota de más o menos la mitad del RTT: los errores vienen de que la ida y la vuelta no duraron lo mismo, y la ronda de RTT más bajo tiene la cota más estrecha.</p></div></section>
+<section><h2>Por qué «el último que escribe gana» con la hora del sistema pierde datos</h2><div class="prose"><p>La consecuencia práctica más frecuente de los relojes desfasados está en un patrón muy común: <b>el último que escribe gana</b> (<i>last write wins</i>, LWW). Cuando dos réplicas reciben escrituras distintas para la misma clave, cada escritura lleva la hora en que se hizo y gana la de hora mayor. Es sencillo y converge: todas las réplicas eligen lo mismo. Cassandra lo hace así (su documentación dice que cada modificación lleva una marca de tiempo del reloj del cliente o, si no la trae, del coordinador, y que su corrección depende de esos relojes), y por eso aconseja tener NTP funcionando.</p><p>El problema se ve con el carrito del cliente 15, <code>carrito:15</code>, cuyo valor inicial es <code>{3: 1}</code>: un Capuchino (producto 3). El reloj de <code>n2</code> va <b>50 ms atrasado</b> respecto del de <code>n1</code>. En el tiempo real 0, la app agrega un Croissant (producto 13) en <code>n1</code>: el carrito pasa a <code>{3: 1, 13: 1}</code>, con la marca 1000 que le da el reloj de <code>n1</code>. Diez milisegundos después, la caja de Mirador quita el Capuchino en <code>n2</code>: el carrito pasa a <code>{}</code>, pero como el reloj de <code>n2</code> va atrasado, su marca es <span class="math">1010 - 50 = 960</span>. Al replicarse, cada réplica compara las marcas, y la mayor es 1000: gana la escritura de <code>n1</code>, que ocurrió <b>antes</b>. Las dos réplicas quedan con el Capuchino y el Croissant, y el cambio de la caja se perdió sin ningún error.</p></div><figure class="fig fig-flujo" id="03-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 340" style="min-width:760px" role="img" aria-label="Dos escrituras sobre carrito:15 con relojes desfasados. El reloj de n2 va 50 ms atrasado. En el tiempo real 0 la app escribe en n1 el carrito con Capuchino y Croissant, con marca 1000. Diez milisegundos después la caja quita el Capuchino en n2, con marca 960, porque su reloj va atrasado. Al replicarse, cada réplica se queda con la marca mayor: gana la escritura de n1, aunque ocurrió antes, y el cambio de la caja se pierde en silencio. Con relojes vectoriales, las marcas 1,0,0 y 0,1,0 son concurrentes y se conservan las dos versiones." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c3d3-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c3d3-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c3d3-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c3d3-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c3d3-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c3d3-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c3d3-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">«EL ÚLTIMO QUE ESCRIBE GANA» CON LA HORA DEL SISTEMA: carrito:15</text>
+<text x="56" y="114" class="t t-b" text-anchor="end">n1</text>
+<text x="56" y="224" class="t t-b" text-anchor="end">n2</text>
+<line x1="70" y1="110" x2="640" y2="110" class="ln"/>
+<line x1="70" y1="220" x2="640" y2="220" class="ln"/>
+<circle cx="150" cy="110" r="8" class="c-red"/>
+<circle cx="250" cy="220" r="8" class="c-apl"/>
+<text x="100" y="58" class="t t-s t-b" text-anchor="start">la app: put(carrito:15, {3:1, 13:1})</text>
+<text x="100" y="72" class="t t-xs t-m" text-anchor="start">en el tiempo real 0 ms; el reloj de n1 marca 1000</text>
+<text x="100" y="85" class="t t-xs t-m" text-anchor="start">→ marca de la escritura: 1000</text>
+<text x="170" y="254" class="t t-s t-b" text-anchor="start">la caja: put(carrito:15, {})  (quita el Capuchino)</text>
+<text x="170" y="269" class="t t-xs t-m" text-anchor="start">en el tiempo real 10 ms; el reloj de n2 (50 ms atrasado) marca 960</text>
+<text x="170" y="282" class="t t-xs t-m" text-anchor="start">→ marca de la escritura: 960</text>
+<circle cx="380" cy="110" r="5" class="c-red"/>
+<circle cx="380" cy="220" r="5" class="c-apl"/>
+<line x1="384" y1="114" x2="516" y2="212" class="ln s-red" marker-end="url(#c3d3-red)"/>
+<line x1="384" y1="216" x2="516" y2="118" class="ln s-apl" marker-end="url(#c3d3-apl)"/>
+<text x="380" y="96" class="t t-xs t-m" text-anchor="middle">(1000, {3:1, 13:1})</text>
+<text x="380" y="242" class="t t-xs t-m" text-anchor="middle">(960, {})</text>
+<circle cx="520" cy="110" r="8" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<circle cx="520" cy="220" r="8" class="c-red"/>
+<text x="520" y="96" class="t t-xs t-b" text-anchor="middle">960 &lt; 1000: descarta</text>
+<text x="520" y="244" class="t t-xs t-b" text-anchor="middle">1000 &gt; 960: acepta</text>
+<text x="600" y="134" class="t t-s t-mono" text-anchor="middle">{3:1, 13:1}</text>
+<text x="600" y="208" class="t t-s t-mono" text-anchor="middle">{3:1, 13:1}</text>
+<rect x="660" y="62" width="225" height="120" rx="8" class="caja" style="stroke:var(--warm);stroke-width:1.6"/>
+<text x="772" y="82" class="t t-s t-b" text-anchor="middle">Resultado con la hora</text>
+<text x="772" y="100" class="t t-xs" text-anchor="middle">Las dos réplicas quedan con</text>
+<text x="772" y="113" class="t t-xs" text-anchor="middle">el Capuchino y el Croissant.</text>
+<text x="772" y="126" class="t t-xs" text-anchor="middle">El cambio de la caja se</text>
+<text x="772" y="139" class="t t-xs" text-anchor="middle">perdió sin error ni aviso:</text>
+<text x="772" y="152" class="t t-xs" text-anchor="middle">ganó la marca mayor, no</text>
+<text x="772" y="165" class="t t-xs" text-anchor="middle">la escritura más reciente.</text>
+<rect x="660" y="198" width="225" height="106" rx="8" class="caja" style="stroke:var(--accent);stroke-width:1.6"/>
+<text x="772" y="218" class="t t-s t-b" text-anchor="middle">Con relojes vectoriales</text>
+<text x="772" y="236" class="t t-xs" text-anchor="middle">n1: [1, 0, 0]    n2: [0, 1, 0]</text>
+<text x="772" y="250" class="t t-xs" text-anchor="middle">ninguno es menor: son</text>
+<text x="772" y="264" class="t t-xs" text-anchor="middle">concurrentes. Se conservan</text>
+<text x="772" y="278" class="t t-xs" text-anchor="middle">las dos versiones y alguien</text>
+<text x="772" y="292" class="t t-xs" text-anchor="middle">decide cómo unirlas.</text>
+</svg></div><figcaption><b>«El último que escribe gana» con relojes desfasados.</b> En el tiempo real 0, la app escribe en <code>n1</code> el carrito con el Croissant (marca 1000); 10 ms después, la caja lo deja sin Capuchino en <code>n2</code> (marca 960, porque su reloj va 50 ms atrasado). Al replicarse en los dos sentidos, <code>n1</code> descarta la versión de <code>n2</code> (960 &lt; 1000) y <code>n2</code> acepta la de <code>n1</code> (1000 &gt; 960): el cambio de la caja se pierde. A la derecha, lo que verían relojes vectoriales: <code>[1,0,0]</code> y <code>[0,1,0]</code> son concurrentes y se conservan las dos versiones.</figcaption></figure><div class="prose"><p>Lo grave es que no hay manera de notarlo. Ninguna escritura falló ni dio un aviso, las réplicas coinciden entre sí y el cliente solo ve, más tarde, un carrito que no es el suyo. Y no hace falta un desfase de 50 ms: basta que los dos escritores estén más cerca en el tiempo de lo que el reloj puede resolver. Se suman dos problemas más: dos escrituras con la misma marca (el desempate suele ser arbitrario) y un reloj que salta hacia atrás (la escritura nueva queda con una marca menor y pierde). Los arriendos (<i>leases</i>, permisos con vencimiento) que vencen según el reloj local (<a href="09-raft.html">capítulo 9</a> y <a href="14-prompts-distribuidos-produccion.html">capítulo 14</a>) son otra trampa del mismo origen.</p><p>Hay tres salidas. Se puede <b>no usar la hora</b>, y detectar que las dos escrituras son concurrentes (lo que hacen los relojes vectoriales de este capítulo) para conservar las dos versiones y unirlas con una regla que entienda el dato (el <a href="05-replicacion.html">capítulo 5</a> y el <a href="12-crdt.html">capítulo 12</a> lo desarrollan). Se puede <b>ordenar con un único líder</b> que numera las escrituras, que es lo que hace el consenso (capítulos <a href="08-consenso-y-paxos.html">8</a> y <a href="09-raft.html">9</a>). O se puede <b>seguir usando la hora, pero acotando su error</b>, como hacen los relojes lógicos híbridos (<i>hybrid logical clocks</i>, HLC) y TrueTime al final de este capítulo.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Provoca el «el último gana» con dos réplicas y un reloj atrasado</h3></div><p>Vas a reproducir el carrito de arriba con dos procesos que son las réplicas <code>n1</code> y <code>n2</code>, y a ver cómo se pierde el cambio de la caja. Usa el mismo entorno de la práctica anterior (carpeta <code>distribuidos</code>). Para que corra igual en los tres sistemas, el «reloj» de cada réplica es el contador de alta resolución de Python más un sesgo; el de <code>n2</code> va 50 ms atrasado. Guarda este programa como <code>ultimo_gana.py</code>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import multiprocessing as mp</span>
+<span class="ln">import time</span>
+<span class="ln"></span>
+<span class="ln">SESGO_MS = {'n1': 0.0, 'n2': -50.0}      # el reloj de n2 va 50 ms atrasado</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def replica(nombre, canal):</span>
+<span class="ln">    """Una réplica de carrito:15: guarda (marca, valor) y se queda con la marca mayor."""</span>
+<span class="ln">    marca, valor = 0.0, {3: 1}            # estado inicial: un Capuchino</span>
+<span class="ln">    t0 = 0</span>
+<span class="ln">    canal.send('listo')</span>
+<span class="ln">    while True:</span>
+<span class="ln">        msg = canal.recv()</span>
+<span class="ln">        if msg[0] == 'inicio':            # el cero del tiempo, para que las marcas sean legibles</span>
+<span class="ln">            t0 = msg[1]</span>
+<span class="ln">        elif msg[0] == 'put':             # escritura de un cliente: la marca es la hora de ESTA máquina</span>
+<span class="ln">            ahora = (time.perf_counter_ns() - t0) / 1e6 + 1000.0 + SESGO_MS[nombre]</span>
+<span class="ln">            marca, valor = ahora, msg[1]</span>
+<span class="ln">            canal.send((marca, valor))</span>
+<span class="ln">        elif msg[0] == 'mezclar':         # replicación: gana la marca mayor</span>
+<span class="ln">            if msg[1][0] &gt; marca:</span>
+<span class="ln">                marca, valor = msg[1]</span>
+<span class="ln">            canal.send((marca, valor))</span>
+<span class="ln">        elif msg[0] == 'fin':</span>
+<span class="ln">            return</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == '__main__':</span>
+<span class="ln">    pipes = {}</span>
+<span class="ln">    for n in ('n1', 'n2'):</span>
+<span class="ln">        yo, otro = mp.Pipe()</span>
+<span class="ln">        pipes[n] = yo</span>
+<span class="ln">        mp.Process(target=replica, args=(n, otro), daemon=True).start()</span>
+<span class="ln">    for n in pipes:</span>
+<span class="ln">        pipes[n].recv()                              # esperar a que las dos réplicas estén listas</span>
+<span class="ln">    t0 = time.perf_counter_ns()</span>
+<span class="ln">    for n in pipes:</span>
+<span class="ln">        pipes[n].send(('inicio', t0))</span>
+<span class="ln">    pipes['n1'].send(('put', {3: 1, 13: 1}))        # la app agrega un Croissant en n1</span>
+<span class="ln">    m1 = pipes['n1'].recv()</span>
+<span class="ln">    time.sleep(0.010)                                # 10 ms después...</span>
+<span class="ln">    pipes['n2'].send(('put', {}))                    # ...la caja quita el Capuchino en n2</span>
+<span class="ln">    m2 = pipes['n2'].recv()</span>
+<span class="ln">    print(f'n1 escribió {m1[1]} con marca {m1[0]:.1f} ms')</span>
+<span class="ln">    print(f'n2 escribió {m2[1]} con marca {m2[0]:.1f} ms  (10 ms después, pero con el reloj atrasado)')</span>
+<span class="ln">    pipes['n1'].send(('mezclar', m2))                # replicación en los dos sentidos</span>
+<span class="ln">    pipes['n2'].send(('mezclar', m1))</span>
+<span class="ln">    print('tras replicar, n1 tiene', pipes['n1'].recv()[1])</span>
+<span class="ln">    print('tras replicar, n2 tiene', pipes['n2'].recv()[1])</span>
+<span class="ln">    print('el cambio de la caja se perdió sin ningún error')</span>
+<span class="ln">    v1, v2 = [1, 0, 0], [0, 1, 0]                    # relojes vectoriales [n1, n2, n3]</span>
+<span class="ln">    ordenados = all(a &lt;= b for a, b in zip(v1, v2)) or all(b &lt;= a for a, b in zip(v1, v2))</span>
+<span class="ln">    print('vectores', v1, 'y', v2, '-&gt;', 'ordenados' if ordenados else 'concurrentes: se conservan las dos versiones')</span>
+<span class="ln">    for n in pipes:</span>
+<span class="ln">        pipes[n].send(('fin',))</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 55 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python ultimo_gana.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 ultimo_gana.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> que la marca de <code>n1</code> es cercana a 1000 y la de <code>n2</code> a 961, aunque la escritura de <code>n2</code> ocurrió 10 ms después; que tras replicar las dos réplicas dicen <code>{3: 1, 13: 1}</code> (el Capuchino sigue en el carrito) sin ningún error, y que los vectores <code>[1, 0, 0]</code> y <code>[0, 1, 0]</code> sí delatan que las escrituras eran concurrentes. Cambia <code>-50.0</code> por <code>0.0</code> y vuelve a correr: sin desfase gana la caja, y el resultado correcto aparece por casualidad.</p></div></section>
+<section><h2>La relación «ocurrió antes» de Lamport (1978)</h2><div class="prose"><p>Si la hora no ordena los eventos, ¿qué los ordena? Leslie Lamport lo contestó en 1978 con un artículo, «Time, Clocks, and the Ordering of Events in a Distributed System», que es uno de los más citados de la computación. Su idea es que, sin reloj común, la única forma en que un evento puede <b>influir</b> en otro es que viaje información de uno a otro, y eso solo ocurre de dos maneras: porque son del mismo proceso, o porque entre ellos hay un mensaje.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en dos personas que se escriben cartas entre ciudades. Si Ana escribe una carta y Benito la lee y después contesta, es seguro que la lectura de Benito ocurrió después de la escritura de Ana, aunque ningún reloj lo diga. Pero si Ana escribe en Norte y Carla escribe en Sur sin que ninguna carta las conecte, no tiene sentido preguntar cuál escribió primero: ninguna pudo saber de la otra. Lamport lo toma de la relatividad: en la física, dos sucesos que ninguna señal puede unir no tienen un orden absoluto, y él se queda con el orden que las señales (aquí, los mensajes) permiten afirmar.</p></div><div class="prose"><p>Un sistema se modela así: un conjunto de procesos, cada uno con una secuencia de eventos (un paso local, el envío de un mensaje o la recepción de uno), y mensajes que se envían en un evento y se reciben en otro.</p></div><div class="enunciado enunciado-definicion" id="c3-antes"><p class="enunciado-t"><b>Definición 3.1</b> <span class="nombre">(ocurrió antes)</span></p><p>La relación <b>ocurrió antes</b> (<i>happened-before</i>), escrita <span class="math">a \to b</span>, es la menor relación entre eventos que cumple: 1. si <span class="math">a</span> y <span class="math">b</span> son eventos del mismo proceso y <span class="math">a</span> ocurre antes que <span class="math">b</span> en ese proceso, entonces <span class="math">a \to b</span>; 2. si <span class="math">a</span> es el envío de un mensaje y <span class="math">b</span> es la recepción de ese mismo mensaje, entonces <span class="math">a \to b</span>; 3. si <span class="math">a \to b</span> y <span class="math">b \to c</span>, entonces <span class="math">a \to c</span>.</p><p>Dos eventos <span class="math">a</span> y <span class="math">b</span> son <b>concurrentes</b> (<i>concurrent</i>), escrito <span class="math">a \parallel b</span>, si ni <span class="math">a \to b</span> ni <span class="math">b \to a</span>.</p></div><div class="prose"><p>La relación es un <b>orden parcial estricto</b> (<i>strict partial order</i>): es transitiva y no tiene ciclos. «Parcial» quiere decir que hay pares sin orden, los concurrentes; los órdenes parciales se estudian en <a href="https://aaramirez.github.io/matematicas-discretas/07-ordenes-parciales.html" target="_blank" rel="noopener">Matemáticas discretas</a>. Que <span class="math">a \to b</span> no significa que <span class="math">a</span> <b>causó</b> a <span class="math">b</span>, sino que pudo haberlo hecho: hay un camino por el que la información de <span class="math">a</span> pudo llegar a <span class="math">b</span>. Que <span class="math">a \parallel b</span> significa que ninguno pudo afectar al otro, no que «pasaron al mismo tiempo». Solo cuentan los mensajes del sistema: si dos usuarios se avisan por teléfono, la relación no lo ve.</p><p>El diagrama siguiente, que acompaña el resto del capítulo, es una escena de tres procesos con diez eventos y tres mensajes: <code>n1</code> hace <span class="math">a</span>, envía <span class="math">m_1</span> en <span class="math">b</span> y más tarde hace <span class="math">i</span> y recibe <span class="math">m_3</span> en <span class="math">j</span>; <code>n2</code> hace <span class="math">c</span>, recibe <span class="math">m_1</span> en <span class="math">d</span> y envía <span class="math">m_2</span> en <span class="math">e</span>; <code>n3</code> hace <span class="math">f</span>, recibe <span class="math">m_2</span> en <span class="math">g</span> y envía <span class="math">m_3</span> en <span class="math">h</span>. Algunas relaciones: <span class="math">a \to b</span> (mismo proceso), <span class="math">b \to d</span> (mensaje <span class="math">m_1</span>), <span class="math">b \to g</span> (por transitividad) y <span class="math">b \to j</span>. En cambio <span class="math">a \parallel c</span> e <span class="math">i \parallel e</span>, aunque en el dibujo <span class="math">i</span> queda a la derecha de <span class="math">e</span>.</p></div></section>
+<section><h2>Relojes de Lamport: un orden total consistente con la causalidad</h2><div class="prose"><p>Lamport no se detuvo en la teoría: dio una forma barata de numerar los eventos para que los números respeten la relación <span class="math">\to</span>. Cada proceso lleva un contador entero, su <b>reloj lógico</b> (<i>logical clock</i>, hoy <b>reloj de Lamport</b>, <i>Lamport clock</i>), y lo actualiza con dos reglas:</p><ul><li><b>Evento local o envío:</b> antes de cada evento, el proceso hace <span class="math">L \leftarrow L + 1</span>. Si el evento es un envío, el mensaje lleva el valor de <span class="math">L</span>.</li><li><b>Recepción:</b> el proceso hace <span class="math">L \leftarrow \max(L, L_m) + 1</span>, donde <span class="math">L_m</span> es el valor que traía el mensaje.</li></ul></div><figure class="fig fig-flujo" id="03-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Relojes de Lamport en un diagrama espacio-tiempo con tres procesos y tres mensajes. Eventos: a y b en n1 con relojes 1 y 2; b envía m1 a n2. En n2, c vale 1, d (recibe m1) vale 3, e (envía m2) vale 4. En n3, f vale 1, g (recibe m2) vale 5, h (envía m3) vale 6. En n1, i vale 3 y j (recibe m3) vale 7. Los eventos i (3) y e (4) son concurrentes aunque sus relojes de Lamport los ordenan; el reloj de Lamport puede ordenar eventos que no tienen relación de causa." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c3d4-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c3d4-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c3d4-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c3d4-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c3d4-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c3d4-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c3d4-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">RELOJES DE LAMPORT: UN NÚMERO POR EVENTO</text>
+<text x="66" y="104" class="t t-b" text-anchor="end">n1</text>
+<line x1="78" y1="100" x2="830" y2="100" class="ln"/>
+<text x="66" y="204" class="t t-b" text-anchor="end">n2</text>
+<line x1="78" y1="200" x2="830" y2="200" class="ln"/>
+<text x="66" y="304" class="t t-b" text-anchor="end">n3</text>
+<line x1="78" y1="300" x2="830" y2="300" class="ln"/>
+<line x1="243" y1="108" x2="377" y2="192" class="ln s-red" marker-end="url(#c3d4-red)"/>
+<text x="298.0" y="154.0" class="t t-xs t-b t-m" text-anchor="end">m1</text>
+<line x1="453" y1="208" x2="587" y2="292" class="ln s-red" marker-end="url(#c3d4-red)"/>
+<text x="514.0" y="256.0" class="t t-xs t-b t-m" text-anchor="end">m2</text>
+<line x1="663" y1="292" x2="797" y2="108" class="ln s-red" marker-end="url(#c3d4-red)"/>
+<text x="708.0" y="254.0" class="t t-xs t-b t-m" text-anchor="start">m3</text>
+<circle cx="170" cy="100" r="8" class="c-red"/>
+<text x="170" y="84" class="t t-s t-b" text-anchor="middle">a</text>
+<text x="170" y="126" class="t t-b" text-anchor="middle" style="font-size:15px">1</text>
+<circle cx="240" cy="100" r="8" class="c-red"/>
+<text x="240" y="84" class="t t-s t-b" text-anchor="middle">b</text>
+<text x="240" y="126" class="t t-b" text-anchor="middle" style="font-size:15px">2</text>
+<circle cx="310" cy="200" r="8" class="c-red"/>
+<text x="310" y="184" class="t t-s t-b" text-anchor="middle">c</text>
+<text x="310" y="226" class="t t-b" text-anchor="middle" style="font-size:15px">1</text>
+<circle cx="380" cy="200" r="8" class="c-red"/>
+<text x="380" y="184" class="t t-s t-b" text-anchor="middle">d</text>
+<text x="380" y="226" class="t t-b" text-anchor="middle" style="font-size:15px">3</text>
+<circle cx="450" cy="200" r="8" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="450" y="184" class="t t-s t-b" text-anchor="middle">e</text>
+<text x="450" y="226" class="t t-b" text-anchor="middle" style="font-size:15px">4</text>
+<circle cx="520" cy="300" r="8" class="c-red"/>
+<text x="520" y="284" class="t t-s t-b" text-anchor="middle">f</text>
+<text x="520" y="326" class="t t-b" text-anchor="middle" style="font-size:15px">1</text>
+<circle cx="590" cy="300" r="8" class="c-red"/>
+<text x="590" y="284" class="t t-s t-b" text-anchor="middle">g</text>
+<text x="590" y="326" class="t t-b" text-anchor="middle" style="font-size:15px">5</text>
+<circle cx="660" cy="300" r="8" class="c-red"/>
+<text x="660" y="284" class="t t-s t-b" text-anchor="middle">h</text>
+<text x="660" y="326" class="t t-b" text-anchor="middle" style="font-size:15px">6</text>
+<circle cx="730" cy="100" r="8" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="730" y="84" class="t t-s t-b" text-anchor="middle">i</text>
+<text x="730" y="126" class="t t-b" text-anchor="middle" style="font-size:15px">3</text>
+<circle cx="800" cy="100" r="8" class="c-red"/>
+<text x="800" y="84" class="t t-s t-b" text-anchor="middle">j</text>
+<text x="810" y="126" class="t t-b" text-anchor="middle" style="font-size:15px">7</text>
+<text x="450" y="352" class="t t-s t-mono" text-anchor="middle">regla: antes de cada evento, L ← L + 1; al recibir, L ← máx(L, L del mensaje) + 1</text>
+<text x="450" y="376" class="t t-s" text-anchor="middle" style="fill:var(--warm)">i (L = 3) y e (L = 4) son concurrentes, pero Lamport los pone en orden: L(i) &lt; L(e) no significa i → e</text>
+</svg></div><figcaption><b>Relojes de Lamport en la escena de tres procesos.</b> Debajo de cada evento, su reloj. <code>n1</code>: <span class="math">a = 1</span>, <span class="math">b = 2</span> (envía <span class="math">m_1</span>), <span class="math">i = 3</span>, <span class="math">j = 7</span> (recibe <span class="math">m_3</span>, que traía 6: <span class="math">\max(3, 6) + 1</span>). <code>n2</code>: <span class="math">c = 1</span>, <span class="math">d = 3</span> (recibe <span class="math">m_1</span> con 2: <span class="math">\max(1, 2) + 1</span>), <span class="math">e = 4</span>. <code>n3</code>: <span class="math">f = 1</span>, <span class="math">g = 5</span>, <span class="math">h = 6</span>. En rojo, <span class="math">i</span> (3) y <span class="math">e</span> (4): son concurrentes, pero el reloj de Lamport los pone en orden.</figcaption></figure><div class="prose"><p>La propiedad que importa es que los números nunca contradicen la causalidad.</p></div><div class="enunciado enunciado-teorema" id="c3-condicion"><p class="enunciado-t"><b>Teorema 3.2</b> <span class="nombre">(condición del reloj de Lamport)</span></p><p>Si <span class="math">a \to b</span>, entonces <span class="math">L(a) &lt; L(b)</span>.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c3-condicion">Teorema 3.2</a></summary><p>La relación <span class="math">\to</span> está generada por las reglas 1 y 2 de la definición y por la transitividad, así que basta con comprobar los dos casos básicos. Si <span class="math">a</span> y <span class="math">b</span> son del mismo proceso y <span class="math">a</span> precede a <span class="math">b</span>, entre ambos hubo al menos un incremento y el reloj nunca baja: <span class="math">L(a) &lt; L(b)</span>. Si <span class="math">a</span> es el envío de un mensaje con valor <span class="math">L_m = L(a)</span> y <span class="math">b</span> su recepción, <span class="math">L(b) = \max(L, L_m) + 1 &gt; L(a)</span>. Si <span class="math">a \to b</span> por transitividad, la cadena <span class="math">a = e_0 \to \dots \to e_k = b</span> de pasos básicos da <span class="math">L(e_0) &lt; \dots &lt; L(e_k)</span>. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>El recíproco <b>es falso</b>: <span class="math">L(a) &lt; L(b)</span> no implica <span class="math">a \to b</span>. En el diagrama, <span class="math">L(i) = 3 &lt; L(e) = 4</span>, pero <span class="math">i</span> y <span class="math">e</span> son concurrentes. El motivo es que un reloj de Lamport solo recuerda un número, y de un número no se puede recuperar qué eventos lo precedieron.</p><p>Aun así, es suficiente para algo valioso: <b>un orden total</b> (<i>total order</i>). Si se ordenan los eventos por <span class="math">(L, \text{identificador del proceso})</span>, comparando primero el reloj y desempatando con el número del proceso, se obtiene una forma de poner a todos los eventos en una sola fila que es consistente con <span class="math">\to</span> (si <span class="math">a \to b</span>, <span class="math">a</span> queda antes). No es «lo que pasó», porque los concurrentes se ordenan arbitrariamente, pero todos los procesos que usen la misma regla están de acuerdo. Lamport usó esto en el mismo artículo para la exclusión mutua distribuida (<i>distributed mutual exclusion</i>: que un solo proceso a la vez use un recurso), y es el origen de las difusiones de orden total del <a href="04-difusion-y-estado-global.html">capítulo 4</a>. Costo: un entero por proceso y un entero por mensaje.</p></div><div class="lab" id="03-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Un diagrama espacio-tiempo con tres procesos: agrega eventos y mensajes y mira los relojes de Lamport y vectoriales de cada uno</h3></div><p class="hint">Empieza con el ejemplo del diagrama: tres procesos y tres mensajes. Elige «Solo Lamport» y comprueba los números de la figura. Después pulsa «Empezar de cero» y arma tu escena: agrega un evento local en <code>n1</code>, envía un mensaje de <code>n1</code> a <code>n2</code> y entrégalo; fíjate en que la recepción toma el máximo y suma uno. Envía dos mensajes seguidos y entrégalos en el orden contrario al de envío. Cambia a «Solo vectorial» y mira cómo el mismo conjunto de eventos tiene números que dicen más.</p><style>
+[id="03-lab-1"] .c3l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:6px 0 4px}
+[id="03-lab-1"] .c3l1-caja{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:6px}
+[id="03-lab-1"] .c3l1-caja svg{display:block;max-width:none;font-family:var(--f-display)}
+[id="03-lab-1"] .c3l1-linea{stroke:var(--muted);stroke-width:1.4}
+[id="03-lab-1"] .c3l1-nom{font:700 13px var(--f-display);fill:var(--ink);text-anchor:end}
+[id="03-lab-1"] .c3l1-ev{fill:var(--c-red-s);stroke:var(--c-red);stroke-width:1.6}
+[id="03-lab-1"] .c3l1-ev.ult{stroke:var(--accent);stroke-width:3}
+[id="03-lab-1"] .c3l1-let{font:700 11px var(--f-display);fill:var(--ink);text-anchor:middle}
+[id="03-lab-1"] .c3l1-L{font:700 14px var(--f-display);fill:var(--ink);text-anchor:middle}
+[id="03-lab-1"] .c3l1-V{font:500 10px var(--f-mono);fill:var(--muted);text-anchor:middle}
+[id="03-lab-1"] .c3l1-msg{stroke:var(--c-red);stroke-width:1.5;fill:none}
+[id="03-lab-1"] .c3l1-msg.vuelo{stroke:var(--muted);stroke-dasharray:4 4}
+[id="03-lab-1"] .c3l1-mt{font:700 10px var(--f-display);fill:var(--muted);text-anchor:middle}
+[id="03-lab-1"] .c3l1-flecha{fill:var(--c-red)}
+[id="03-lab-1"] .c3l1-flecha.vuelo{fill:var(--muted)}
+[id="03-lab-1"] .c3l1-vuelo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:2em}
+[id="03-lab-1"] .c3l1-vuelo span{font:600 .82rem var(--f-display);color:var(--muted)}
+</style>
+<div class="opciones">
+  <label>Qué relojes mostrar
+    <select id="c3l1-modo">
+      <option value="ambos" selected>Lamport y vectorial</option>
+      <option value="L">Solo Lamport</option>
+      <option value="V">Solo vectorial</option>
+    </select>
+  </label>
+  <label>Evento local en
+    <select id="c3l1-p"><option value="0" selected>n1</option><option value="1">n2</option><option value="2">n3</option></select>
+  </label>
+  <label>Enviar un mensaje de
+    <select id="c3l1-de"><option value="0" selected>n1</option><option value="1">n2</option><option value="2">n3</option></select>
+  </label>
+  <label>a
+    <select id="c3l1-a"><option value="0">n1</option><option value="1" selected>n2</option><option value="2">n3</option></select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Agregar eventos">
+  <button type="button" class="primary" id="c3l1-loc">Agregar evento local</button>
+  <button type="button" class="primary" id="c3l1-env">Enviar mensaje</button>
+  <button type="button" id="c3l1-und">Deshacer el último</button>
+  <button type="button" id="c3l1-ej">Restaurar el ejemplo</button>
+  <button type="button" id="c3l1-vac">Empezar de cero</button>
+</div>
+<span class="c3l1-rot">Mensajes en vuelo (pulsa uno para entregarlo)</span>
+<div class="c3l1-vuelo" id="c3l1-vuelo" aria-live="polite"></div>
+<div class="c3l1-caja"><svg id="c3l1-svg" role="img" aria-label="Diagrama espacio-tiempo con tres procesos, sus eventos y los relojes de Lamport y vectoriales de cada evento"></svg></div>
+<div class="readout texto" id="c3l1-out" aria-live="polite"><span></span></div>
+<p class="hint">Cada punto es un evento; el tiempo avanza hacia la derecha en el orden en que los agregas. Un mensaje se envía en un evento y se recibe en otro, cuando tú lo entregas: entrega los mensajes en otro orden y mira cómo cambian los relojes del receptor. Los números de arriba son el reloj de Lamport (<code>L</code>) y el vector, con el orden <code>[n1, n2, n3]</code>.</p></div></section>
+<section><h2>Relojes vectoriales: detectar la concurrencia, con la demostración de que caracterizan la causalidad</h2><div class="prose"><p>Si lo que queremos es saber si <span class="math">a \to b</span> o <span class="math">a \parallel b</span>, un solo número no alcanza. La solución, propuesta de forma independiente por Colin Fidge y por Friedemann Mattern en 1988, es que cada proceso lleve <b>un contador por proceso</b>: un <b>reloj vectorial</b> (<i>vector clock</i>), un vector <span class="math">V</span> de <span class="math">n</span> enteros, uno por cada proceso del sistema, con el orden <span class="math">[n_1, n_2, n_3]</span>. El componente <span class="math">V[j]</span> de un proceso <span class="math">i</span> es lo que <span class="math">i</span> sabe de cuántos eventos ha hecho <span class="math">j</span>. Las reglas:</p><ul><li><b>Cada evento del proceso <span class="math">i</span></b> (local, envío o recepción): primero, si es una recepción, <span class="math">V \leftarrow</span> el máximo, componente por componente, de <span class="math">V</span> y del vector <span class="math">V_m</span> del mensaje; después, <span class="math">V[i] \leftarrow V[i] + 1</span>. Los envíos llevan una copia de <span class="math">V</span>.</li></ul><p>Los vectores se comparan componente por componente: <span class="math">V \le W</span> si <span class="math">V[k] \le W[k]</span> para todo <span class="math">k</span>, y <span class="math">V &lt; W</span> si <span class="math">V \le W</span> y <span class="math">V \ne W</span>. Un vector es menor que otro cuando el segundo ya sabe todo lo que sabía el primero y algo más.</p></div><figure class="fig fig-flujo" id="03-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 400" style="min-width:760px" role="img" aria-label="Relojes vectoriales en el mismo diagrama espacio-tiempo, con el orden de componentes n1, n2, n3. a vale [1,0,0], b [2,0,0], c [0,1,0], d [2,2,0], e [2,3,0], f [0,0,1], g [2,3,2], h [2,3,3], i [3,0,0], j [4,3,3]. Los eventos a y c son concurrentes porque ninguno de los dos vectores es menor o igual que el otro; b es anterior a d porque [2,0,0] es menor que [2,2,0] en todos los componentes." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c3d5-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c3d5-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c3d5-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c3d5-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c3d5-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c3d5-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c3d5-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">RELOJES VECTORIALES: UN CONTADOR POR PROCESO</text>
+<text x="66" y="104" class="t t-b" text-anchor="end">n1</text>
+<line x1="78" y1="100" x2="830" y2="100" class="ln"/>
+<text x="66" y="204" class="t t-b" text-anchor="end">n2</text>
+<line x1="78" y1="200" x2="830" y2="200" class="ln"/>
+<text x="66" y="304" class="t t-b" text-anchor="end">n3</text>
+<line x1="78" y1="300" x2="830" y2="300" class="ln"/>
+<line x1="243" y1="108" x2="377" y2="192" class="ln s-red" marker-end="url(#c3d5-red)"/>
+<text x="298.0" y="154.0" class="t t-xs t-b t-m" text-anchor="end">m1</text>
+<line x1="453" y1="208" x2="587" y2="292" class="ln s-red" marker-end="url(#c3d5-red)"/>
+<text x="514.0" y="256.0" class="t t-xs t-b t-m" text-anchor="end">m2</text>
+<line x1="663" y1="292" x2="797" y2="108" class="ln s-red" marker-end="url(#c3d5-red)"/>
+<text x="708.0" y="254.0" class="t t-xs t-b t-m" text-anchor="start">m3</text>
+<circle cx="170" cy="100" r="8" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="170" y="84" class="t t-s t-b" text-anchor="middle">a</text>
+<text x="170" y="124" class="t t-xs t-mono" text-anchor="middle">[1,0,0]</text>
+<circle cx="240" cy="100" r="8" class="c-red"/>
+<text x="240" y="84" class="t t-s t-b" text-anchor="middle">b</text>
+<text x="228" y="140" class="t t-xs t-mono" text-anchor="middle">[2,0,0]</text>
+<circle cx="310" cy="200" r="8" class="c-red" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="310" y="184" class="t t-s t-b" text-anchor="middle">c</text>
+<text x="310" y="224" class="t t-xs t-mono" text-anchor="middle">[0,1,0]</text>
+<circle cx="380" cy="200" r="8" class="c-red"/>
+<text x="380" y="184" class="t t-s t-b" text-anchor="middle">d</text>
+<text x="380" y="224" class="t t-xs t-mono" text-anchor="middle">[2,2,0]</text>
+<circle cx="450" cy="200" r="8" class="c-red"/>
+<text x="450" y="184" class="t t-s t-b" text-anchor="middle">e</text>
+<text x="458" y="224" class="t t-xs t-mono" text-anchor="end">[2,3,0]</text>
+<circle cx="520" cy="300" r="8" class="c-red"/>
+<text x="520" y="284" class="t t-s t-b" text-anchor="middle">f</text>
+<text x="520" y="324" class="t t-xs t-mono" text-anchor="middle">[0,0,1]</text>
+<circle cx="590" cy="300" r="8" class="c-red"/>
+<text x="590" y="284" class="t t-s t-b" text-anchor="middle">g</text>
+<text x="590" y="324" class="t t-xs t-mono" text-anchor="middle">[2,3,2]</text>
+<circle cx="660" cy="300" r="8" class="c-red"/>
+<text x="660" y="284" class="t t-s t-b" text-anchor="middle">h</text>
+<text x="660" y="324" class="t t-xs t-mono" text-anchor="middle">[2,3,3]</text>
+<circle cx="730" cy="100" r="8" class="c-red"/>
+<text x="730" y="84" class="t t-s t-b" text-anchor="middle">i</text>
+<text x="730" y="124" class="t t-xs t-mono" text-anchor="middle">[3,0,0]</text>
+<circle cx="800" cy="100" r="8" class="c-red"/>
+<text x="800" y="84" class="t t-s t-b" text-anchor="middle">j</text>
+<text x="808" y="124" class="t t-xs t-mono" text-anchor="start">[4,3,3]</text>
+<text x="450" y="352" class="t t-s t-mono" text-anchor="middle">regla: V[i]++ en cada evento de i; al recibir, V ← máx por componentes(V, V del mensaje) y luego V[i]++</text>
+<text x="450" y="376" class="t t-s" text-anchor="middle" style="fill:var(--warm)">a = [1,0,0] y c = [0,1,0]: ninguno es ≤ al otro, son concurrentes.  b = [2,0,0] &lt; d = [2,2,0]: b → d.</text>
+</svg></div><figcaption><b>Relojes vectoriales en la misma escena.</b> Cada evento lleva su vector con el orden <code>[n1, n2, n3]</code>: <span class="math">a = [1,0,0]</span>, <span class="math">b = [2,0,0]</span>, <span class="math">c = [0,1,0]</span>, <span class="math">d = [2,2,0]</span> (recibe <span class="math">m_1</span>: máximo de <span class="math">[0,1,0]</span> y <span class="math">[2,0,0]</span>, y luego suma uno al componente de <code>n2</code>), <span class="math">e = [2,3,0]</span>, <span class="math">f = [0,0,1]</span>, <span class="math">g = [2,3,2]</span>, <span class="math">h = [2,3,3]</span>, <span class="math">i = [3,0,0]</span> y <span class="math">j = [4,3,3]</span>. En rojo, <span class="math">a</span> y <span class="math">c</span>: ninguno de sus vectores es menor que el otro, son concurrentes.</figcaption></figure><div class="prose"><p>Lo que da valor al reloj vectorial es el teorema siguiente: los vectores no solo respetan la causalidad, <b>la caracterizan</b> de forma exacta. Para demostrarlo hace falta un lema que dice qué cuenta cada componente. Para un evento <span class="math">e</span>, llamemos <b>pasado</b> de <span class="math">e</span>, <span class="math">P(e)</span>, al conjunto formado por <span class="math">e</span> y por todos los eventos <span class="math">x</span> con <span class="math">x \to e</span>.</p></div><div class="enunciado enunciado-lema" id="c3-lema-vector"><p class="enunciado-t"><b>Lema 3.3</b> <span class="nombre">(qué cuenta un vector)</span></p><p>Para todo evento <span class="math">e</span> y todo proceso <span class="math">j</span>, <span class="math">V(e)[j]</span> es el número de eventos del proceso <span class="math">j</span> que pertenecen a <span class="math">P(e)</span>. Además, esos eventos son los primeros <span class="math">V(e)[j]</span> eventos de <span class="math">j</span>.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c3-lema-vector">Lema 3.3</a></summary><p>Primero, la segunda afirmación: si un evento <span class="math">x</span> de <span class="math">j</span> está en <span class="math">P(e)</span> y <span class="math">x'</span> es un evento anterior de <span class="math">j</span>, entonces <span class="math">x' \to x \to e</span>, así que <span class="math">x'</span> también está en <span class="math">P(e)</span>; luego los eventos de <span class="math">j</span> en <span class="math">P(e)</span> forman un prefijo de su secuencia, y hay que probar que su tamaño es <span class="math">V(e)[j]</span>. Se demuestra por inducción sobre los eventos, en un orden compatible con <span class="math">\to</span>. Sea <span class="math">e</span> un evento del proceso <span class="math">i</span> y <span class="math">e'</span> el evento anterior de <span class="math">i</span> (o ninguno, y entonces los vectores previos son ceros). <i>Evento local o envío:</i> <span class="math">P(e) = P(e') \cup \{e\}</span> y el vector de <span class="math">e</span> es el de <span class="math">e'</span> con el componente <span class="math">i</span> aumentado en uno, que cuenta ahora a <span class="math">e</span>. <i>Recepción de un mensaje enviado en <span class="math">s</span>:</i> <span class="math">P(e) = P(e') \cup P(s) \cup \{e\}</span>. Para <span class="math">j \ne i</span>, los eventos de <span class="math">j</span> en <span class="math">P(e')</span> y en <span class="math">P(s)</span> son dos prefijos de la misma secuencia, así que su unión tiene el tamaño del mayor, <span class="math">\max(V(e')[j], V(s)[j])</span>, justo lo que calcula la regla. Para <span class="math">j = i</span>, todo evento de <span class="math">i</span> en <span class="math">P(s)</span> precede a <span class="math">e</span> y ya está en <span class="math">P(e')</span>; el tamaño es <span class="math">V(e')[i]</span>, y la regla suma uno por <span class="math">e</span>. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="enunciado enunciado-teorema" id="c3-vectoriales"><p class="enunciado-t"><b>Teorema 3.4</b> <span class="nombre">(los relojes vectoriales caracterizan la causalidad)</span></p><p>Para dos eventos distintos <span class="math">a</span> y <span class="math">b</span>: <span class="math">a \to b</span> si y solo si <span class="math">V(a) &lt; V(b)</span>. En consecuencia, <span class="math">a \parallel b</span> si y solo si no se cumple ni <span class="math">V(a) &lt; V(b)</span> ni <span class="math">V(b) &lt; V(a)</span>.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c3-vectoriales">Teorema 3.4</a></summary><p>(<span class="math">\Rightarrow</span>) Si <span class="math">a \to b</span>, todo lo que precede a <span class="math">a</span> precede a <span class="math">b</span>: <span class="math">P(a) \subseteq P(b)</span>. Por el lema, cada componente de <span class="math">V(a)</span> es menor o igual que el de <span class="math">V(b)</span>, así que <span class="math">V(a) \le V(b)</span>. Además <span class="math">b \in P(b)</span> pero <span class="math">b \notin P(a)</span> (si <span class="math">b \to a</span> y <span class="math">a \to b</span> habría un ciclo), y <span class="math">b</span> es un evento de su proceso <span class="math">j</span>, así que <span class="math">V(b)[j] &gt; V(a)[j]</span> y los vectores son distintos: <span class="math">V(a) &lt; V(b)</span>. (<span class="math">\Leftarrow</span>) Sea <span class="math">i</span> el proceso de <span class="math">a</span> y <span class="math">k = V(a)[i]</span>; por el lema, <span class="math">a</span> es el evento número <span class="math">k</span> de <span class="math">i</span> (el último de su pasado en <span class="math">i</span>). Si <span class="math">V(a) &lt; V(b)</span>, entonces <span class="math">V(b)[i] \ge k</span>, y por el lema los primeros <span class="math">k</span> eventos de <span class="math">i</span> están en <span class="math">P(b)</span>; entre ellos está <span class="math">a</span>. Como <span class="math">a \ne b</span>, <span class="math">a \in P(b)</span> significa <span class="math">a \to b</span>. La segunda afirmación es la negación de las dos implicaciones. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>Un resultado así permite <b>comparar con una mirada</b>: <span class="math">[2,0,0] &lt; [2,2,0]</span> dice que <span class="math">b \to d</span>, y <span class="math">[1,0,0]</span> frente a <span class="math">[0,1,0]</span> dice que <span class="math">a \parallel c</span>. En el carrito, <code>n1</code> y <code>n2</code> marcarían las escrituras con <code>[1, 0, 0]</code> y <code>[0, 1, 0]</code>, y el sistema sabría que son concurrentes y no descartaría ninguna: las guarda como <b>versiones hermanas</b> (<i>siblings</i>) y deja que la aplicación decida (resolverlas es el tema del <a href="05-replicacion.html">capítulo 5</a>, y garantizar que se junten bien sin coordinación, el del <a href="12-crdt.html">capítulo 12</a>). Así lo hizo Dynamo (DeCandia y otros, 2007), el almacén de Amazon que inspiró a Cassandra y a Riak: cada versión lleva un vector de pares (nodo, contador); si un vector es menor o igual que otro, el primero es antecesor y se puede olvidar, y si no, hay conflicto y se devuelven las dos versiones al cliente.</p><p>El costo es el tamaño: un vector tiene un entero por proceso y viaja en cada mensaje. Con tres o cinco nodos no pesa; con un contador por cada cliente de una app con millones de usuarios, sí. Dynamo lo acota guardando solo los nodos que coordinan escrituras y, si el vector pasa de un umbral (el artículo habla de diez pares), descartando el par más viejo, a costa de precisión. Los sistemas modernos usan <b>vectores de versión</b> (<i>version vectors</i>), con un contador por <b>réplica</b> y no por cliente. Y hay quien renuncia a la causalidad exacta y usa relojes más compactos, como los de la siguiente sección.</p></div><div class="lab" id="03-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Escoge dos eventos y deja que el laboratorio diga, con los vectores, si uno ocurrió antes que el otro o si son concurrentes</h3></div><p class="hint">Empieza con <span class="math">a</span> y <span class="math">c</span>: son concurrentes, y la tabla muestra por qué (cada uno gana en un componente). Elige después <span class="math">b</span> y <span class="math">d</span> y mira cómo cambia el veredicto y cómo se colorea el pasado de los dos. Con «Otro par concurrente» recorres los 13 pares concurrentes de la escena; fíjate en cuántos tienen relojes de Lamport distintos, es decir, pares que Lamport ordena aunque no tengan relación.</p><style>
+[id="03-lab-2"] .c3l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:6px 0 4px}
+[id="03-lab-2"] .c3l2-caja{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:6px}
+[id="03-lab-2"] .c3l2-caja svg{display:block;max-width:none;font-family:var(--f-display)}
+[id="03-lab-2"] .c3l2-linea{stroke:var(--muted);stroke-width:1.4}
+[id="03-lab-2"] .c3l2-nom{font:700 13px var(--f-display);fill:var(--ink);text-anchor:end}
+[id="03-lab-2"] .c3l2-ev{fill:var(--paper);stroke:var(--muted);stroke-width:1.4}
+[id="03-lab-2"] .c3l2-ev.pa{fill:var(--accent-soft);stroke:var(--accent)}
+[id="03-lab-2"] .c3l2-ev.pb{fill:var(--warm-soft);stroke:var(--warm)}
+[id="03-lab-2"] .c3l2-ev.pab{fill:var(--c-enl-s);stroke:var(--c-enl)}
+[id="03-lab-2"] .c3l2-ev.ea{stroke:var(--accent);stroke-width:3.4;fill:var(--accent-soft)}
+[id="03-lab-2"] .c3l2-ev.eb{stroke:var(--warm);stroke-width:3.4;fill:var(--warm-soft)}
+[id="03-lab-2"] .c3l2-let{font:700 11px var(--f-display);fill:var(--ink);text-anchor:middle}
+[id="03-lab-2"] .c3l2-V{font:500 10px var(--f-mono);fill:var(--muted);text-anchor:middle}
+[id="03-lab-2"] .c3l2-msg{stroke:var(--muted);stroke-width:1.4;fill:none}
+[id="03-lab-2"] .c3l2-mt{font:700 10px var(--f-display);fill:var(--muted);text-anchor:middle}
+[id="03-lab-2"] .c3l2-flecha{fill:var(--muted)}
+[id="03-lab-2"] .c3l2-ley{display:flex;flex-wrap:wrap;gap:6px 16px;font:500 .8rem var(--f-display);color:var(--muted)}
+[id="03-lab-2"] .c3l2-ley i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px;border:2px solid var(--muted);background:var(--paper)}
+[id="03-lab-2"] .c3l2-ley i.pa{background:var(--accent-soft);border-color:var(--accent)}
+[id="03-lab-2"] .c3l2-ley i.pb{background:var(--warm-soft);border-color:var(--warm)}
+[id="03-lab-2"] .c3l2-ley i.pab{background:var(--c-enl-s);border-color:var(--c-enl)}
+[id="03-lab-2"] .c3l2-tab{border-collapse:collapse;font:500 .84rem var(--f-mono);width:100%;max-width:520px}
+[id="03-lab-2"] .c3l2-tab th,[id="03-lab-2"] .c3l2-tab td{border:1px solid var(--line);padding:3px 8px;text-align:center}
+[id="03-lab-2"] .c3l2-tab th{font:700 .74rem var(--f-display);color:var(--muted);background:var(--paper)}
+[id="03-lab-2"] .c3l2-tab td.no{color:var(--warm);font-weight:700}
+[id="03-lab-2"] .c3l2-tab td.si{color:var(--good)}
+[id="03-lab-2"] .c3l2-tab td:first-child{text-align:left;font-family:var(--f-display);font-weight:600}
+[id="03-lab-2"] .c3l2-tabcaja{overflow-x:auto}
+</style>
+<div class="opciones">
+  <label>Evento A
+    <select id="c3l2-a"></select>
+  </label>
+  <label>Evento B
+    <select id="c3l2-b"></select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Elegir un par de eventos">
+  <button type="button" class="primary" id="c3l2-conc">Otro par concurrente</button>
+  <button type="button" class="primary" id="c3l2-caus">Otro par con causa</button>
+  <button type="button" id="c3l2-cambia">Intercambiar A y B</button>
+</div>
+<div class="c3l2-ley" aria-label="Leyenda de colores"><span><i class="pa"></i>pasado de A</span><span><i class="pb"></i>pasado de B</span><span><i class="pab"></i>pasado de los dos</span><span><i></i>ninguno de los dos</span></div>
+<div class="c3l2-caja"><svg id="c3l2-svg" role="img" aria-label="Diagrama espacio-tiempo con diez eventos en tres procesos; los eventos A y B elegidos y sus pasados causales están coloreados"></svg></div>
+<div class="c3l2-tabcaja"><table class="c3l2-tab" id="c3l2-tab" aria-label="Comparación de los vectores de A y B componente por componente"></table></div>
+<div class="readout texto" id="c3l2-out" aria-live="polite"><span></span></div>
+<p class="hint">La escena es la misma de siempre: tres procesos y tres mensajes. El pasado de un evento son todos los eventos que lo preceden por una cadena de mensajes y pasos locales; el laboratorio lo calcula solo con los vectores (los eventos cuyo vector es menor que el suyo).</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Calcula relojes de Lamport y vectoriales con tres procesos de verdad</h3></div><p>Vas a correr la escena del capítulo con tres procesos del sistema operativo (uno por nodo), que se mandan mensajes por tuberías (<i>pipes</i>) y mantienen su reloj de Lamport y su reloj vectorial con las reglas de arriba. El resultado debe coincidir con el diagrama y con el laboratorio. Cada proceso espera, con una recepción bloqueante, el mensaje de un proceso concreto, así que los números salen iguales en cada corrida aunque los procesos corran en paralelo. Usa el mismo entorno de las prácticas anteriores y guarda el programa como <code>relojes.py</code>.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import itertools</span>
+<span class="ln">import multiprocessing as mp</span>
+<span class="ln"></span>
+<span class="ln">NOMBRES = ['n1', 'n2', 'n3']</span>
+<span class="ln"># Cada paso: (tipo, [otro proceso], nombre del evento). Es la escena del capítulo.</span>
+<span class="ln">PROGRAMA = {</span>
+<span class="ln">    'n1': [('local', 'a'), ('enviar', 'n2', 'b'), ('local', 'i'), ('recibir', 'n3', 'j')],</span>
+<span class="ln">    'n2': [('local', 'c'), ('recibir', 'n1', 'd'), ('enviar', 'n3', 'e')],</span>
+<span class="ln">    'n3': [('local', 'f'), ('recibir', 'n2', 'g'), ('enviar', 'n1', 'h')],</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def proceso(nombre, entrantes, salientes, resultados):</span>
+<span class="ln">    yo = NOMBRES.index(nombre)</span>
+<span class="ln">    lamport, vector = 0, [0, 0, 0]</span>
+<span class="ln">    for paso in PROGRAMA[nombre]:</span>
+<span class="ln">        tipo, evento = paso[0], paso[-1]</span>
+<span class="ln">        if tipo == 'recibir':                       # espera el mensaje de ESE proceso</span>
+<span class="ln">            l_msg, v_msg = entrantes[paso[1]].recv()</span>
+<span class="ln">            lamport = max(lamport, l_msg)</span>
+<span class="ln">            vector = [max(a, b) for a, b in zip(vector, v_msg)]</span>
+<span class="ln">        lamport += 1                                # Lamport: +1 en cada evento</span>
+<span class="ln">        vector[yo] += 1                             # vectorial: mi componente +1</span>
+<span class="ln">        if tipo == 'enviar':</span>
+<span class="ln">            salientes[paso[1]].send((lamport, list(vector)))</span>
+<span class="ln">        resultados.put((evento, nombre, lamport, list(vector)))</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def antes(a, b):</span>
+<span class="ln">    return all(x &lt;= y for x, y in zip(a, b)) and a != b</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">if __name__ == '__main__':</span>
+<span class="ln">    rx = {(a, b): mp.Pipe(duplex=False) for a in NOMBRES for b in NOMBRES if a != b}</span>
+<span class="ln">    resultados = mp.Queue()</span>
+<span class="ln">    procs = []</span>
+<span class="ln">    for n in NOMBRES:</span>
+<span class="ln">        entrantes = {a: rx[(a, n)][0] for a in NOMBRES if a != n}</span>
+<span class="ln">        salientes = {b: rx[(n, b)][1] for b in NOMBRES if b != n}</span>
+<span class="ln">        procs.append(mp.Process(target=proceso, args=(n, entrantes, salientes, resultados)))</span>
+<span class="ln">    for p in procs:</span>
+<span class="ln">        p.start()</span>
+<span class="ln">    eventos = sorted(resultados.get() for _ in range(10))</span>
+<span class="ln">    for p in procs:</span>
+<span class="ln">        p.join()</span>
+<span class="ln">    for ev, n, lam, vec in eventos:</span>
+<span class="ln">        print(f'{ev}  {n}  Lamport {lam}  vector {vec}')</span>
+<span class="ln">    conc = [(x[0], y[0]) for x, y in itertools.combinations(eventos, 2)</span>
+<span class="ln">            if not antes(x[3], y[3]) and not antes(y[3], x[3])]</span>
+<span class="ln">    print(len(conc), 'de', 45, 'pares de eventos son concurrentes:', ' '.join(a + b for a, b in conc))</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 50 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python relojes.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 relojes.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> que el evento <span class="math">j</span> de <code>n1</code> sale con Lamport 7 y vector <code>[4, 3, 3]</code>, y <span class="math">i</span> con Lamport 3 y vector <code>[3, 0, 0]</code>, como en las figuras; que el programa cuenta 13 pares concurrentes de 45 (entre ellos <code>ac</code>, <code>ci</code> y <code>ei</code>); y que <span class="math">i</span> y <span class="math">e</span> tienen Lamport 3 y 4 aunque son concurrentes, mientras sus vectores <code>[3, 0, 0]</code> y <code>[2, 3, 0]</code> lo dejan ver.</p></div></section>
+<section><h2>Relojes híbridos (HLC) y la incertidumbre acotada de TrueTime</h2><div class="prose"><p>Los relojes lógicos resuelven el orden pero no dicen qué hora es: no sirven para preguntar «dame el estado de hace una hora» ni para expirar algo a las 18:00. Los relojes físicos dicen la hora pero se equivocan. Dos soluciones recientes combinan los dos mundos.</p><p><b>HLC</b> (Kulkarni, Demirbas y otros, 2014). La marca de un evento es un par <span class="math">(l, c)</span>: <span class="math">l</span> es la mayor hora física que el nodo ha visto (la suya o la que traía algún mensaje), y <span class="math">c</span> un contador lógico que cuenta los eventos que comparten el mismo <span class="math">l</span>. Se comparan como un diccionario: primero <span class="math">l</span>, luego <span class="math">c</span>. Las reglas, con <span class="math">pt</span> la hora del reloj físico del nodo:</p><ul><li><b>Evento local o envío:</b> <span class="math">l \leftarrow \max(l, pt)</span>. Si <span class="math">l</span> no cambió, <span class="math">c \leftarrow c + 1</span>; si cambió, <span class="math">c \leftarrow 0</span>.</li><li><b>Recepción</b> de un mensaje con <span class="math">(l_m, c_m)</span>: <span class="math">l \leftarrow \max(l, l_m, pt)</span>. Si el máximo es el mismo <span class="math">l</span> de antes y el del mensaje, <span class="math">c \leftarrow \max(c, c_m) + 1</span>; si es solo el de antes, <span class="math">c \leftarrow c + 1</span>; si es solo el del mensaje, <span class="math">c \leftarrow c_m + 1</span>; si es la hora física, <span class="math">c \leftarrow 0</span>.</li></ul></div><figure class="fig fig-flujo" id="03-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:760px" role="img" aria-label="Dos paneles. Izquierda: reloj híbrido lógico (HLC) con dos nodos; el reloj físico de n2 va 10 ms atrasado. n1 marca el evento de envío con 100,0 y n2 tenía 90,0; al recibir el mensaje en su hora física 95, n2 toma 100 como parte física y suma uno al contador lógico: 100,1; un evento local con hora física 96 da 100,2, y uno con hora física 102 da 102,0. Derecha: TrueTime devuelve un intervalo con extremos anterior y posterior; Spanner elige como marca de la transacción el extremo posterior y espera hasta que el intervalo ya no lo contenga, unos dos épsilon." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="c3d6-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="c3d6-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="c3d6-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="c3d6-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="c3d6-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="c3d6-warm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-warm"/></marker><marker id="c3d6-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">HLC Y TRUETIME: DOS FORMAS DE USAR LA HORA SIN FIARSE DE ELLA</text>
+<text x="20" y="52" class="t t-s t-b" text-anchor="start">Reloj híbrido lógico (l, c)</text>
+<text x="20" y="68" class="t t-xs t-m" text-anchor="start">l = la mayor hora física vista; c = contador lógico</text>
+<text x="52" y="154" class="t t-b" text-anchor="end">n1</text>
+<text x="52" y="254" class="t t-b" text-anchor="end">n2</text>
+<line x1="60" y1="150" x2="465" y2="150" class="ln"/>
+<line x1="60" y1="250" x2="465" y2="250" class="ln"/>
+<text x="66" y="80" class="t t-xs t-m" text-anchor="start">n1: reloj físico en hora</text>
+<text x="66" y="332" class="t t-xs t-m" text-anchor="start">n2: reloj físico 10 ms atrasado</text>
+<circle cx="130" cy="150" r="8" class="c-red"/>
+<text x="130" y="98" class="t t-s t-b t-mono" text-anchor="middle">(100, 0)</text>
+<text x="130" y="112" class="t t-xs t-mono" text-anchor="middle">pt = 100</text>
+<text x="130" y="126" class="t t-xs t-b" text-anchor="middle">envía</text>
+<circle cx="90" cy="250" r="8" class="c-apl"/>
+<text x="90" y="274" class="t t-xs t-b" text-anchor="middle">local</text>
+<text x="90" y="287" class="t t-xs t-mono" text-anchor="middle">pt = 90</text>
+<text x="90" y="302" class="t t-s t-b t-mono" text-anchor="middle">(90, 0)</text>
+<circle cx="230" cy="250" r="8" class="c-apl" style="fill:var(--warm-soft);stroke:var(--warm);stroke-width:2"/>
+<text x="230" y="274" class="t t-xs t-b" text-anchor="middle">recibe</text>
+<text x="230" y="287" class="t t-xs t-mono" text-anchor="middle">pt = 95</text>
+<text x="230" y="302" class="t t-s t-b t-mono" text-anchor="middle">(100, 1)</text>
+<circle cx="320" cy="250" r="8" class="c-apl"/>
+<text x="320" y="274" class="t t-xs t-b" text-anchor="middle">local</text>
+<text x="320" y="287" class="t t-xs t-mono" text-anchor="middle">pt = 96</text>
+<text x="320" y="302" class="t t-s t-b t-mono" text-anchor="middle">(100, 2)</text>
+<circle cx="410" cy="250" r="8" class="c-apl"/>
+<text x="410" y="274" class="t t-xs t-b" text-anchor="middle">local</text>
+<text x="410" y="287" class="t t-xs t-mono" text-anchor="middle">pt = 102</text>
+<text x="410" y="302" class="t t-s t-b t-mono" text-anchor="middle">(102, 0)</text>
+<line x1="134" y1="159" x2="227" y2="241" class="ln s-red" marker-end="url(#c3d6-red)"/>
+<text x="196" y="186" class="t t-xs t-b t-m" text-anchor="middle">m</text>
+<text x="20" y="372" class="t t-xs t-mono" text-anchor="start">al recibir: l ← máx(l, l del mensaje, hora física)</text>
+<text x="20" y="387" class="t t-xs t-mono" text-anchor="start">c cuenta los eventos que comparten el mismo l;</text>
+<text x="20" y="402" class="t t-xs t-mono" text-anchor="start">si l sube por el reloj físico, c vuelve a 0.</text>
+<text x="20" y="417" class="t t-xs t-mono" text-anchor="start">e → f implica (l, c) de e &lt; (l, c) de f, y l ≈ hora física.</text>
+<line x1="480" y1="36" x2="480" y2="420" class="ln ln-d"/>
+<text x="500" y="52" class="t t-s t-b" text-anchor="start">TrueTime: un intervalo, no un instante</text>
+<text x="500" y="68" class="t t-xs t-m" text-anchor="start">TT.now() = [anterior, posterior]; la hora real está dentro</text>
+<line x1="500" y1="200" x2="880" y2="200" class="ln"/>
+<text x="880" y="238" class="t t-xs t-m" text-anchor="end">tiempo real</text>
+<rect x="540" y="156" width="80" height="26" rx="4" class="c-enl"/>
+<text x="580" y="173" class="t t-s t-b" text-anchor="middle">2ε</text>
+<line x1="580" y1="182" x2="580" y2="204" class="ln"/>
+<circle cx="580" cy="200" r="4" class="c-enl"/>
+<text x="580" y="218" class="t t-xs t-m" text-anchor="middle">ahora</text>
+<text x="540" y="148" class="t t-xs t-m" text-anchor="middle">anterior</text>
+<text x="620" y="148" class="t t-xs t-b" text-anchor="middle">posterior = s</text>
+<line x1="620" y1="160" x2="620" y2="240" class="ln ln-d s-warm"/>
+<rect x="700" y="156" width="80" height="26" rx="4" class="c-enl"/>
+<line x1="740" y1="182" x2="740" y2="204" class="ln"/>
+<circle cx="740" cy="200" r="4" class="c-enl"/>
+<text x="740" y="218" class="t t-xs t-m" text-anchor="middle">ahora + 2ε</text>
+<text x="700" y="148" class="t t-xs t-b" text-anchor="middle">anterior &gt; s</text>
+<line x1="626" y1="232" x2="696" y2="232" class="ln s-enl" marker-end="url(#c3d6-enl)"/>
+<text x="662" y="250" class="t t-xs t-b" text-anchor="middle">espera de confirmación</text>
+<text x="500" y="292" class="t t-xs" text-anchor="start">Spanner elige como marca de la transacción</text>
+<text x="500" y="307" class="t t-xs" text-anchor="start">s = TT.now().posterior y no libera nada hasta que</text>
+<text x="500" y="322" class="t t-xs" text-anchor="start">TT.after(s) sea cierto: entonces s ya pasó de verdad.</text>
+<text x="500" y="337" class="t t-xs" text-anchor="start">La espera cuesta unos 2ε (≈ 8 ms con ε ≈ 4 ms).</text>
+<text x="500" y="352" class="t t-xs" text-anchor="start"></text>
+<text x="500" y="367" class="t t-xs" text-anchor="start">ε en el artículo de 2012: de 1 a 7 ms (una sierra),</text>
+<text x="500" y="382" class="t t-xs" text-anchor="start">4 ms casi siempre; sondeo cada 30 s, deriva de 200 µs/s.</text>
+</svg></div><figcaption><b>HLC y TrueTime.</b> Izquierda: <code>n1</code> envía con hora física 100 y marca <span class="math">(100, 0)</span>; <code>n2</code>, cuyo reloj va 10 ms atrasado, tenía <span class="math">(90, 0)</span>; al recibir con hora física 95 toma <span class="math">l = 100</span> y <span class="math">c = 1</span>; un evento local con hora 96 da <span class="math">(100, 2)</span>, y cuando su reloj pasa de 100 (hora 102), <span class="math">l</span> vuelve a seguir al reloj físico: <span class="math">(102, 0)</span>. Derecha: TrueTime devuelve un intervalo <span class="math">[\text{anterior}, \text{posterior}]</span> de ancho <span class="math">2\varepsilon</span>; Spanner escoge <span class="math">s</span> = el extremo posterior y espera hasta que <span class="math">s</span> ya sea cosa pasada, unos <span class="math">2\varepsilon</span>.</figcaption></figure><div class="prose"><p>El HLC cumple la propiedad de Lamport (si <span class="math">e \to f</span>, la marca de <span class="math">e</span> es menor que la de <span class="math">f</span>) y, a diferencia de un reloj de Lamport, <span class="math">l</span> nunca se aleja de la hora física más que la incertidumbre de la sincronización, de modo que sirve como hora aproximada. Cabe en 64 bits, no depende del número de procesos y no modifica el reloj del sistema. Lo usa CockroachDB, que además trata la deriva como asunto de seguridad: su parámetro <code>--max-offset</code> (500 ms por omisión) fija el desfase máximo permitido entre nodos, y un nodo se detiene si su reloj se aleja de la mayoría de los otros en más del 80 % de ese máximo (400 ms con el valor por omisión), para no leer datos inconsistentes. Un HLC no detecta concurrencia (para eso están los vectores), pero ordena en una línea y cuesta poco.</p><p><b>TrueTime</b>, el servicio de hora de Spanner (Corbett y otros, 2012), toma el camino contrario: en lugar de esconder la incertidumbre, la <b>expone</b>. <code>TT.now()</code> no devuelve un instante, devuelve un intervalo <span class="math">[\text{anterior}, \text{posterior}]</span> del que se garantiza que contiene la hora real, de ancho <span class="math">2\varepsilon</span>. Para lograrlo, cada centro de datos tiene máquinas de tiempo con receptores GPS y otras con relojes atómicos (fallan de maneras distintas); cada máquina las consulta cada 30 segundos y, entre consultas, supone una deriva de 200 microsegundos por segundo: de ahí sale la sierra del primer diagrama. En producción, según el artículo, <span class="math">\varepsilon</span> va de 1 a 7 milisegundos y es de 4 ms casi todo el tiempo. Antes de confirmar una transacción con marca <span class="math">s</span> (el extremo posterior del intervalo de ese momento), el coordinador <b>espera</b> hasta que <code>TT.after(s)</code> sea cierto, es decir, hasta que <span class="math">s</span> ya pasó de verdad. Esa <b>espera de confirmación</b> (<i>commit wait</i>) dura unos <span class="math">2\varepsilon</span> y garantiza que dos transacciones en orden real reciban marcas en ese mismo orden. El resto, incluida la <b>linealizabilidad externa</b> (<i>external consistency</i>), se ve en el <a href="11-transacciones-distribuidas.html">capítulo 11</a>, que tiene un laboratorio para variar <span class="math">\varepsilon</span>.</p></div><div class="ml"><b>En la práctica</b><p>Los tres enfoques existen en productos de hoy. <b>Cassandra</b> resuelve conflictos con «el último gana» y la hora del cliente o del coordinador, y su documentación pide NTP. <b>Dynamo</b> y Riak guardan vectores y devuelven versiones hermanas. <b>CockroachDB</b> usa HLC y se apaga ante un desfase excesivo. <b>Spanner</b> usa TrueTime y paga unos milisegundos de espera por transacción.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>En un sistema distribuido <b>no importa qué hora era, sino qué pudo haber causado qué</b>. Los relojes físicos derivan (hasta 200 ppm, 17 s por día) y la sincronización con Cristian o NTP solo acota el error, así que ordenar escrituras por hora, como hace «el último que escribe gana», pierde datos sin avisar: con <code>n2</code> 50 ms atrasado, la escritura de la caja se descarta aunque fue la más reciente. La relación <b>ocurrió antes</b> (<span class="math">a \to b</span>) de Lamport (1978) solo sigue los pasos locales y los mensajes. El <b>reloj de Lamport</b> la respeta (<span class="math">a \to b</span> implica <span class="math">L(a) &lt; L(b)</span>) pero no la detecta, mientras que el <b>reloj vectorial</b> la caracteriza de forma exacta (<span class="math">a \to b</span> si y solo si <span class="math">V(a) &lt; V(b)</span>) y por eso distingue los eventos concurrentes, al precio de un entero por proceso. Los <b>relojes híbridos (HLC)</b> y <b>TrueTime</b> vuelven a usar la hora física, el primero con un contador lógico para no retroceder y el segundo con un intervalo de incertidumbre (<span class="math">\varepsilon</span> de 1 a 7 ms) y una espera de confirmación.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>Un reloj deriva 200 ppm. ¿Cuánto se desvía en un día?</summary><p><span class="math">200 \times 10^{-6} \times 86.400 \approx 17{,}3</span> segundos. Es la cota que supone el artículo de Spanner; los relojes buenos derivan menos, pero ninguno es perfecto.</p></details><details><summary>Con el algoritmo de Cristian, un RTT de 21 ms y un tiempo mínimo de 10 ms por trayecto, ¿cuál es el error máximo?</summary><p><span class="math">\pm(\text{RTT}/2 - m) = \pm(10{,}5 - 10) = \pm 0{,}5</span> ms. Por eso se repite la consulta y se queda con el RTT más bajo.</p></details><details><summary>En el ejemplo del carrito, ¿por qué se pierde el cambio de la caja?</summary><p>Porque cada réplica se queda con la marca mayor y la de <code>n2</code> fue 960 (su reloj va 50 ms atrasado) frente a 1000 de <code>n1</code>: la escritura más reciente en tiempo real tiene la marca menor y se descarta, sin ningún error.</p></details><details><summary>En un reloj de Lamport, <span class="math">L(a) &lt; L(b)</span>: ¿implica <span class="math">a \to b</span>?</summary><p>No. Solo vale al revés: <span class="math">a \to b</span> implica <span class="math">L(a) &lt; L(b)</span>. En la escena, <span class="math">L(i) = 3 &lt; L(e) = 4</span> y los dos eventos son concurrentes.</p></details><details><summary>Si <span class="math">V(x) = [2, 1, 0]</span> y <span class="math">V(y) = [1, 2, 0]</span>, ¿qué relación hay entre <span class="math">x</span> e <span class="math">y</span>?</summary><p>Son concurrentes: <span class="math">x</span> gana en el primer componente (<span class="math">2 &gt; 1</span>) e <span class="math">y</span> en el segundo (<span class="math">2 &gt; 1</span>), y ninguno de los vectores es menor o igual que el otro.</p></details><details><summary>Un nodo con hora física 95 recibe un mensaje con HLC <span class="math">(100, 0)</span> y su propio <span class="math">l</span> era 90. ¿Qué marca toma?</summary><p><span class="math">(100, 1)</span>: <span class="math">l = \max(90, 100, 95) = 100</span>, que es el del mensaje, así que <span class="math">c = c_m + 1 = 1</span>.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el <i>leap smear</i>, la técnica de repartir el segundo intercalar en muchas horas, y por qué algunos proveedores de hora lo prefieren a insertarlo de golpe?<small>Pista: busca «leap second smear NTP».</small></li><li>¿Qué es PTP (IEEE 1588) y qué hace falta en la red para que llegue a la precisión de microsegundos?<small>Pista: busca «Precision Time Protocol hardware timestamping».</small></li><li>¿Por qué <code>CLOCK_MONOTONIC</code> y <code>CLOCK_BOOTTIME</code> no son lo mismo, y cuál conviene para un tiempo de espera?<small>Pista: busca «clock_gettime CLOCK_BOOTTIME suspend».</small></li><li>Si dos escrituras de Cassandra tienen exactamente la misma marca de tiempo, ¿cómo desempata el sistema?<small>Pista: busca «Cassandra timestamp tie last write wins value comparison».</small></li><li>¿Qué problema de los relojes vectoriales resuelven los <i>dotted version vectors</i>?<small>Pista: busca «dotted version vectors riak siblings explosion».</small></li><li>¿Cómo combina el demonio de TrueTime varias fuentes de hora y descarta las que mienten?<small>Pista: busca «Marzullo's algorithm» y «intersection algorithm NTP».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://lamport.azurewebsites.net/pubs/time-clocks.pdf" target="_blank" rel="noopener">Lamport, «Time, Clocks, and the Ordering of Events in a Distributed System» (1978) <small>el artículo original, en inglés</small></a><a class="vid" href="https://www.vs.inf.ethz.ch/publ/papers/VirtTimeGlobStates.pdf" target="_blank" rel="noopener">Mattern, «Virtual Time and Global States of Distributed Systems» (1988) <small>los relojes vectoriales y los estados globales, en inglés</small></a><a class="vid" href="https://cse.buffalo.edu/tech-reports/2014-04.pdf" target="_blank" rel="noopener">Kulkarni y otros, «Logical Physical Clocks» (2014) <small>el artículo de los HLC, en inglés</small></a><a class="vid" href="https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf" target="_blank" rel="noopener">Corbett y otros, «Spanner: Google's Globally Distributed Database» (2012) <small>TrueTime y la espera de confirmación, en inglés</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc5905" target="_blank" rel="noopener">RFC 5905: Network Time Protocol Version 4 <small>la especificación de NTP, en inglés</small></a><a class="vid" href="https://www.cl.cam.ac.uk/teaching/2122/ConcDisSys/dist-sys-notes.pdf" target="_blank" rel="noopener">Kleppmann, apuntes «Distributed Systems» (Cambridge) <small>relojes físicos y lógicos con ejercicios, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="03-lab-1"]');
+const $=s=>raiz.querySelector(s);
+const NP=3,NOM=['n1','n2','n3'],MAX=26;
+const NS='http://www.w3.org/2000/svg';
+const EJEMPLO=[[0,'l'],[0,'e',0,1],[1,'l'],[1,'r',0],[1,'e',1,2],[2,'l'],[2,'r',1],[2,'e',2,0],[0,'l'],[0,'r',2]];
+let evs=[],msgs=[];
+function cargarEjemplo(){
+  evs=[];msgs=[];
+  EJEMPLO.forEach(x=>{
+    const p=x[0];
+    if(x[1]==='l')evs.push({p:p,tipo:'local'});
+    else if(x[1]==='e'){msgs.push({de:p,a:x[3],env:evs.length,rec:null});evs.push({p:p,tipo:'envio',msg:msgs.length-1});}
+    else{msgs[x[2]].rec=evs.length;evs.push({p:p,tipo:'recepcion',msg:x[2]});}
+  });
+}
+function relojes(){
+  const L=new Array(NP).fill(0),V=[];for(let i=0;i<NP;i++)V.push(new Array(NP).fill(0));
+  const salida=[],env={};
+  evs.forEach(e=>{
+    const p=e.p;
+    if(e.tipo==='recepcion'){
+      const m=env[e.msg];
+      L[p]=Math.max(L[p],m.L)+1;
+      for(let k=0;k<NP;k++)V[p][k]=Math.max(V[p][k],m.V[k]);
+      V[p][p]++;
+    }else{L[p]++;V[p][p]++;}
+    const r={L:L[p],V:V[p].slice()};
+    if(e.tipo==='envio')env[e.msg]=r;
+    salida.push(r);
+  });
+  return salida;
+}
+function menor(a,b){let m=false;for(let k=0;k<a.length;k++){if(a[k]>b[k])return false;if(a[k]<b[k])m=true;}return m;}
+function nombre(i){return i<26?String.fromCharCode(97+i):'e'+i;}
+function el(tag,atr,pad,txt){const e=document.createElementNS(NS,tag);for(const k in atr)e.setAttribute(k,atr[k]);if(txt!==undefined)e.textContent=txt;if(pad)pad.appendChild(e);return e;}
+const YP=[80,185,290];
+function X(i){return 112+64*(i+1);}
+function dibujar(){
+  const svg=$('#c3l1-svg'),modo=$('#c3l1-modo').value;
+  svg.textContent='';
+  const ancho=Math.max(560,X(evs.length+1)+30),alto=345;
+  svg.setAttribute('viewBox','0 0 '+ancho+' '+alto);svg.setAttribute('width',ancho);svg.setAttribute('height',alto);
+  const defs=el('defs',{},svg);
+  ['','vuelo'].forEach(c=>{const m=el('marker',{id:'c3l1-fl'+c,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'},defs);el('path',{d:'M0 0L10 5L0 10z',class:'c3l1-flecha '+c},m);});
+  for(let p=0;p<NP;p++){el('text',{x:96,y:YP[p]+4,class:'c3l1-nom'},svg,NOM[p]);el('line',{x1:104,y1:YP[p],x2:ancho-14,y2:YP[p],class:'c3l1-linea'},svg);}
+  const r=relojes();
+  msgs.forEach((m,k)=>{
+    const x1=X(m.env),y1=YP[m.de];
+    let x2,y2=YP[m.a],cls='c3l1-msg';
+    if(m.rec===null){x2=X(evs.length);cls+=' vuelo';}else x2=X(m.rec);
+    const dy=y2>y1?9:-9;
+    const l=el('line',{x1:x1+(x2>x1?3:-3),y1:y1+dy,x2:x2-3,y2:y2-dy,class:cls,'marker-end':'url(#c3l1-fl'+(m.rec===null?'vuelo':'')+')'},svg);
+    el('text',{x:(x1+x2)/2+(y2>y1?-12:12),y:(y1+y2)/2-3,class:'c3l1-mt'},svg,'m'+(k+1)+(m.rec===null?' en vuelo':''));
+  });
+  evs.forEach((e,i)=>{
+    const x=X(i),y=YP[e.p];
+    const c=el('circle',{cx:x,cy:y,r:8,class:'c3l1-ev'+(i===evs.length-1?' ult':'')},svg);
+    el('title',{},c,nombre(i)+': '+(e.tipo==='local'?'evento local':e.tipo==='envio'?'envía m'+(e.msg+1):'recibe m'+(e.msg+1))+' en '+NOM[e.p]+', L='+r[i].L+', V=['+r[i].V.join(',')+']');
+    el('text',{x:x,y:y-16,class:'c3l1-let'},svg,nombre(i));
+    let dy=26;
+    if(modo!=='V'){el('text',{x:x,y:y+dy,class:'c3l1-L'},svg,String(r[i].L));dy+=14;}
+    if(modo!=='L'){el('text',{x:x,y:y+dy,class:'c3l1-V'},svg,'['+r[i].V.join(',')+']');}
+  });
+  // mensajes en vuelo
+  const v=$('#c3l1-vuelo');v.textContent='';
+  const pend=msgs.map((m,k)=>({m:m,k:k})).filter(o=>o.m.rec===null);
+  if(!pend.length){const s=document.createElement('span');s.textContent='Ninguno: todos los mensajes ya se entregaron.';v.appendChild(s);}
+  pend.forEach(o=>{
+    const b=document.createElement('button');b.type='button';
+    b.textContent='Entregar m'+(o.k+1)+' ('+NOM[o.m.de]+' → '+NOM[o.m.a]+')';
+    b.addEventListener('click',()=>{if(evs.length>=MAX){decir('Ya hay '+MAX+' eventos: deshaz alguno o empieza de cero.');return;}
+      o.m.rec=evs.length;evs.push({p:o.m.a,tipo:'recepcion',msg:o.k});dibujar();});
+    v.appendChild(b);
+  });
+  resumen(r);
+}
+function decir(t){const o=$('#c3l1-out');o.textContent='';const s=document.createElement('span');s.textContent=t;o.appendChild(s);}
+function resumen(r){
+  if(!evs.length){decir('El diagrama está vacío. Agrega un evento local en n1 y verás que su reloj de Lamport vale 1 y su vector, [1,0,0].');return;}
+  let conc=0,causa=0,concL=0;
+  for(let i=0;i<evs.length;i++)for(let j=i+1;j<evs.length;j++){
+    if(menor(r[i].V,r[j].V)||menor(r[j].V,r[i].V))causa++;else{conc++;if(r[i].L!==r[j].L)concL++;}
+  }
+  const ult=evs.length-1,u=r[ult];
+  const nm=msgs.length,vu=msgs.filter(m=>m.rec===null).length;
+  let t=evs.length+(evs.length===1?' evento':' eventos')+' y '+nm+(nm===1?' mensaje':' mensajes')+' ('+vu+' en vuelo). ';
+  t+='Último evento, '+nombre(ult)+' en '+NOM[evs[ult].p]+': Lamport '+u.L+', vector ['+u.V.join(', ')+']. ';
+  const pares=causa+conc;
+  if(pares){
+    t+='De los '+pares+(pares===1?' par':' pares')+' de eventos, '+causa+' están ligados por una causa (uno ocurrió antes que el otro) y '+conc+' son concurrentes.';
+    if(conc)t+=' De esos concurrentes, '+concL+' tienen relojes de Lamport distintos: Lamport los ordena aunque no se relacionan, y solo el vector delata que son concurrentes.';
+  }
+  decir(t);
+}
+function agregarLocal(){
+  if(evs.length>=MAX){decir('Ya hay '+MAX+' eventos: deshaz alguno o empieza de cero.');return;}
+  evs.push({p:+$('#c3l1-p').value,tipo:'local'});dibujar();
+}
+function enviar(){
+  const de=+$('#c3l1-de').value,a=+$('#c3l1-a').value;
+  if(de===a){decir('Un mensaje va de un proceso a otro: elige un destino distinto del origen.');return;}
+  if(evs.length>=MAX){decir('Ya hay '+MAX+' eventos: deshaz alguno o empieza de cero.');return;}
+  msgs.push({de:de,a:a,env:evs.length,rec:null});evs.push({p:de,tipo:'envio',msg:msgs.length-1});dibujar();
+}
+function deshacer(){
+  if(!evs.length)return;
+  const e=evs.pop();
+  if(e.tipo==='envio')msgs.pop();
+  else if(e.tipo==='recepcion')msgs[e.msg].rec=null;
+  dibujar();
+}
+$('#c3l1-loc').addEventListener('click',agregarLocal);
+$('#c3l1-env').addEventListener('click',enviar);
+$('#c3l1-und').addEventListener('click',deshacer);
+$('#c3l1-ej').addEventListener('click',()=>{cargarEjemplo();dibujar();});
+$('#c3l1-vac').addEventListener('click',()=>{evs=[];msgs=[];dibujar();});
+$('#c3l1-modo').addEventListener('change',dibujar);
+$('#c3l1-de').addEventListener('change',()=>{const d=$('#c3l1-de').value,a=$('#c3l1-a');if(a.value===d)a.value=String((+d+1)%NP);});
+$('#c3l1-a').addEventListener('change',()=>{const a=$('#c3l1-a').value,d=$('#c3l1-de');if(a===d.value)d.value=String((+a+1)%NP);});
+cargarEjemplo();dibujar();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="03-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const NP=3,NOM=['n1','n2','n3'],NS='http://www.w3.org/2000/svg';
+const EJEMPLO=[[0,'l'],[0,'e',0,1],[1,'l'],[1,'r',0],[1,'e',1,2],[2,'l'],[2,'r',1],[2,'e',2,0],[0,'l'],[0,'r',2]];
+const evs=[],msgs=[];
+EJEMPLO.forEach(x=>{
+  const p=x[0];
+  if(x[1]==='l')evs.push({p:p,tipo:'local'});
+  else if(x[1]==='e'){msgs.push({de:p,a:x[3],env:evs.length,rec:null});evs.push({p:p,tipo:'envio',msg:msgs.length-1});}
+  else{msgs[x[2]].rec=evs.length;evs.push({p:p,tipo:'recepcion',msg:x[2]});}
+});
+const R=(function(){
+  const L=[0,0,0],V=[[0,0,0],[0,0,0],[0,0,0]],sal=[],env={};
+  evs.forEach(e=>{
+    const p=e.p;
+    if(e.tipo==='recepcion'){const m=env[e.msg];L[p]=Math.max(L[p],m.L)+1;for(let k=0;k<NP;k++)V[p][k]=Math.max(V[p][k],m.V[k]);V[p][p]++;}
+    else{L[p]++;V[p][p]++;}
+    const r={L:L[p],V:V[p].slice()};if(e.tipo==='envio')env[e.msg]=r;sal.push(r);
+  });
+  return sal;
+})();
+const NOMB=i=>String.fromCharCode(97+i);
+function menor(a,b){let m=false;for(let k=0;k<a.length;k++){if(a[k]>b[k])return false;if(a[k]<b[k])m=true;}return m;}
+function rel(i,j){if(i===j)return 'igual';if(menor(R[i].V,R[j].V))return 'antes';if(menor(R[j].V,R[i].V))return 'despues';return 'conc';}
+const conc=[],caus=[];
+for(let i=0;i<evs.length;i++)for(let j=i+1;j<evs.length;j++)(rel(i,j)==='conc'?conc:caus).push([i,j]);
+let ic=1,ik=0;
+function el(tag,atr,pad,txt){const e=document.createElementNS(NS,tag);for(const k in atr)e.setAttribute(k,atr[k]);if(txt!==undefined)e.textContent=txt;if(pad)pad.appendChild(e);return e;}
+const YP=[80,185,290];
+function X(i){return 112+64*(i+1);}
+function dibujar(A,B){
+  const svg=$('#c3l2-svg');svg.textContent='';
+  const ancho=X(evs.length+1)+10,alto=345;
+  svg.setAttribute('viewBox','0 0 '+ancho+' '+alto);svg.setAttribute('width',ancho);svg.setAttribute('height',alto);
+  const defs=el('defs',{},svg);const mk=el('marker',{id:'c3l2-fl',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'},defs);el('path',{d:'M0 0L10 5L0 10z',class:'c3l2-flecha'},mk);
+  for(let p=0;p<NP;p++){el('text',{x:96,y:YP[p]+4,class:'c3l2-nom'},svg,NOM[p]);el('line',{x1:104,y1:YP[p],x2:ancho-10,y2:YP[p],class:'c3l2-linea'},svg);}
+  msgs.forEach((m,k)=>{
+    const x1=X(m.env),y1=YP[m.de],x2=X(m.rec),y2=YP[m.a],dy=y2>y1?9:-9;
+    el('line',{x1:x1+3,y1:y1+dy,x2:x2-3,y2:y2-dy,class:'c3l2-msg','marker-end':'url(#c3l2-fl)'},svg);
+    el('text',{x:(x1+x2)/2+(y2>y1?-12:12),y:(y1+y2)/2-3,class:'c3l2-mt'},svg,'m'+(k+1));
+  });
+  evs.forEach((e,i)=>{
+    const x=X(i),y=YP[e.p];
+    const enA=i===A||menor(R[i].V,R[A].V),enB=i===B||menor(R[i].V,R[B].V);
+    let cls='c3l2-ev';
+    if(i===A)cls+=' ea';else if(i===B)cls+=' eb';
+    else if(enA&&enB)cls+=' pab';else if(enA)cls+=' pa';else if(enB)cls+=' pb';
+    const c=el('circle',{cx:x,cy:y,r:i===A||i===B?10:8,class:cls},svg);
+    el('title',{},c,NOMB(i)+' en '+NOM[e.p]+', L='+R[i].L+', V=['+R[i].V.join(',')+']');
+    el('text',{x:x,y:y-17,class:'c3l2-let'},svg,NOMB(i)+(i===A?' (A)':i===B?' (B)':''));
+    el('text',{x:x,y:y+26,class:'c3l2-V'},svg,'['+R[i].V.join(',')+']');
+  });
+}
+function tabla(A,B){
+  const t=$('#c3l2-tab');t.textContent='';
+  const fila=(cab,cel)=>{const tr=document.createElement('tr');cab.forEach((c,i)=>{const e=document.createElement(i===0?'th':'th');e.textContent=c;tr.appendChild(e);});return tr;};
+  const h=document.createElement('tr');['componente'].concat(NOM).forEach(x=>{const th=document.createElement('th');th.textContent=x;h.appendChild(th);});t.appendChild(h);
+  const fv=(nombre,V)=>{const tr=document.createElement('tr');const td=document.createElement('td');td.textContent=nombre;tr.appendChild(td);V.forEach(v=>{const c=document.createElement('td');c.textContent=v;tr.appendChild(c);});t.appendChild(tr);};
+  fv('V('+NOMB(A)+')',R[A].V);fv('V('+NOMB(B)+')',R[B].V);
+  const fc=(nombre,X,Y)=>{const tr=document.createElement('tr');const td=document.createElement('td');td.textContent=nombre;tr.appendChild(td);
+    for(let k=0;k<NP;k++){const c=document.createElement('td');const ok=X[k]<=Y[k];c.className=ok?'si':'no';c.textContent=ok?X[k]+' ≤ '+Y[k]:X[k]+' > '+Y[k];tr.appendChild(c);}t.appendChild(tr);};
+  fc('¿V('+NOMB(A)+') ≤ V('+NOMB(B)+')?',R[A].V,R[B].V);
+  fc('¿V('+NOMB(B)+') ≤ V('+NOMB(A)+')?',R[B].V,R[A].V);
+}
+function decir(t){const o=$('#c3l2-out');o.textContent='';const s=document.createElement('span');s.textContent=t;o.appendChild(s);}
+function actualizar(){
+  const A=+$('#c3l2-a').value,B=+$('#c3l2-b').value;
+  dibujar(A,B);tabla(A,B);
+  const a=NOMB(A),b=NOMB(B),r=rel(A,B),LA=R[A].L,LB=R[B].L;
+  const va='['+R[A].V.join(', ')+']',vb='['+R[B].V.join(', ')+']';
+  let t='V('+a+') = '+va+' y V('+b+') = '+vb+'. ';
+  if(r==='igual')t+='Es el mismo evento: elige dos distintos para compararlos.';
+  else if(r==='antes'||r==='despues'){
+    const x=r==='antes'?a:b,y=r==='antes'?b:a;
+    t+='Todos los componentes de V('+x+') son menores o iguales que los de V('+y+') y alguno es menor: '+x+' ocurrió antes que '+y+' ('+x+' → '+y+'); hay una cadena de mensajes y pasos locales que lleva de uno al otro.';
+    t+=' Lamport coincide: L('+a+') = '+LA+' y L('+b+') = '+LB+', y la causa siempre respeta ese orden.';
+  }else{
+    t+='Ninguno de los dos vectores es menor o igual que el otro: '+a+' y '+b+' son concurrentes ('+a+' ∥ '+b+'). Ninguna información viajó de uno al otro, y por eso ninguno pudo causar al otro.';
+    if(LA!==LB)t+=' Lamport, en cambio, da L('+a+') = '+LA+' y L('+b+') = '+LB+': los pone en un orden que no significa nada, y solo el vector delata la concurrencia.';
+    else t+=' Lamport da L('+a+') = L('+b+') = '+LA+': empatados, que se desempatan con el número del proceso; el reloj no distingue "concurrentes" de "casi a la vez".';
+  }
+  t+=' En esta escena, '+conc.length+' de los '+(conc.length+caus.length)+' pares de eventos son concurrentes.';
+  decir(t);
+}
+const sa=$('#c3l2-a'),sb=$('#c3l2-b');
+for(let i=0;i<evs.length;i++){
+  [sa,sb].forEach(s=>{const o=document.createElement('option');o.value=String(i);o.textContent=NOMB(i)+' · '+NOM[evs[i].p]+' · '+['evento local','envía m'+((evs[i].msg||0)+1),'recibe m'+((evs[i].msg||0)+1)][['local','envio','recepcion'].indexOf(evs[i].tipo)];s.appendChild(o);});
+}
+sa.value='0';sb.value='2';
+sa.addEventListener('change',actualizar);sb.addEventListener('change',actualizar);
+$('#c3l2-conc').addEventListener('click',()=>{const p=conc[ic++%conc.length];sa.value=String(p[0]);sb.value=String(p[1]);actualizar();});
+$('#c3l2-caus').addEventListener('click',()=>{const p=caus[(ik+=7)%caus.length];sa.value=String(p[0]);sb.value=String(p[1]);actualizar();});
+$('#c3l2-cambia').addEventListener('click',()=>{const x=sa.value;sa.value=sb.value;sb.value=x;actualizar();});
+actualizar();
+})();
+</script>
+</body>
+</html>

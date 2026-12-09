@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CRDT · Sistemas distribuidos · Sistemas distribuidos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" referrerpolicy="no-referrer">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="crdt">
+<header class="topbar"><a class="brand" href="index.html">Sistemas <b>distribuidos</b></a><span class="eyebrow">Curso visual e interactivo · Computación</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 12 DE 14</span><h1>CRDT: datos que convergen sin coordinarse</h1><p class="lede">El consenso da una sola historia, pero obliga a esperar a una mayoría. Un teléfono sin señal, o tres regiones a 20, 30 y 45 ms de distancia, no pueden esperar así cada vez que alguien agrega un café al carrito. Este capítulo explica los tipos de datos replicados sin conflicto (CRDT): estructuras diseñadas para que cada réplica acepte cambios por su cuenta y, al mezclarse, todas lleguen al mismo estado sin importar el orden ni las repeticiones. Se ven los contadores, el conjunto con marcas observadas, el texto colaborativo y el costo que se paga a cambio.</p></header>
+<p class="aviso-curado" role="note">El material de Computación está en proceso de curado: puede tener errores.</p>
+<section><h2>Cuando no se puede esperar al consenso: sin conexión y en varias regiones</h2><div class="prose"><p>Hasta aquí, cada vez que el almacén quería una sola verdad, pagaba con una mayoría: un quórum en el <a href="05-replicacion.html">capítulo 5</a>, Raft en el <a href="09-raft.html">capítulo 9</a>, dos fases entre particiones en el <a href="11-transacciones-distribuidas.html">capítulo 11</a>. Eso tiene dos costos. El primero es la <b>latencia</b>: con réplicas en tres regiones (Norte, Ciudad Ejemplo y Sur), cuyos tiempos de ida y vuelta son de 20 ms entre Ciudad Ejemplo y Norte, 30 ms entre Ciudad Ejemplo y Sur y 45 ms entre Norte y Sur, cada escritura que espera a una mayoría de tres paga como mínimo 20 ms (desde Norte o Ciudad Ejemplo) o 30 ms (desde el Sur). El segundo es la <b>disponibilidad</b>: sin mayoría, no se escribe. Y hay clientes que simplemente no tienen red: la app del cliente 15 en un teléfono dentro del metro quiere agregar un Croissant a <code>carrito:15</code> y que se vea ya, no dentro de un minuto.</p></div><figure class="fig fig-esquema" id="12-diagrama-1"><div class="lienzo"><svg viewBox="0 0 900 440" style="min-width:760px" role="img" aria-label="Por qué no esperar siempre al consenso. Tres regiones del almacén: Norte, Ciudad Ejemplo y Sur, con tiempos de ida y vuelta de 20 ms entre Ciudad Ejemplo y Norte, 30 ms entre Ciudad Ejemplo y Sur y 45 ms entre Norte y Sur. Una escritura que espera a la mayoría de tres réplicas paga al menos 20 ms desde Norte o Ciudad Ejemplo y 30 ms desde el Sur, y no puede completarse si la región queda aislada. Con un CRDT, cada región acepta la escritura al instante en su copia local y la envía a las demás cuando puede. A la izquierda, un teléfono sin red también escribe en su copia." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f121-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f121-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f121-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f121-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f121-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f121-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f121-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CUANDO NO SE PUEDE ESPERAR AL CONSENSO</text>
+<rect x="370" y="88" width="160" height="64" rx="6" class="c-red"/>
+<text x="450" y="109" class="t t-s t-b" text-anchor="middle">Norte</text>
+<text x="450" y="124" class="t t-s t-m" text-anchor="middle">réplica del almacén</text>
+<text x="450" y="139" class="t t-s t-m" text-anchor="middle">carrito:15</text>
+<rect x="120" y="248" width="160" height="64" rx="6" class="c-red"/>
+<text x="200" y="269" class="t t-s t-b" text-anchor="middle">Ciudad Ejemplo</text>
+<text x="200" y="284" class="t t-s t-m" text-anchor="middle">réplica del almacén</text>
+<text x="200" y="299" class="t t-s t-m" text-anchor="middle">carrito:15</text>
+<rect x="620" y="248" width="160" height="64" rx="6" class="c-red"/>
+<text x="700" y="269" class="t t-s t-b" text-anchor="middle">Sur</text>
+<text x="700" y="284" class="t t-s t-m" text-anchor="middle">réplica del almacén</text>
+<text x="700" y="299" class="t t-s t-m" text-anchor="middle">carrito:15</text>
+<line x1="390" y1="150" x2="260" y2="255" class="ln"/>
+<line x1="510" y1="150" x2="640" y2="255" class="ln"/>
+<line x1="280" y1="280" x2="620" y2="280" class="ln"/>
+<text x="300" y="195" class="t t-s t-b" text-anchor="end">RTT 20 ms</text>
+<text x="610" y="195" class="t t-s t-b" text-anchor="start">RTT 45 ms</text>
+<text x="450" y="270" class="t t-s t-b" text-anchor="middle">RTT 30 ms</text>
+<rect x="40" y="70" width="190" height="52" rx="6" class="c-apl"/>
+<text x="135" y="85" class="t t-xs t-b" text-anchor="middle">Teléfono sin red</text>
+<text x="135" y="100" class="t t-xs t-m" text-anchor="middle">escribe en su copia</text>
+<text x="135" y="115" class="t t-xs t-m" text-anchor="middle">y sincroniza después</text>
+<line x1="135" y1="122" x2="150" y2="150" class="ln ln-d"/>
+<rect x="40" y="350" width="400" height="70" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="240" y="374" class="t t-xs t-b" text-anchor="middle">Con consenso (Raft o Paxos)</text>
+<text x="240" y="389" class="t t-xs t-m" text-anchor="middle">cada escritura espera a una mayoría: 20 ms o más</text>
+<text x="240" y="404" class="t t-xs t-m" text-anchor="middle">y se detiene sin mayoría</text>
+<rect x="460" y="350" width="400" height="70" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="660" y="374" class="t t-xs t-b" text-anchor="middle">Con un CRDT</text>
+<text x="660" y="389" class="t t-xs t-m" text-anchor="middle">cada región escribe al instante en su copia</text>
+<text x="660" y="404" class="t t-xs t-m" text-anchor="middle">y las copias se mezclan cuando se pueden hablar</text>
+</svg></div><figcaption><b>Cuando no se puede esperar.</b> Tres regiones del almacén con sus tiempos de ida y vuelta: Ciudad Ejemplo–Norte, 20 ms; Ciudad Ejemplo–Sur, 30 ms; Norte–Sur, 45 ms. Con consenso, cada escritura espera a una mayoría (20 ms o más) y se detiene sin ella. Con un CRDT, cada región escribe al instante en su copia, y un teléfono sin red también, y las copias se mezclan cuando se pueden hablar.</figcaption></figure><div class="prose"><p>La alternativa es la del lado «disponible» del teorema CAP (<i>consistency, availability, partition tolerance</i>: consistencia, disponibilidad y tolerancia a particiones; <a href="07-modelos-de-consistencia.html">capítulo 7</a>): cada réplica <b>acepta la escritura en su copia y la propaga después</b>. El precio es que dos réplicas pueden cambiar el mismo dato a la vez, y al juntarse hay que decidir qué queda. Ya vimos la salida torpe en el <a href="03-tiempo-y-relojes.html">capítulo 3</a>: «el último que escribe gana» con la hora del sistema. Si el reloj de <code>n2</code> va 50 ms atrasado, la caja que quita el Capuchino del carrito pierde contra la app que agrega un Croissant, y el cambio de la caja desaparece sin aviso. Los <b>CRDT</b> (<i>conflict-free replicated data types</i>, tipos de datos replicados sin conflicto) cambian la pregunta: en lugar de resolver los conflictos después con una regla, se <b>diseña el tipo de dato para que no pueda haber conflicto</b>: cualquier par de versiones se puede mezclar y el resultado no depende de quién mezcla primero.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en dos personas con una libreta de compras cada una, que salen a comprar por separado y se encuentran al volver. Si cada libreta es una lista que se reescribe entera, hay que escoger una y perder la otra. Pero si cada una <b>solo agrega líneas con su firma</b> («leche, de Ana», «pan, de Luis») y para quitar algo <b>tacha una línea ya existente</b>, al juntarse basta unir las dos libretas: no importa quién llegue primero ni cuántas veces se copien, el resultado es el mismo. Un CRDT es una libreta diseñada así.</p></div></section>
+<section><h2>Consistencia eventual fuerte (Shapiro y otros, 2011)</h2><div class="prose"><p>La <b>consistencia eventual</b> (<i>eventual consistency</i>) del <a href="07-modelos-de-consistencia.html">capítulo 7</a> promete poco: si dejan de llegar escrituras, las réplicas acabarán iguales. No dice cómo, y muchos sistemas la cumplen con reglas que descartan cambios, o con reversiones que el usuario ve. Marc Shapiro y sus colegas (2011) formularon una versión más fuerte, que es la que los CRDT garantizan.</p></div><div class="enunciado enunciado-definicion" id="c12-sec"><p class="enunciado-t"><b>Definición 12.1</b> <span class="nombre">(consistencia eventual fuerte)</span></p><p>Un sistema replicado tiene <b>consistencia eventual fuerte</b> (<i>strong eventual consistency</i>, SEC) si cumple:</p><ol class="steps"><li><span><b>Entrega eventual:</b> toda actualización aplicada en una réplica correcta llega a todas las réplicas correctas.</span></li><li><span><b>Terminación:</b> toda actualización termina de aplicarse.</span></li><li><span><b>Convergencia fuerte:</b> dos réplicas correctas que han recibido <b>el mismo conjunto de actualizaciones</b> tienen <b>el mismo estado</b>, sin más coordinación y sin importar el orden en que las recibieron.</span></li></ol></div><div class="prose"><p>La tercera condición es la diferencia: no hay «eventualmente» ni ronda de reconciliación, el estado queda determinado por <b>qué</b> se recibió y no por <b>cuándo</b>. Observa lo que <b>no</b> pide: ni orden total, ni mayoría, ni elección de líder. Solo pide que las actualizaciones lleguen (la difusión confiable del <a href="04-difusion-y-estado-global.html">capítulo 4</a>). Por eso SEC es alcanzable con disponibilidad total: es lo más fuerte que se puede ofrecer sin coordinación entre réplicas. No es la fuerza del consenso: dos réplicas pueden estar un rato en estados distintos, y hay propiedades (como «el saldo nunca es negativo») que no se pueden mantener así, como se verá al final.</p></div></section>
+<section><h2>CRDT basados en estado: semirretículos y la unión que siempre converge</h2><div class="prose"><p>La primera familia, la de los CRDT <b>basados en estado</b> (<i>state-based</i>, también llamados convergentes, CvRDT), se apoya en una estructura matemática simple. Un <b>semirretículo</b> (<i>join-semilattice</i>) es un conjunto de estados con un orden parcial <span class="math">\sqsubseteq</span> (el de <a href="https://aaramirez.github.io/matematicas-discretas/07-ordenes-parciales.html" target="_blank" rel="noopener">Matemáticas discretas</a>) en el que cualquier par de estados <span class="math">a, b</span> tiene una <b>cota superior mínima</b> (<i>least upper bound</i>), que se escribe <span class="math">a \sqcup b</span>: el menor estado que está por encima de los dos.</p></div><div class="enunciado enunciado-definicion" id="c12-semirreticulo"><p class="enunciado-t"><b>Definición 12.2</b> <span class="nombre">(CRDT de estado)</span></p><p>Un <b>CRDT basado en estado</b> es un conjunto de estados <span class="math">S</span> con una relación de orden <span class="math">\sqsubseteq</span> y una mezcla <span class="math">\sqcup</span> tales que:</p><ol class="steps"><li><span><span class="math">(S, \sqsubseteq)</span> es un semirretículo y <span class="math">\sqcup</span> calcula la cota superior mínima; por tanto, <span class="math">\sqcup</span> es <b>conmutativa</b> (<i>commutative</i>: <span class="math">a \sqcup b = b \sqcup a</span>), <b>asociativa</b> (<i>associative</i>: <span class="math">(a \sqcup b) \sqcup c = a \sqcup (b \sqcup c)</span>) e <b>idempotente</b> (<i>idempotent</i>: <span class="math">a \sqcup a = a</span>).</span></li><li><span>Cada actualización local es <b>inflacionaria</b>: lleva el estado <span class="math">s</span> a uno <span class="math">s'</span> con <span class="math">s \sqsubseteq s'</span>.</span></li><li><span>Cada réplica envía su estado, y quien lo recibe lo reemplaza por la mezcla de su estado con el recibido.</span></li></ol></div><div class="prose"><p>El ejemplo más pequeño es un conjunto al que solo se agrega: los subconjuntos de <span class="math">\{a, b, c\}</span> ordenados por inclusión, con la unión como mezcla.</p></div><figure class="fig fig-esquema" id="12-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="El semirretículo de los subconjuntos de {a, b, c} ordenados por inclusión. Abajo, el conjunto vacío. Encima, los tres conjuntos de un elemento, luego los de dos elementos y arriba el conjunto con los tres. Un segmento sube de un conjunto a otro que lo contiene. La mezcla de dos estados es su unión, la cota superior mínima: la unión de {a} y {b} es {a, b}, y la unión de {a, b} con {b, c} es {a, b, c}. A la derecha, las tres leyes de la unión: conmutativa, asociativa e idempotente." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f122-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f122-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f122-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f122-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f122-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f122-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f122-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CRDT BASADOS EN ESTADO: LA MEZCLA ES LA COTA SUPERIOR MÍNIMA</text>
+<line x1="300" y1="383" x2="150" y2="317" class="ln"/>
+<line x1="300" y1="383" x2="300" y2="317" class="ln"/>
+<line x1="300" y1="383" x2="450" y2="317" class="ln"/>
+<line x1="150" y1="283" x2="150" y2="207" class="ln"/>
+<line x1="150" y1="283" x2="300" y2="207" class="ln"/>
+<line x1="300" y1="283" x2="150" y2="207" class="ln"/>
+<line x1="300" y1="283" x2="450" y2="207" class="ln"/>
+<line x1="450" y1="283" x2="300" y2="207" class="ln"/>
+<line x1="450" y1="283" x2="450" y2="207" class="ln"/>
+<line x1="150" y1="173" x2="300" y2="97" class="ln"/>
+<line x1="300" y1="173" x2="300" y2="97" class="ln"/>
+<line x1="450" y1="173" x2="300" y2="97" class="ln"/>
+<rect x="264" y="383" width="72" height="34" rx="17" class="caja"/>
+<text x="300" y="404" class="t t-s t-b" text-anchor="middle">{}</text>
+<rect x="114" y="283" width="72" height="34" rx="17" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="150" y="304" class="t t-s t-b" text-anchor="middle">{a}</text>
+<rect x="264" y="283" width="72" height="34" rx="17" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="300" y="304" class="t t-s t-b" text-anchor="middle">{b}</text>
+<rect x="414" y="283" width="72" height="34" rx="17" class="caja"/>
+<text x="450" y="304" class="t t-s t-b" text-anchor="middle">{c}</text>
+<rect x="114" y="173" width="72" height="34" rx="17" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="150" y="194" class="t t-s t-b" text-anchor="middle">{a, b}</text>
+<rect x="264" y="173" width="72" height="34" rx="17" class="caja"/>
+<text x="300" y="194" class="t t-s t-b" text-anchor="middle">{a, c}</text>
+<rect x="414" y="173" width="72" height="34" rx="17" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="450" y="194" class="t t-s t-b" text-anchor="middle">{b, c}</text>
+<rect x="264" y="63" width="72" height="34" rx="17" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="300" y="84" class="t t-s t-b" text-anchor="middle">{a, b, c}</text>
+<text x="430" y="130" class="t t-s t-b" text-anchor="start" style="fill:var(--good)">{a,b} ⊔ {b,c} = {a,b,c}</text>
+<text x="20" y="255" class="t t-s t-b" text-anchor="start" style="fill:var(--accent)">{a} ⊔ {b} = {a,b}</text>
+<text x="60" y="440" class="t t-xs t-m" text-anchor="start">cada actualización solo sube; la mezcla sube hasta la cota superior mínima de los dos estados</text>
+<rect x="620" y="90" width="250" height="190" rx="8" class="caja"/>
+<text x="745" y="115" class="t t-s t-b" text-anchor="middle">Las tres leyes de ⊔</text>
+<text x="640" y="145" class="t t-s" text-anchor="start">Conmutativa</text>
+<text x="640" y="161" class="t t-s" text-anchor="start">a ⊔ b = b ⊔ a</text>
+<text x="640" y="177" class="t t-s" text-anchor="start"></text>
+<text x="640" y="193" class="t t-s" text-anchor="start">Asociativa</text>
+<text x="640" y="209" class="t t-s" text-anchor="start">(a ⊔ b) ⊔ c = a ⊔ (b ⊔ c)</text>
+<text x="640" y="225" class="t t-s" text-anchor="start"></text>
+<text x="640" y="241" class="t t-s" text-anchor="start">Idempotente</text>
+<text x="640" y="257" class="t t-s" text-anchor="start">a ⊔ a = a</text>
+<rect x="620" y="300" width="250" height="100" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="745" y="331.5" class="t t-xs t-b" text-anchor="middle">Por eso converge</text>
+<text x="745" y="346.5" class="t t-xs t-m" text-anchor="middle">da igual en qué orden llegan</text>
+<text x="745" y="361.5" class="t t-xs t-m" text-anchor="middle">los estados y cuántas veces</text>
+<text x="745" y="376.5" class="t t-xs t-m" text-anchor="middle">se repiten: la unión es la misma</text>
+</svg></div><figcaption><b>Un semirretículo: los subconjuntos de {a, b, c}.</b> El orden es la inclusión: abajo, el conjunto vacío; luego los de un elemento, los de dos y arriba el de tres. La mezcla de dos estados es su unión, su cota superior mínima: <span class="math">\{a\} \sqcup \{b\} = \{a, b\}</span> y <span class="math">\{a, b\} \sqcup \{b, c\} = \{a, b, c\}</span>. A la derecha, las tres leyes que la hacen converger: conmutativa, asociativa e idempotente.</figcaption></figure><div class="enunciado enunciado-teorema" id="c12-convergencia"><p class="enunciado-t"><b>Teorema 12.3</b> <span class="nombre">(convergencia de los CRDT de estado)</span></p><p>Si todas las réplicas parten del mismo estado, cambian solo con actualizaciones inflacionarias y se mezclan con <span class="math">\sqcup</span>, y el estado de cada réplica termina por llegar (directa o indirectamente) a todas las demás, entonces las réplicas convergen: dos réplicas que han incorporado las mismas actualizaciones tienen el mismo estado.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c12-convergencia">Teorema 12.3</a></summary><p>Como cada actualización y cada mezcla llevan el estado de una réplica a otro mayor o igual, el estado actual de una réplica <span class="math">r</span> es mayor o igual que todos los estados que <span class="math">r</span> ha tenido o que ha recibido de otras. Más aún, es exactamente la cota superior mínima del conjunto <span class="math">H_r</span> de todos los estados producidos por actualizaciones locales que están en su historia causal: una actualización local produce un estado mayor que el anterior, y una mezcla con <span class="math">q</span> lo reemplaza por la cota superior mínima de ambos, que incluye la historia de <span class="math">q</span>. Esa cota depende solo del <b>conjunto</b> <span class="math">H_r</span>, porque <span class="math">\sqcup</span> es conmutativa (no importa el orden), asociativa (no importa cómo se agrupe) e idempotente (no importa cuántas veces llegue lo mismo). Si <span class="math">r</span> y <span class="math">s</span> han incorporado las mismas actualizaciones, <span class="math">H_r = H_s</span> y por tanto sus estados coinciden. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><div class="prose"><p>Con esta idea se construye el <b>contador de solo crecimiento</b> (<i>G-Counter</i>): en vez de un número, cada réplica guarda un vector con <b>una casilla por réplica</b>, y solo escribe en la suya. El valor es la suma del vector, y la mezcla toma el <b>máximo casilla por casilla</b>, que es la cota superior mínima de dos vectores. Para poder restar, el <b>contador PN</b> (<i>PN-Counter</i>) lleva dos: <span class="math">P</span>, lo sumado, y <span class="math">N</span>, lo restado; su valor es <span class="math">\sum P - \sum N</span>. Así se guardan los puntos de Simón en tres réplicas (<code>n1</code>, <code>n2</code> y <code>n3</code>, con vectores en ese orden): empiezan con <span class="math">P = [354, 0, 0]</span> y <span class="math">N = [0, 0, 0]</span>, valor 354. Sin conexión, <code>n1</code> suma 50, <code>n2</code> resta 300 y <code>n3</code> resta 300. Al mezclar, <span class="math">P = [404, 0, 0]</span> y <span class="math">N = [0, 300, 300]</span> en las tres: el valor es <b>−196</b>, que es 354 + 50 − 300 − 300. Un aviso: en el almacén del curso <code>puntos:2</code> no vive así, sino en el grupo Raft del capítulo 11. Imagina, solo para este ejemplo, que los puntos se guardaran como un CRDT en vez de en ese grupo; allí la partición A habría rechazado el segundo retiro, porque quedaban 54 puntos.</p></div><figure class="fig fig-flujo" id="12-diagrama-3"><div class="lienzo"><svg viewBox="0 0 900 460" style="min-width:760px" role="img" aria-label="Un contador PN en tres réplicas, con los puntos de Simón Ríos (puntos:2). Todas empiezan con P igual a [354, 0, 0] y N igual a [0, 0, 0]: valor 354. Sin conexión, n1 suma 50 (P pasa a [404, 0, 0]), n2 resta 300 (N pasa a [0, 300, 0]) y n3 resta 300 (N pasa a [0, 0, 300]). Después n1 recibe el estado de n2, con lo que su valor es 104, y el de n3, con lo que su valor es menos 196. n2 y n3 reciben el estado de n1 y se ponen al día. Las tres terminan con P igual a [404, 0, 0], N igual a [0, 300, 300] y valor menos 196, que es 354 más 50 menos 300 menos 300. El saldo negativo es una consecuencia legítima de operaciones concurrentes: el CRDT no puede impedirlo." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f123-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f123-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f123-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f123-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f123-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f123-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f123-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CONTADOR PN: CADA RÉPLICA SUMA LO SUYO Y LA MEZCLA TOMA EL MÁXIMO</text>
+<text x="20" y="96" class="t t-s t-b" text-anchor="start">n1</text>
+<text x="20" y="110" class="t t-xs t-m" text-anchor="start">P[n1,n2,n3]</text>
+<line x1="110" y1="100" x2="880" y2="100" class="vida"/>
+<text x="20" y="211" class="t t-s t-b" text-anchor="start">n2</text>
+<text x="20" y="225" class="t t-xs t-m" text-anchor="start">N[n1,n2,n3]</text>
+<line x1="110" y1="215" x2="880" y2="215" class="vida"/>
+<text x="20" y="326" class="t t-s t-b" text-anchor="start">n3</text>
+<text x="20" y="340" class="t t-xs t-m" text-anchor="start">valor = ΣP − ΣN</text>
+<line x1="110" y1="330" x2="880" y2="330" class="vida"/>
+<circle cx="150" cy="100" r="6" class="c-red"/>
+<text x="150" y="88" class="t t-xs t-b" text-anchor="middle">+50  P=[404,0,0]</text>
+<circle cx="170" cy="215" r="6" class="c-red"/>
+<text x="170" y="203" class="t t-xs t-b" text-anchor="middle">−300  N=[0,300,0]</text>
+<circle cx="190" cy="330" r="6" class="c-red"/>
+<text x="190" y="318" class="t t-xs t-b" text-anchor="middle">−300  N=[0,0,300]</text>
+<text x="150" y="60" class="t t-xs t-m" text-anchor="start">sin conexión</text>
+<line x1="170" y1="215" x2="400" y2="100" class="ln s-tra" marker-end="url(#f123-tra)"/>
+<text x="273.5" y="159.25" class="t t-xs t-m" text-anchor="middle">estado de n2</text>
+<circle cx="400" cy="100" r="6" class="c-tra"/>
+<text x="400" y="88" class="t t-xs t-b" text-anchor="middle">N=[0,300,0]  valor 104</text>
+<line x1="190" y1="330" x2="560" y2="100" class="ln s-tra" marker-end="url(#f123-tra)"/>
+<text x="393.5" y="199.5" class="t t-xs t-m" text-anchor="middle">estado de n3</text>
+<circle cx="560" cy="100" r="6" class="c-tra"/>
+<text x="560" y="88" class="t t-xs t-b" text-anchor="middle">N=[0,300,300]  valor −196</text>
+<line x1="560" y1="100" x2="700" y2="215" class="ln s-tra" marker-end="url(#f123-tra)"/>
+<text x="630" y="155.5" class="t t-xs t-m" text-anchor="middle">estado de n1</text>
+<circle cx="700" cy="215" r="6" class="c-enl"/>
+<text x="700" y="203" class="t t-xs t-b" text-anchor="middle">mezcla: valor −196</text>
+<line x1="560" y1="100" x2="780" y2="330" class="ln s-tra" marker-end="url(#f123-tra)"/>
+<text x="692" y="236" class="t t-xs t-m" text-anchor="middle">estado de n1</text>
+<circle cx="780" cy="330" r="6" class="c-enl"/>
+<text x="780" y="318" class="t t-xs t-b" text-anchor="middle">mezcla: valor −196</text>
+<rect x="250" y="375" width="400" height="60" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="450" y="394" class="t t-xs t-b" text-anchor="middle">Las tres terminan con P=[404,0,0] N=[0,300,300]</text>
+<text x="450" y="409" class="t t-xs t-m" text-anchor="middle">valor −196 = 354 + 50 − 300 − 300</text>
+<text x="450" y="424" class="t t-xs t-m" text-anchor="middle">el CRDT no puede impedir el saldo negativo</text>
+<text x="880" y="455" class="t t-xs t-m" text-anchor="end">tiempo →</text>
+</svg></div><figcaption><b>Un contador PN en tres réplicas.</b> Los puntos de Simón empiezan en 354 (<span class="math">P = [354, 0, 0]</span>, <span class="math">N = [0, 0, 0]</span>). Sin conexión, <code>n1</code> suma 50, <code>n2</code> resta 300 y <code>n3</code> resta 300. <code>n1</code> recibe el estado de <code>n2</code> (valor 104) y el de <code>n3</code> (valor −196); <code>n2</code> y <code>n3</code> reciben el de <code>n1</code>. Las tres terminan con <span class="math">P = [404, 0, 0]</span>, <span class="math">N = [0, 300, 300]</span> y valor −196. El saldo negativo es resultado legítimo de operaciones concurrentes: ningún CRDT puede impedirlo. (Ejemplo solo de este capítulo: en el almacén, <code>puntos:2</code> vive en un grupo Raft.)</figcaption></figure><div class="prose"><p>Dos cosas conviene notar. La primera: <b>mezclar es idempotente</b>, así que no importa que un mensaje se pierda y se reenvíe, ni que llegue dos veces. La segunda: enviar el estado entero es caro si el estado es grande. Hay variantes que solo envían lo que cambió (los CRDT de <b>diferencias de estado</b>, <i>delta-state</i>), pero la idea es la misma.</p></div></section>
+<section><h2>CRDT basados en operaciones: operaciones que conmutan</h2><div class="prose"><p>La segunda familia envía <b>operaciones</b> en vez de estados. Los CRDT <b>basados en operaciones</b> (<i>operation-based</i>, o conmutativos, CmRDT) funcionan así: la réplica aplica la operación localmente (por ejemplo, «incrementar 50») y la difunde a las demás, que la aplican al recibirla. Para que converja, hacen falta dos condiciones: que las operaciones <b>concurrentes conmuten</b> (aplicarlas en cualquier orden da el mismo estado) y que la red entregue cada operación <b>exactamente una vez</b> y respetando el orden causal entre las que dependen una de otra, es decir, una difusión causal confiable como la del <a href="04-difusion-y-estado-global.html">capítulo 4</a>.</p></div><div class="enunciado enunciado-teorema" id="c12-operaciones"><p class="enunciado-t"><b>Teorema 12.4</b> <span class="nombre">(convergencia de los CRDT de operaciones)</span></p><p>Si toda operación llega exactamente una vez a cada réplica, las operaciones que dependen causalmente una de otra se entregan en ese orden y las operaciones concurrentes conmutan, entonces las réplicas que han recibido las mismas operaciones tienen el mismo estado.</p></div><details class="demostracion"><summary>Demostración · <a class="ref" href="#c12-operaciones">Teorema 12.4</a></summary><p>Sea <span class="math">O</span> el conjunto de operaciones recibidas. Cada réplica las aplica en un orden que respeta la causalidad, es decir, en una extensión lineal del orden parcial «ocurrió antes» (el del <a href="03-tiempo-y-relojes.html">capítulo 3</a>). Dos extensiones lineales del mismo orden parcial se pueden transformar una en otra intercambiando de a pares adyacentes que no están ordenados entre sí, es decir, concurrentes. Como las operaciones concurrentes conmutan, cada intercambio deja el estado igual, y por tanto las dos extensiones llevan al mismo estado final. <span class="math">\blacksquare</span></p><p class="qed" aria-hidden="true">∎</p></details><figure class="fig fig-comparacion" id="12-diagrama-4"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Dos familias de CRDT, lado a lado. Basados en estado: cada réplica envía su estado entero o un fragmento, el receptor lo mezcla con la unión; la entrega puede perderse, duplicarse o llegar desordenada, porque la mezcla es conmutativa, asociativa e idempotente; el costo es el tamaño del estado. Basados en operaciones: cada réplica envía la operación que hizo; las operaciones concurrentes deben conmutar y cada una debe entregarse exactamente una vez y respetando la causalidad, lo que exige una difusión causal confiable; el costo son mensajes pequeños pero una red más exigente." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f124-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f124-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f124-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f124-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f124-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f124-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f124-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">CRDT DE ESTADO Y CRDT DE OPERACIONES</text>
+<rect x="30" y="50" width="400" height="360" rx="10" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="230" y="76" class="t t-s t-b" text-anchor="middle">Basados en estado (CvRDT)</text>
+<rect x="470" y="50" width="400" height="360" rx="10" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="670" y="76" class="t t-s t-b" text-anchor="middle">Basados en operaciones (CmRDT)</text>
+<rect x="60" y="95" width="160" height="50" rx="6" class="c-red"/>
+<text x="140" y="116.5" class="t t-s t-b" text-anchor="middle">n1</text>
+<text x="140" y="131.5" class="t t-s t-m" text-anchor="middle">estado S1</text>
+<rect x="250" y="95" width="160" height="50" rx="6" class="c-red"/>
+<text x="330" y="116.5" class="t t-s t-b" text-anchor="middle">n2</text>
+<text x="330" y="131.5" class="t t-s t-m" text-anchor="middle">estado S2</text>
+<line x1="220" y1="120" x2="248" y2="120" class="ln" marker-end="url(#f124-m)"/>
+<text x="235" y="112" class="t t-xs t-b" text-anchor="middle">S1</text>
+<path d="M250 135 L222 135" class="ln" marker-end="url(#f124-m)" style="fill:none"/>
+<text x="235" y="170" class="t t-s t-b" text-anchor="middle">S = S1 ⊔ S2</text>
+<text x="60" y="205" class="t t-s" text-anchor="start">Qué viaja: el estado (o un fragmento)</text>
+<text x="60" y="227" class="t t-s" text-anchor="start">Entrega: cualquier orden, con pérdidas y repetidas</text>
+<text x="60" y="249" class="t t-s" text-anchor="start">Mezcla: unión, idempotente</text>
+<text x="60" y="271" class="t t-s" text-anchor="start">Ejemplo: contador PN, OR-Set</text>
+<text x="60" y="293" class="t t-s" text-anchor="start">Costo: estado grande en cada mensaje</text>
+<rect x="500" y="95" width="160" height="50" rx="6" class="c-red"/>
+<text x="580" y="116.5" class="t t-s t-b" text-anchor="middle">n1</text>
+<text x="580" y="131.5" class="t t-s t-m" text-anchor="middle">hace op1</text>
+<rect x="690" y="95" width="160" height="50" rx="6" class="c-red"/>
+<text x="770" y="116.5" class="t t-s t-b" text-anchor="middle">n2</text>
+<text x="770" y="131.5" class="t t-s t-m" text-anchor="middle">hace op2</text>
+<line x1="660" y1="112" x2="688" y2="112" class="ln" marker-end="url(#f124-m)"/>
+<text x="675" y="106" class="t t-xs t-b" text-anchor="middle">op1</text>
+<line x1="690" y1="130" x2="662" y2="130" class="ln" marker-end="url(#f124-m)"/>
+<text x="675" y="170" class="t t-s t-b" text-anchor="middle">op1 y op2 conmutan</text>
+<text x="500" y="205" class="t t-s" text-anchor="start">Qué viaja: la operación</text>
+<text x="500" y="227" class="t t-s" text-anchor="start">Entrega: exactamente una vez y en orden causal</text>
+<text x="500" y="249" class="t t-s" text-anchor="start">Exige: difusión causal confiable (cap. 4)</text>
+<text x="500" y="271" class="t t-s" text-anchor="start">Ejemplo: contador de incrementos, texto</text>
+<text x="500" y="293" class="t t-s" text-anchor="start">Costo: mensajes chicos, red más exigente</text>
+<rect x="60" y="335" width="340" height="60" rx="6" class="caja"/>
+<text x="230" y="361.5" class="t t-xs t-b" text-anchor="middle">Si un mensaje se repite</text>
+<text x="230" y="376.5" class="t t-xs t-m" text-anchor="middle">no pasa nada: a ⊔ a = a</text>
+<rect x="500" y="335" width="340" height="60" rx="6" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="670" y="361.5" class="t t-xs t-b" text-anchor="middle">Si un mensaje se repite</text>
+<text x="670" y="376.5" class="t t-xs t-m" text-anchor="middle">un incremento se cuenta dos veces</text>
+</svg></div><figcaption><b>CRDT de estado y de operaciones.</b> A la izquierda, los de estado: viaja el estado, la entrega puede perderse, repetirse o llegar desordenada porque <span class="math">a \sqcup a = a</span>, y el costo es el tamaño del estado. A la derecha, los de operaciones: viaja la operación, que debe entregarse exactamente una vez y en orden causal; los mensajes son chicos pero la red es más exigente, y una operación repetida, como un incremento, se cuenta dos veces.</figcaption></figure><div class="prose"><p>Ninguna familia es mejor: son equivalentes en poder expresivo (cada una se puede simular con la otra) y se eligen por el costo. Los de estado sirven con una red mala y estados chicos; los de operaciones con una red que ya da difusión causal y estados grandes, como un documento de texto.</p></div></section>
+<section><h2>Contadores, registros «el último gana» y el conjunto con marcas observadas (OR-Set)</h2><div class="prose"><p>Con estas piezas se arma el catálogo de CRDT que usa cualquier almacén.</p><p><b>Contadores.</b> El G-Counter y el PN-Counter de arriba. Sirven para «me gusta», visitas, pedidos por hora. <b>No sirven</b> si hay un límite: el almacén guarda <code>stock:3:14 = 1</code>, el último Pastel de zanahoria de Mirador; dos cajas que venden «el último» a la vez, cada una en su réplica, llegan a −1 al mezclar, y el contador no puede evitarlo.</p><p><b>Registro «el último gana»</b> (<i>last-writer-wins register</i>, LWW). Guarda un valor con una marca <span class="math">(t, \text{réplica})</span> y la mezcla se queda con la mayor. Es un CRDT, porque tomar el máximo es conmutativo, asociativo e idempotente. Pero <b>pierde escrituras</b>: la del perdedor desaparece. Y si <span class="math">t</span> viene de relojes físicos, el problema del capítulo 3 reaparece. Con un reloj de Lamport, al menos el orden respeta la causalidad. Una alternativa es el <b>registro multivalor</b> (<i>multi-value register</i>), que conserva <b>todos</b> los valores concurrentes y deja que la aplicación escoja, como las versiones hermanas de Dynamo en el capítulo 5.</p><p><b>Conjunto con marcas observadas</b> (<i>observed-remove set</i>, OR-Set). El carrito de la app es un conjunto, y un conjunto es difícil: ¿qué significa «quitar» si otra réplica agrega a la vez? Un conjunto ingenuo que guarda solo los elementos no puede mezclarse bien. El OR-Set resuelve así: cada <b>alta</b> crea una <b>etiqueta única</b> (réplica y número, por ejemplo <code>n1:1</code>), de modo que el conjunto guarda pares (elemento, etiqueta). <b>Quitar</b> un elemento tacha las etiquetas que esa réplica <b>había visto</b>, y solo esas. Un elemento está en el conjunto si tiene alguna etiqueta no tachada. La mezcla une las altas y une las bajas.</p></div><figure class="fig fig-flujo" id="12-diagrama-5"><div class="lienzo"><svg viewBox="0 0 900 470" style="min-width:760px" role="img" aria-label="El conjunto con marcas observadas (OR-Set) en el carrito:15. Todas las réplicas empiezan con el Capuchino y su etiqueta n1:1. Sin conexión, n1 agrega un Croissant con la etiqueta n1:2, n2 quita el Capuchino (tacha la etiqueta n1:1 que había visto) y n3 vuelve a agregar un Capuchino con la etiqueta nueva n3:1. Al mezclar, se unen las altas y se unen las bajas. El Capuchino con etiqueta n1:1 queda tachado, pero el de etiqueta n3:1 nunca fue visto por quien quitó, así que sigue. El carrito final es Capuchino y Croissant en las tres réplicas: en una agregación concurrente con una baja gana la agregación." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f125-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f125-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f125-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f125-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f125-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f125-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f125-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">OR-SET: CADA ALTA LLEVA UNA ETIQUETA ÚNICA Y QUITAR TACHA SOLO LAS VISTAS</text>
+<text x="20" y="96" class="t t-s t-b" text-anchor="start">n1</text>
+<text x="20" y="110" class="t t-xs t-m" text-anchor="start"></text>
+<line x1="110" y1="100" x2="880" y2="100" class="vida"/>
+<text x="20" y="201" class="t t-s t-b" text-anchor="start">n2</text>
+<text x="20" y="215" class="t t-xs t-m" text-anchor="start"></text>
+<line x1="110" y1="205" x2="880" y2="205" class="vida"/>
+<text x="20" y="306" class="t t-s t-b" text-anchor="start">n3</text>
+<text x="20" y="320" class="t t-xs t-m" text-anchor="start"></text>
+<line x1="110" y1="310" x2="880" y2="310" class="vida"/>
+<text x="120" y="60" class="t t-xs t-m" text-anchor="start">todas parten de: Capuchino{n1:1}</text>
+<circle cx="170" cy="100" r="6" class="c-red"/>
+<text x="170" y="88" class="t t-xs t-b" text-anchor="middle">agrega Croissant {n1:2}</text>
+<circle cx="190" cy="205" r="6" class="c-red"/>
+<text x="190" y="193" class="t t-xs t-b" text-anchor="middle">quita Capuchino: tacha n1:1</text>
+<circle cx="210" cy="310" r="6" class="c-red"/>
+<text x="210" y="298" class="t t-xs t-b" text-anchor="middle">agrega Capuchino {n3:1}</text>
+<line x1="190" y1="205" x2="430" y2="100" class="ln s-tra" marker-end="url(#f125-tra)"/>
+<text x="310" y="147.5" class="t t-xs t-m" text-anchor="middle">altas + bajas</text>
+<circle cx="430" cy="100" r="6" class="c-tra"/>
+<text x="430" y="88" class="t t-xs t-b" text-anchor="middle">une con n2</text>
+<line x1="210" y1="310" x2="580" y2="100" class="ln s-tra" marker-end="url(#f125-tra)"/>
+<text x="432" y="179" class="t t-xs t-m" text-anchor="middle">altas + bajas</text>
+<circle cx="580" cy="100" r="6" class="c-tra"/>
+<text x="580" y="88" class="t t-xs t-b" text-anchor="middle">une con n3</text>
+<line x1="580" y1="100" x2="720" y2="205" class="ln s-tra" marker-end="url(#f125-tra)"/>
+<text x="650" y="150.5" class="t t-xs t-m" text-anchor="middle">estado de n1</text>
+<circle cx="720" cy="205" r="6" class="c-enl"/>
+<text x="720" y="193" class="t t-xs t-b" text-anchor="middle">une</text>
+<line x1="580" y1="100" x2="780" y2="310" class="ln s-tra" marker-end="url(#f125-tra)"/>
+<text x="700" y="224" class="t t-xs t-m" text-anchor="middle">estado de n1</text>
+<circle cx="780" cy="310" r="6" class="c-enl"/>
+<text x="780" y="298" class="t t-xs t-b" text-anchor="middle">une</text>
+<rect x="80" y="355" width="330" height="90" rx="6" class="caja"/>
+<text x="245" y="381.5" class="t t-xs t-b" text-anchor="middle">Estado final de las tres</text>
+<text x="245" y="396.5" class="t t-xs t-m" text-anchor="middle">altas: Capuchino{n1:1}, Croissant{n1:2},</text>
+<text x="245" y="411.5" class="t t-xs t-m" text-anchor="middle">Capuchino{n3:1}</text>
+<text x="245" y="426.5" class="t t-xs t-m" text-anchor="middle">bajas: n1:1</text>
+<rect x="430" y="355" width="420" height="90" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="640" y="389" class="t t-xs t-b" text-anchor="middle">Carrito: {Capuchino, Croissant}</text>
+<text x="640" y="404" class="t t-xs t-m" text-anchor="middle">n1:1 está tachada; n3:1 no, porque n2 nunca la vio</text>
+<text x="640" y="419" class="t t-xs t-m" text-anchor="middle">alta concurrente con baja: gana la alta (add-wins)</text>
+<text x="880" y="465" class="t t-xs t-m" text-anchor="end">tiempo →</text>
+</svg></div><figcaption><b>El OR-Set en <code>carrito:15</code>.</b> Todas parten con el Capuchino y su etiqueta <code>n1:1</code>. Sin conexión, <code>n1</code> agrega un Croissant (<code>n1:2</code>); <code>n2</code> quita el Capuchino, tachando <code>n1:1</code>, la etiqueta que vio; y <code>n3</code> agrega otro Capuchino con la etiqueta nueva <code>n3:1</code>. Al mezclar se unen altas y bajas: <code>n1:1</code> queda tachada, pero <code>n3:1</code> nunca fue vista por quien quitó, así que sobrevive. El carrito final, igual en las tres, es Capuchino y Croissant: ante una alta concurrente con una baja, <b>gana la alta</b>.</figcaption></figure><div class="prose"><p>Es un resultado de diseño, no un accidente: el OR-Set elige que la alta concurrente gane (<i>add-wins</i>), porque quitar algo que no se ha visto no tiene sentido. Otros CRDT eligen lo contrario (<i>remove-wins</i>), y la aplicación decide cuál le conviene. Observa también el costo: las etiquetas crecen con cada alta.</p></div><div class="lab" id="12-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Tres réplicas de un contador y de un conjunto: edita sin conexión, sincroniza en cualquier orden y mira que todas llegan al mismo estado</h3></div><p class="hint">Pulsa «Cargar el escenario del capítulo»: sin conexión, n1 agrega un Croissant y suma 50, n2 quita el Capuchino y resta 300, y n3 agrega un Capuchino y resta 300. Sincroniza con los botones «← », uno por uno, en el orden que quieras, o prueba «en orden al azar» y «Otra semilla»: siempre acabas con −196 y {Capuchino, Croissant}. Repite una sincronización: no cambia nada. Mira el aviso del saldo negativo. Luego cambia a «Ingenua», carga el escenario y sincroniza: el número y la lista se quedan con lo que escribió la réplica de marca mayor, y se pierden cambios.</p><style>
+[id="12-lab-1"] .c12l1-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="12-lab-1"] .c12l1-pan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px;align-items:start}
+[id="12-lab-1"] .c12l1-c{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);min-width:0;display:grid;gap:6px}
+[id="12-lab-1"] .c12l1-c h4{margin:0;font:700 .76rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="12-lab-1"] .c12l1-c.igual{border-color:var(--good)}
+[id="12-lab-1"] .c12l1-g{font:700 1.5rem var(--f-mono);color:var(--accent);line-height:1.1}
+[id="12-lab-1"] .c12l1-g.neg{color:var(--warm)}
+[id="12-lab-1"] .c12l1-m{font:500 .76rem var(--f-mono);color:var(--muted);word-break:break-word}
+[id="12-lab-1"] .c12l1-chips{display:flex;flex-wrap:wrap;gap:4px;min-height:1.6em}
+[id="12-lab-1"] .c12l1-chip{padding:1px 8px;border-radius:12px;background:var(--accent-soft);border:1px solid var(--accent);font:600 .82rem var(--f-display)}
+[id="12-lab-1"] .c12l1-vacio{color:var(--muted);font:500 .82rem var(--f-display)}
+[id="12-lab-1"] .c12l1-ops{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+[id="12-lab-1"] .c12l1-ops button{padding:4px 8px;font-size:.8rem}
+[id="12-lab-1"] .c12l1-ops select{font-size:.8rem;padding:3px 4px;width:auto}
+[id="12-lab-1"] .c12l1-sync{display:flex;flex-wrap:wrap;gap:6px}
+[id="12-lab-1"] .c12l1-sync button{padding:5px 9px;font-size:.84rem}
+</style>
+<div class="opciones">
+  <label>Cómo se guardan los datos
+    <select id="c12l1-modo">
+      <option value="crdt" selected>CRDT: contador PN y conjunto OR-Set</option>
+      <option value="ing">Ingenua: número y lista, «el último que escribe gana»</option>
+    </select>
+  </label>
+</div>
+<div class="btns" role="group" aria-label="Escenarios">
+  <button type="button" class="primary" id="c12l1-esc">Cargar el escenario del capítulo (sin conexión)</button>
+  <button type="button" id="c12l1-rs">Reiniciar</button>
+</div>
+<div class="c12l1-pan" id="c12l1-pan"></div>
+<span class="c12l1-rot">Sincronizar: la réplica de la izquierda recibe el estado de la de la derecha</span>
+<div class="c12l1-sync" id="c12l1-sync" role="group" aria-label="Sincronizar réplicas"></div>
+<div class="btns" role="group" aria-label="Sincronizar todo">
+  <button type="button" id="c12l1-todo">Sincronizar todas con todas</button>
+  <button type="button" id="c12l1-azar">Sincronizar en orden al azar</button>
+  <button type="button" id="c12l1-sem">Otra semilla (<span id="c12l1-sn">1</span>)</button>
+</div>
+<div class="readout texto" id="c12l1-out" aria-live="polite"></div>
+<p class="hint">Tres réplicas del almacén guardan puntos:2 (354 puntos de Simón Ríos) y carrito:15 (un Capuchino). El contador PN lleva dos vectores, lo sumado (P) y lo restado (N) por cada réplica; mezclar es tomar el máximo de cada casilla. El OR-Set da a cada «agregar» una etiqueta única (nodo:número) y «quitar» solo tacha las etiquetas que esa réplica había visto; mezclar es unir las altas y unir las bajas. En el modo ingenuo, cada dato lleva una marca (contador de Lamport, réplica) y al mezclar gana la mayor, como con «el último que escribe gana». Sincronizar dos veces lo mismo no cambia nada.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Un contador PN y un OR-Set escritos a mano, probados con todos los órdenes de sincronización</h3></div><p>Vas a escribir en Python los dos tipos de este capítulo y a comprobar la convergencia probando <b>todos</b> los órdenes posibles de sincronizar tres réplicas, con mensajes repetidos. No instalas nada. Usa la carpeta <code>distribuidos</code> con su entorno virtual (créalos como en el capítulo 11 si no los tienes).</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>New-Item -ItemType Directory -Force $HOME\distribuidos | Out-Null</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Set-Location $HOME\distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>mkdir -p ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>cd ~/distribuidos</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda este programa como <code>crdt_a_mano.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import copy</span>
+<span class="ln">import itertools</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">class Replica:</span>
+<span class="ln">    def __init__(self, nodo):</span>
+<span class="ln">        self.nodo = nodo</span>
+<span class="ln">        self.p = {}            # PN-Counter: lo sumado por cada replica</span>
+<span class="ln">        self.n = {}            # PN-Counter: lo restado por cada replica</span>
+<span class="ln">        self.altas = set()     # OR-Set: pares (elemento, etiqueta)</span>
+<span class="ln">        self.bajas = set()     # OR-Set: etiquetas que alguien vio y quito</span>
+<span class="ln">        self.reloj = 0</span>
+<span class="ln"></span>
+<span class="ln">    def sumar(self, k):</span>
+<span class="ln">        self.p[self.nodo] = self.p.get(self.nodo, 0) + k</span>
+<span class="ln"></span>
+<span class="ln">    def restar(self, k):</span>
+<span class="ln">        self.n[self.nodo] = self.n.get(self.nodo, 0) + k</span>
+<span class="ln"></span>
+<span class="ln">    def agregar(self, elem):</span>
+<span class="ln">        self.reloj += 1</span>
+<span class="ln">        self.altas.add((elem, (self.nodo, self.reloj)))</span>
+<span class="ln"></span>
+<span class="ln">    def quitar(self, elem):</span>
+<span class="ln">        self.bajas |= {t for (e, t) in self.altas if e == elem}</span>
+<span class="ln"></span>
+<span class="ln">    def puntos(self):</span>
+<span class="ln">        return sum(self.p.values()) - sum(self.n.values())</span>
+<span class="ln"></span>
+<span class="ln">    def carrito(self):</span>
+<span class="ln">        return sorted({e for (e, t) in self.altas if t not in self.bajas})</span>
+<span class="ln"></span>
+<span class="ln">    def estado(self):</span>
+<span class="ln">        return (sorted(self.p.items()), sorted(self.n.items()), sorted(self.altas), sorted(self.bajas))</span>
+<span class="ln"></span>
+<span class="ln">    def mezclar(self, otra):</span>
+<span class="ln">        for propio, ajeno in ((self.p, otra.p), (self.n, otra.n)):</span>
+<span class="ln">            for k, v in ajeno.items():</span>
+<span class="ln">                propio[k] = max(propio.get(k, 0), v)</span>
+<span class="ln">        self.altas |= otra.altas</span>
+<span class="ln">        self.bajas |= otra.bajas</span>
+<span class="ln">        self.reloj = max(self.reloj, otra.reloj)</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln">def escenario():</span>
+<span class="ln">    r = [Replica('n1'), Replica('n2'), Replica('n3')]</span>
+<span class="ln">    r[0].sumar(354)</span>
+<span class="ln">    r[0].agregar('Capuchino')</span>
+<span class="ln">    for x in r[1:]:</span>
+<span class="ln">        x.mezclar(r[0])</span>
+<span class="ln">    # sin conexion: cada replica cambia lo suyo</span>
+<span class="ln">    r[0].agregar('Croissant')</span>
+<span class="ln">    r[0].sumar(50)</span>
+<span class="ln">    r[1].quitar('Capuchino')</span>
+<span class="ln">    r[1].restar(300)</span>
+<span class="ln">    r[2].agregar('Capuchino')</span>
+<span class="ln">    r[2].restar(300)</span>
+<span class="ln">    return r</span>
+<span class="ln"></span>
+<span class="ln"></span>
+<span class="ln"># 1) Todos los ordenes posibles de sincronizar, y cada orden se repite dos veces (mensajes duplicados)</span>
+<span class="ln">finales = set()</span>
+<span class="ln">for orden in itertools.permutations([(a, b) for a in range(3) for b in range(3) if a != b]):</span>
+<span class="ln">    r = escenario()</span>
+<span class="ln">    for a, b in orden + orden:</span>
+<span class="ln">        r[a].mezclar(copy.deepcopy(r[b]))</span>
+<span class="ln">    finales |= {str(x.estado()) for x in r}</span>
+<span class="ln">print('ordenes probados: 720; estados finales distintos:', len(finales))</span>
+<span class="ln"></span>
+<span class="ln"># 2) Un orden concreto, para mirar el resultado</span>
+<span class="ln">r = escenario()</span>
+<span class="ln">print('antes de sincronizar:', [(x.nodo, x.puntos(), x.carrito()) for x in r])</span>
+<span class="ln">for a, b in [(0, 1), (0, 2), (1, 0), (2, 0), (1, 2), (2, 1)]:</span>
+<span class="ln">    r[a].mezclar(copy.deepcopy(r[b]))</span>
+<span class="ln">print('despues:             ', [(x.nodo, x.puntos(), x.carrito()) for x in r])</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 75 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python crdt_a_mano.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> la primera línea dice que se probaron 720 órdenes (las permutaciones de las seis mezclas posibles entre tres réplicas, cada una aplicada dos veces) y que hay <b>un solo</b> estado final distinto: la convergencia no depende del orden ni de las repeticiones. Las otras dos líneas muestran el escenario de la figura: antes de sincronizar, <code>n1</code> ve 404 puntos y un carrito con Capuchino y Croissant, <code>n2</code> ve 54 y un carrito vacío, y <code>n3</code> ve 54 y un Capuchino; después, las tres ven <b>−196</b> y {Capuchino, Croissant}. Si cambias <code>max</code> por una suma en <code>mezclar</code> del contador, la prueba de los 720 órdenes deja de dar un solo estado: es la manera de comprobar que una mezcla no es idempotente.</p></div></section>
+<section><h2>Texto colaborativo: RGA, Automerge y Yjs</h2><div class="prose"><p>El caso que hizo famosos a los CRDT es la edición colaborativa. Dos personas editan «Capuchino sin azúcar» (la nota de un pedido) sin red. Si cada edición viaja como «inserta <code> grande</code> en la posición 9», el problema es que <b>las posiciones cambian</b>: si la otra persona insertó algo antes, la posición 9 ya no es el mismo lugar. La solución que durante años usó Google Docs, las <b>transformaciones operacionales</b> (<i>operational transformation</i>, OT), reescribe cada operación según las que se hicieron antes; funciona, pero es muy delicada y suele necesitar un servidor central que ordene.</p><p>La solución de los CRDT es dar <b>identidad a cada letra</b>. En el <b>RGA</b> (<i>replicated growable array</i>, Roh y otros, 2011), cada letra recibe un identificador único formado por un contador de Lamport y el nombre de la réplica, y una inserción no dice «en la posición 9» sino <b>«justo después de la letra con tal identificador»</b>. Borrar no quita la letra: la deja marcada como <b>lápida</b> (<i>tombstone</i>), porque otras ediciones pueden referirse a ella como punto de apoyo. Si dos inserciones compiten por el mismo lugar, se ordenan por identificador, con el mayor primero, y las dos réplicas hacen la misma cuenta.</p></div><figure class="fig fig-flujo" id="12-diagrama-6"><div class="lienzo"><svg viewBox="0 0 900 430" style="min-width:760px" role="img" aria-label="Mezcla de dos inserciones concurrentes en un texto RGA, como flujo de mensajes entre dos réplicas. Uno: las dos réplicas parten de Capuchino sin azúcar, y la letra o es la novena. Dos: sin red, el teléfono, n1, inserta grande después de la letra 9, con identificadores 21 punto n1, 22 punto n1 y siguientes; la caja, n2, inserta doble en el mismo lugar, con identificadores 21 punto n2, 22 punto n2 y siguientes. Tres: al reconectarse, cada réplica envía sus letras nuevas a la otra. Cuatro: cada una ordena los dos grupos que compiten por el mismo lugar, con el identificador mayor primero: 21 punto n2 es mayor que 21 punto n1, así que doble va antes. Las dos terminan con Capuchino doble grande sin azúcar." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="f126-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-fis"/></marker><marker id="f126-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-enl"/></marker><marker id="f126-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-red"/></marker><marker id="f126-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-tra"/></marker><marker id="f126-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="k-apl"/></marker><marker id="f126-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="fl-muted"/></marker><marker id="f126-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--warm)"/></marker></defs>
+<text x="20" y="22" class="t t-xs t-b t-m" text-anchor="start">RGA: CADA LETRA SE COLOCA DESPUÉS DE OTRA, Y LOS EMPATES SE ORDENAN POR IDENTIFICADOR</text>
+<rect x="145" y="40" width="285" height="22" rx="4" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="287.5" y="55" class="t t-s t-b" text-anchor="middle">Sin red</text>
+<rect x="435" y="40" width="225" height="22" rx="4" class="caja" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+<text x="547.5" y="55" class="t t-s t-b" text-anchor="middle">Reconexión</text>
+<rect x="665" y="40" width="200" height="22" rx="4" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="765.0" y="55" class="t t-s t-b" text-anchor="middle">Mezcla</text>
+<text x="145" y="90" class="t t-xs t-b" text-anchor="start">① Las dos réplicas parten de «Capuchino sin azúcar» (letras 1 a 20; la «o» es la letra 9)</text>
+<text x="20" y="156" class="t t-s t-b" text-anchor="start">Réplica n1</text>
+<text x="20" y="170" class="t t-xs t-m" text-anchor="start">teléfono</text>
+<line x1="140" y1="160" x2="880" y2="160" class="vida"/>
+<text x="20" y="261" class="t t-s t-b" text-anchor="start">Réplica n2</text>
+<text x="20" y="275" class="t t-xs t-m" text-anchor="start">caja</text>
+<line x1="140" y1="265" x2="880" y2="265" class="vida"/>
+<circle cx="160" cy="160" r="6" class="c-red"/>
+<circle cx="300" cy="160" r="6" class="c-red"/>
+<circle cx="700" cy="160" r="6" class="c-enl"/>
+<circle cx="160" cy="265" r="6" class="c-red"/>
+<circle cx="300" cy="265" r="6" class="c-red"/>
+<circle cx="700" cy="265" r="6" class="c-enl"/>
+<text x="300" y="144" class="t t-xs t-b" text-anchor="middle">② inserta « grande»</text>
+<text x="300" y="184" class="t t-xs t-m" text-anchor="middle">tras la letra 9: ids</text>
+<text x="300" y="198" class="t t-xs t-m t-mono" text-anchor="middle">21·n1 22·n1 23·n1 …</text>
+<text x="300" y="249" class="t t-xs t-b" text-anchor="middle">② inserta « doble»</text>
+<text x="300" y="289" class="t t-xs t-m" text-anchor="middle">tras la letra 9: ids</text>
+<text x="300" y="303" class="t t-xs t-m t-mono" text-anchor="middle">21·n2 22·n2 23·n2 …</text>
+<text x="700" y="144" class="t t-xs t-b" text-anchor="middle">④ ordena por id</text>
+<text x="700" y="289" class="t t-xs t-b" text-anchor="middle">④ ordena por id</text>
+<circle cx="480" cy="160" r="5" class="c-tra"/>
+<circle cx="480" cy="265" r="5" class="c-tra"/>
+<line x1="480" y1="160" x2="700" y2="265" class="ln s-tra" marker-end="url(#f126-tra)"/>
+<text x="525.4" y="183.85" class="t t-xs t-m" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">③ letras de n1</text>
+<line x1="480" y1="265" x2="700" y2="160" class="ln s-tra" marker-end="url(#f126-tra)"/>
+<text x="525.4" y="245.15" class="t t-xs t-m" text-anchor="start" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">③ letras de n2</text>
+<text x="700" y="184" class="t t-xs t-m" text-anchor="middle">21·n2 &gt; 21·n1:</text>
+<text x="700" y="198" class="t t-xs t-m" text-anchor="middle">« doble» va primero</text>
+<rect x="240" y="345" width="123" height="34" rx="6" class="caja"/>
+<text x="301.5" y="367" class="t t-s t-b t-mono" text-anchor="middle">Capuchino</text>
+<text x="301.5" y="395" class="t t-xs t-m" text-anchor="middle">de la base</text>
+<rect x="373" y="345" width="90" height="34" rx="6" class="caja" style="fill:var(--good-soft);stroke:var(--good)"/>
+<text x="418.0" y="367" class="t t-s t-b t-mono" text-anchor="middle"> doble</text>
+<text x="418.0" y="395" class="t t-xs t-m" text-anchor="middle">de n2</text>
+<rect x="473" y="345" width="101" height="34" rx="6" class="caja" style="fill:var(--accent-soft);stroke:var(--accent)"/>
+<text x="523.5" y="367" class="t t-s t-b t-mono" text-anchor="middle"> grande</text>
+<text x="523.5" y="395" class="t t-xs t-m" text-anchor="middle">de n1</text>
+<rect x="584" y="345" width="145" height="34" rx="6" class="caja"/>
+<text x="656.5" y="367" class="t t-s t-b t-mono" text-anchor="middle"> sin azúcar</text>
+<text x="656.5" y="395" class="t t-xs t-m" text-anchor="middle">de la base</text>
+<text x="20" y="367" class="t t-s t-b" text-anchor="start">Las dos</text>
+<text x="20" y="381" class="t t-s t-b" text-anchor="start">réplicas:</text>
+<text x="880" y="422" class="t t-xs t-m" text-anchor="end">tiempo →</text>
+</svg></div><figcaption><b>Mezcla de dos inserciones concurrentes en RGA.</b> Dos líneas de tiempo, el teléfono (<code>n1</code>) y la caja (<code>n2</code>), que van de izquierda a derecha. ① Parten de «Capuchino sin azúcar». ② Sin red, <code>n1</code> inserta « grande» después de la «o» (la letra 9) y <code>n2</code> inserta « doble» en el mismo lugar; las letras nuevas llevan identificadores (<code>21·n1</code>, <code>22·n1</code>… y <code>21·n2</code>, <code>22·n2</code>…) y cada una se pone después de la anterior de su palabra. ③ Al reconectarse, cada una envía sus letras a la otra (las dos flechas que se cruzan). ④ Ambas ordenan los dos grupos por identificador: <code>21·n2</code> es mayor que <code>21·n1</code>, así que « doble» va primero. Las dos terminan con «Capuchino doble grande sin azúcar», como muestra la fila de abajo.</figcaption></figure><div class="lab" id="12-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Dos personas editan la misma frase sin red: reconéctalas y mira cómo el CRDT de texto mezcla las ediciones</h3></div><p class="hint">Pulsa «Ejemplo 1» y lee los dos textos que quedan sin red. Pulsa «Reconectar y mezclar»: las dos réplicas quedan en «Capuchino doble grande sin azúcar». Marca «Mostrar identificadores y lápidas» para ver los identificadores. Cambia a «Ingenua» y repite: las réplicas divergen. Prueba el Ejemplo 2 (insertar «Doble » al principio mientras la otra réplica borra «sin »): con RGA queda «Doble Capuchino azúcar» en las dos; con posiciones numéricas, se borran letras equivocadas. Después edita tú, con y sin red.</p><style>
+[id="12-lab-2"] .c12l2-rot{font:700 .7rem var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:block;margin:8px 0 4px}
+[id="12-lab-2"] .c12l2-pan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px;align-items:start}
+[id="12-lab-2"] .c12l2-c{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);min-width:0;display:grid;gap:6px}
+[id="12-lab-2"] .c12l2-c h4{margin:0;font:700 .76rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="12-lab-2"] .c12l2-c.igual{border-color:var(--good)}
+[id="12-lab-2"] .c12l2-c.dif{border-color:var(--warm)}
+[id="12-lab-2"] .c12l2-txt{font:600 1.05rem var(--f-mono);color:var(--ink);word-break:break-all;min-height:1.4em}
+[id="12-lab-2"] .c12l2-tira{overflow-x:auto;padding-bottom:4px}
+[id="12-lab-2"] .c12l2-fila{display:flex;gap:2px;align-items:flex-start;width:max-content}
+[id="12-lab-2"] .c12l2-el{display:flex;flex-direction:column;align-items:center;min-width:1.3em}
+[id="12-lab-2"] .c12l2-ch{width:1.3em;text-align:center;font:600 .9rem var(--f-mono);background:var(--accent-soft);border:1px solid var(--accent);border-radius:3px}
+[id="12-lab-2"] .c12l2-ch.lap{background:var(--warm-soft);border-color:var(--warm);text-decoration:line-through;color:var(--muted)}
+[id="12-lab-2"] .c12l2-ch.nv{background:var(--good-soft);border-color:var(--good)}
+[id="12-lab-2"] .c12l2-ix{font:500 .62rem var(--f-mono);color:var(--muted)}
+[id="12-lab-2"] .c12l2-id{font:500 .58rem var(--f-mono);color:var(--muted);white-space:nowrap}
+[id="12-lab-2"] .c12l2-ops{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font:600 .78rem var(--f-display);color:var(--muted)}
+[id="12-lab-2"] .c12l2-ops input[type=text]{width:7.5em;font:500 .85rem var(--f-mono);padding:3px 5px;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink)}
+[id="12-lab-2"] .c12l2-ops input[type=number]{width:3.8em;font:500 .85rem var(--f-mono);padding:3px 5px;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink)}
+[id="12-lab-2"] .c12l2-ops button{padding:4px 8px;font-size:.8rem}
+[id="12-lab-2"] .c12l2-m{font:500 .76rem var(--f-mono);color:var(--muted)}
+[id="12-lab-2"] .c12l2-chk{display:flex;gap:14px;flex-wrap:wrap;font:600 .85rem var(--f-display);color:var(--muted)}
+[id="12-lab-2"] .c12l2-chk label{display:flex;gap:6px;align-items:center}
+</style>
+<div class="opciones">
+  <label>Cómo se registran las ediciones
+    <select id="c12l2-modo">
+      <option value="rga" selected>RGA: cada letra con un identificador único</option>
+      <option value="idx">Ingenua: «insertar en la posición 9»</option>
+    </select>
+  </label>
+</div>
+<div class="c12l2-chk">
+  <label><input type="checkbox" id="c12l2-red"> Con red (las ediciones viajan al instante)</label>
+  <label><input type="checkbox" id="c12l2-ids"> Mostrar identificadores y lápidas</label>
+</div>
+<div class="btns" role="group" aria-label="Ejemplos">
+  <button type="button" class="primary" id="c12l2-e1">Ejemplo 1: dos inserciones en el mismo punto</button>
+  <button type="button" class="primary" id="c12l2-e2">Ejemplo 2: insertar al principio y borrar «sin »</button>
+  <button type="button" id="c12l2-sync">Reconectar y mezclar</button>
+  <button type="button" id="c12l2-rs">Reiniciar</button>
+</div>
+<div class="c12l2-pan" id="c12l2-pan"></div>
+<div class="readout texto" id="c12l2-out" aria-live="polite"></div>
+<p class="hint">La nota del pedido empieza igual en las dos réplicas: «Capuchino sin azúcar», con 20 letras numeradas de 0 a 19. En el modo RGA, cada letra tiene un identificador (contador de Lamport, réplica); insertar significa «ponla después de la letra con tal identificador» y borrar solo la tacha (queda una lápida). Si dos letras compiten por el mismo lugar, va primero la de identificador mayor, igual en las dos réplicas. En el modo ingenuo, la edición viaja como una posición numérica y se aplica tal cual donde llegue. Sin red, las ediciones se acumulan; al reconectar, cada réplica recibe las del otro en el orden en que se hicieron.</p></div><div class="prose"><p>En la práctica casi nadie escribe esto a mano: <b>Yjs</b> (con el algoritmo YATA, <i>Yet Another Transformation Approach</i>, de Nicolaescu y otros, 2016) y <b>Automerge</b> (que generaliza la idea a documentos JSON, <i>JavaScript Object Notation</i>, enteros, según Kleppmann y Beresford, 2017) son bibliotecas que dan estos tipos de datos para el navegador, y hay versiones para otros lenguajes. Por debajo, Automerge usa una idea cercana al RGA; Yjs usa YATA, otro algoritmo con la misma meta. El movimiento de <i>local-first software</i> (software que funciona primero con los datos del dispositivo y sincroniza después) se apoya en ellos.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Dos réplicas de una nota de texto con pycrdt: edítalas sin red y mézclalas</h3></div><p>Vas a usar <code>pycrdt</code>, la biblioteca de Python de Yjs, para repetir el ejemplo del laboratorio. Cada réplica es un documento; para «reconectar» cada una calcula lo que le falta a la otra y se lo aplica. Con el entorno virtual de <code>distribuidos</code> activo (el del capítulo 11):</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>pip install pycrdt</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Guarda este programa como <code>texto_crdt.py</code>. Cada réplica tiene un identificador fijo (1 y 2) para que el orden del desempate sea siempre el mismo:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">from pycrdt import Doc, Text</span>
+<span class="ln"></span>
+<span class="ln"># El texto inicial lo crea una replica y las otras lo reciben</span>
+<span class="ln">base = Doc()</span>
+<span class="ln">base['nota'] = Text('Capuchino sin azúcar')</span>
+<span class="ln">inicial = base.get_update()</span>
+<span class="ln"></span>
+<span class="ln">telefono, caja = Doc(client_id=1), Doc(client_id=2)</span>
+<span class="ln">telefono['nota'] = Text()</span>
+<span class="ln">caja['nota'] = Text()</span>
+<span class="ln">telefono.apply_update(inicial)</span>
+<span class="ln">caja.apply_update(inicial)</span>
+<span class="ln">print('al empezar:  ', str(telefono['nota']), '|', str(caja['nota']))</span>
+<span class="ln"></span>
+<span class="ln"># Sin red: cada uno edita lo suyo, en la misma posicion (despues de "Capuchino")</span>
+<span class="ln">telefono['nota'].insert(9, ' grande')</span>
+<span class="ln">caja['nota'].insert(9, ' doble')</span>
+<span class="ln">print('sin red:     ', str(telefono['nota']), '|', str(caja['nota']))</span>
+<span class="ln"></span>
+<span class="ln"># Se reconectan: cada uno manda al otro lo que el otro no tiene</span>
+<span class="ln">de_telefono = telefono.get_update(caja.get_state())</span>
+<span class="ln">de_caja = caja.get_update(telefono.get_state())</span>
+<span class="ln">telefono.apply_update(de_caja)</span>
+<span class="ln">caja.apply_update(de_telefono)</span>
+<span class="ln">print('reconectados:', str(telefono['nota']), '|', str(caja['nota']))</span>
+<span class="ln"></span>
+<span class="ln"># Repetir un mensaje no cambia nada (idempotencia)</span>
+<span class="ln">caja.apply_update(de_telefono)</span>
+<span class="ln">print('repetido:    ', str(caja['nota']))</span>
+<span class="ln">print('bytes que viajaron:', len(de_telefono), 'y', len(de_caja))</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 30 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>python texto_crdt.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 texto_crdt.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p><b>Qué observar:</b> al empezar, las dos réplicas tienen «Capuchino sin azúcar». Sin red, una dice «Capuchino grande sin azúcar» y la otra «Capuchino doble sin azúcar». Tras intercambiar lo que cada una no tenía, las dos dicen <b>el mismo texto</b>, con « grande» y « doble» intactos: en este programa, «Capuchino grande doble sin azúcar», porque Yjs desempata por el identificador del cliente y aquí el de la réplica 1 es menor (el RGA del laboratorio pone primero el mayor: el orden concreto es una convención, lo esencial es que sea el mismo en todas partes). Aplicar otra vez el mismo mensaje no cambia nada. Los bytes que viajaron son unas decenas: Yjs envía <b>actualizaciones</b>, no el documento entero.</p></div></section>
+<section><h2>El costo: metadatos que crecen y la recolección de basura</h2><div class="prose"><p>Los CRDT no son gratis, y el costo hay que conocerlo antes de elegirlos. Dos palabras de esta sección: los <b>metadatos</b> son los datos sobre los datos (etiquetas, identificadores), y la <b>recolección de basura</b> (<i>garbage collection</i>) es limpiar lo que ya no sirve.</p><p><b>Metadatos que crecen.</b> El contador lleva una casilla por réplica; el OR-Set, una etiqueta por cada alta; el texto, un identificador por cada letra <b>y una lápida por cada letra borrada</b>. Un documento donde se escribe y se borra mucho puede pesar más en metadatos que en texto. El laboratorio cuenta las lápidas.</p><p><b>Recolección de basura.</b> Una lápida solo se puede eliminar cuando <b>todas las réplicas</b> ya la vieron y nadie va a referirse a ella, y para saberlo hace falta conocer qué ha recibido cada réplica: una forma de coordinación, aunque sea lenta y en segundo plano. Quien no puede saberlo (porque una réplica lleva meses sin conexión) no puede limpiar. Los sistemas reales sobrellevan esto con reglas de caducidad o reiniciando un documento.</p><p><b>Invariantes.</b> Un CRDT garantiza convergencia, no reglas del negocio. El PN-Counter converge a −196, y el contador del último pastel llega a −1: nada de lo que se mezcla puede mantener «puntos no negativos» o «solo hay un pastel». Eso exige coordinación (un consenso, una reserva previa de cupos o transacciones como las del capítulo 11). La regla práctica: <b>CRDT donde la convergencia basta</b> (carritos, contadores de «me gusta», presencia, texto colaborativo, estado en el borde de la red) y <b>consenso donde hay una invariante que no se puede romper</b> (saldos, inventario único, cerrojos).</p><p><b>Semántica.</b> El resultado converge, pero puede sorprender: en el OR-Set gana la alta; en el registro LWW pierde la escritura más vieja. Cada decisión se piensa por tipo, y se explica a quien usa la aplicación.</p></div><div class="ml"><b>En la práctica</b><p><b>Dónde viven hoy los CRDT.</b> Riak los ofreció como tipos de datos (contadores, conjuntos y mapas) en una base Dynamo; Redis Enterprise los usa en su modo de replicación activa entre regiones; Yjs y Automerge son bibliotecas de edición colaborativa en el navegador y en aplicaciones locales. El patrón es el del capítulo: se escoge CRDT donde importa escribir sin esperar, y la aplicación guarda aparte, con consenso, lo que no admite conflicto.</p></div></section>
+<section><h2>La idea clave</h2><div class="prose"><p>Cuando no se puede esperar al consenso, se diseña el dato para que <b>converja solo</b>: un CRDT garantiza <b>consistencia eventual fuerte</b>, porque dos réplicas que recibieron las mismas actualizaciones tienen el mismo estado. Los CRDT <b>de estado</b> envían su estado y se mezclan con una unión que es <b>conmutativa, asociativa e idempotente</b> (un semirretículo); los <b>de operaciones</b> envían operaciones que <b>conmutan</b> y exigen entrega exactamente una vez y en orden causal. Con ellos se construyen contadores, registros, el <b>OR-Set</b> (gana la alta concurrente) y el <b>texto colaborativo</b> (RGA, Yjs, Automerge), donde cada letra tiene identidad. El costo son los <b>metadatos</b> (etiquetas y lápidas) y que <b>no pueden imponer invariantes</b> como «puntos no negativos». Si la unión de estados es conmutativa, asociativa e idempotente, las réplicas convergen sin importar el orden ni las repeticiones.</p></div></section>
+<section><h2>Pruébate</h2><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué agrega la consistencia eventual fuerte a la consistencia eventual?</summary><p>Que dos réplicas que han recibido el mismo conjunto de actualizaciones tienen el mismo estado de inmediato, sin una ronda posterior de reconciliación.</p></details><details><summary>¿Por qué un CRDT de estado tolera mensajes perdidos, repetidos y desordenados?</summary><p>Porque la mezcla es la unión, que es conmutativa, asociativa e idempotente: el orden y las repeticiones no cambian el resultado, y un mensaje perdido se compensa con el siguiente estado.</p></details><details><summary>Imagina <code>puntos:2</code> guardado como CRDT en tres réplicas (en el almacén real vive en un grupo Raft). Hacen +50, −300 y −300 sin conexión. ¿Cuánto vale al mezclar y qué enseña?</summary><p>−196. Enseña que el CRDT converge pero no puede imponer la invariante «puntos ≥ 0»; eso necesita coordinación.</p></details><details><summary>En el OR-Set, una réplica quita el Capuchino mientras otra agrega uno. ¿Qué queda?</summary><p>El Capuchino: quien quitó solo tachó la etiqueta que vio, y la etiqueta de la alta nueva sigue viva (gana la alta).</p></details><details><summary>¿Por qué el texto colaborativo no se guarda como «inserta en la posición 9»?</summary><p>Porque las posiciones cambian con las ediciones de los demás; el RGA da identificador a cada letra y dice «después de la letra tal».</p></details><details><summary>¿Por qué un documento con muchas ediciones puede pesar más en metadatos que en texto?</summary><p>Por los identificadores de cada letra y las lápidas de las borradas, que solo se pueden limpiar cuando todas las réplicas ya las vieron.</p></details></div></section>
+<section><h2>Para investigar</h2><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué dice el teorema CALM (<i>consistency as logical monotonicity</i>, consistencia como monotonía lógica) sobre qué programas se pueden ejecutar sin coordinación?<small>Pista: busca «CALM theorem Hellerstein monotonic».</small></li><li>¿Cuánto ahorran en tráfico los CRDT de diferencias de estado (<i>delta-state</i>) frente a enviar el estado entero, y qué debe cumplir cada diferencia para que la convergencia se mantenga?<small>Pista: busca «delta state CRDT Almeida».</small></li><li>¿Cómo mantiene un contador acotado («bounded counter») un límite como «no vender más de uno» sin consenso en cada venta?<small>Pista: busca «bounded counter CRDT escrow Balegas».</small></li><li>¿Qué propiedades de transformación (<i>transformation properties</i>, TP1 y TP2) debe cumplir la función de transformación de la OT, y por qué es tan difícil cumplir TP2 sin un servidor central?<small>Pista: busca «operational transformation TP1 TP2 transformation properties».</small></li><li>¿Qué es el algoritmo YATA de Yjs y en qué se diferencia del RGA?<small>Pista: busca «YATA Nicolaescu Yjs conflict resolution».</small></li></ol></div></section>
+<section><h2>Para saber más</h2><div class="vids"><span>Para saber más</span><a class="vid" href="https://crdt.tech/papers.html" target="_blank" rel="noopener">Shapiro y otros, publicaciones sobre CRDT <small>el artículo de 2011 y las lecturas fundamentales, en inglés</small></a><a class="vid" href="https://arxiv.org/abs/1608.03960" target="_blank" rel="noopener">Kleppmann y Beresford, «A Conflict-Free Replicated JSON Datatype» <small>la base de Automerge, en inglés</small></a><a class="vid" href="https://docs.yjs.dev/" target="_blank" rel="noopener">Documentación de Yjs <small>edición colaborativa en el navegador, en inglés</small></a><a class="vid" href="https://y-crdt.github.io/pycrdt/" target="_blank" rel="noopener">Documentación de pycrdt <small>Yjs desde Python, en inglés</small></a><a class="vid" href="https://www.inkandswitch.com/local-first/" target="_blank" rel="noopener">Ink &amp; Switch, «Local-first software» <small>por qué conviene escribir primero en el dispositivo, en inglés</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="12-lab-1"]');
+const $=s=>raiz.querySelector(s);
+const NOM=['n1','n2','n3'];
+const PROD=['Capuchino','Croissant','Espresso'];
+let E,semilla=1;
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+function copia(o){return JSON.parse(JSON.stringify(o));}
+function nuevaRep(modo){
+  if(modo==='crdt')return {p:[354,0,0],n:[0,0,0],altas:[{e:'Capuchino',t:'n1:1'}],bajas:[],tg:[1,0,0]};
+  return {val:354,sv:[0,0],car:['Capuchino'],sc:[0,0],lam:0};
+}
+function nuevo(){
+  const modo=$('#c12l1-modo').value;
+  E={modo:modo,r:[nuevaRep(modo),nuevaRep(modo),nuevaRep(modo)],ideal:354,nota:'Cada réplica empieza con 354 puntos y un Capuchino. Edita en cualquier réplica y sincroniza como quieras.'};
+  pinta();
+}
+function cmp(a,b){return a[0]!==b[0]?a[0]-b[0]:a[1]-b[1];}
+// operaciones
+function sumar(i,k){
+  const R=E.r[i];E.ideal+=k;
+  if(E.modo==='crdt'){if(k>=0)R.p[i]+=k;else R.n[i]+=-k;}
+  else{R.lam++;R.val+=k;R.sv=[R.lam,i];}
+}
+function agregar(i,e){
+  const R=E.r[i];
+  if(E.modo==='crdt'){R.tg[i]++;R.altas.push({e:e,t:NOM[i]+':'+R.tg[i]});}
+  else{R.lam++;if(R.car.indexOf(e)<0)R.car.push(e);R.sc=[R.lam,i];}
+}
+function quitar(i,e){
+  const R=E.r[i];
+  if(E.modo==='crdt'){R.altas.forEach(a=>{if(a.e===e&&R.bajas.indexOf(a.t)<0)R.bajas.push(a.t);});}
+  else{R.lam++;R.car=R.car.filter(x=>x!==e);R.sc=[R.lam,i];}
+}
+function mezcla(a,b){ // a recibe el estado de b
+  const A=E.r[a],B=E.r[b];
+  if(E.modo==='crdt'){
+    for(let k=0;k<3;k++){A.p[k]=Math.max(A.p[k],B.p[k]);A.n[k]=Math.max(A.n[k],B.n[k]);A.tg[k]=Math.max(A.tg[k],B.tg[k]);}
+    B.altas.forEach(x=>{if(!A.altas.some(y=>y.t===x.t))A.altas.push({e:x.e,t:x.t});});
+    B.bajas.forEach(t=>{if(A.bajas.indexOf(t)<0)A.bajas.push(t);});
+  }else{
+    A.lam=Math.max(A.lam,B.lam);
+    if(cmp(B.sv,A.sv)>0){A.val=B.val;A.sv=B.sv.slice();}
+    if(cmp(B.sc,A.sc)>0){A.car=B.car.slice();A.sc=B.sc.slice();}
+  }
+}
+function valor(R){return E.modo==='crdt'?R.p.reduce((x,y)=>x+y,0)-R.n.reduce((x,y)=>x+y,0):R.val;}
+function carrito(R){
+  if(E.modo==='crdt'){const s=[];R.altas.forEach(a=>{if(R.bajas.indexOf(a.t)<0&&s.indexOf(a.e)<0)s.push(a.e);});return s.sort();}
+  return R.car.slice().sort();
+}
+function firma(R){
+  if(E.modo==='crdt')return JSON.stringify([R.p,R.n,R.altas.map(a=>a.t).sort(),R.bajas.slice().sort()]);
+  return JSON.stringify([R.val,R.car.slice().sort()]);
+}
+function iguales(){const f=firma(E.r[0]);return E.r.every(R=>firma(R)===f);}
+function sincro(a,b){
+  const antes=firma(E.r[a]);mezcla(a,b);
+  const cambio=antes!==firma(E.r[a]);
+  E.nota=NOM[a]+' recibió el estado de '+NOM[b]+': '+(cambio?'su estado cambió.':'<b>no cambió nada</b>: mezclar lo que ya se tiene es inofensivo (idempotente).');
+}
+function azar(){
+  let s=semilla*2654435761>>>0;
+  const rnd=()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296;};
+  const sec=[];
+  for(let i=0;i<60&&!iguales();i++){
+    const a=Math.floor(rnd()*3);let b=Math.floor(rnd()*3);if(b===a)b=(b+1)%3;
+    mezcla(a,b);sec.push(NOM[a]+'←'+NOM[b]);
+  }
+  E.nota='Orden al azar (semilla '+semilla+'): '+sec.length+' mezclas, '+(sec.length?sec.join(', '):'ya estaban iguales')+'.';
+}
+function tarjeta(i){
+  const R=E.r[i],c=h('div','c12l1-c'+(iguales()?' igual':''));
+  c.appendChild(h('h4',null,'Réplica '+NOM[i]));
+  const v=valor(R);
+  c.appendChild(h('div','c12l1-m','puntos:2'));
+  c.appendChild(h('div','c12l1-g'+(v<0?' neg':''),String(v)));
+  if(E.modo==='crdt')c.appendChild(h('div','c12l1-m','P = ['+R.p.join(', ')+']  N = ['+R.n.join(', ')+']'));
+  else c.appendChild(h('div','c12l1-m','marca ('+R.sv.join(', ')+')'));
+  c.appendChild(h('div','c12l1-m','carrito:15'));
+  const ch=h('div','c12l1-chips'),car=carrito(R);
+  car.forEach(x=>ch.appendChild(h('span','c12l1-chip',x)));
+  if(!car.length)ch.appendChild(h('span','c12l1-vacio','(vacío)'));
+  c.appendChild(ch);
+  if(E.modo==='crdt'){
+    c.appendChild(h('div','c12l1-m','altas: '+(R.altas.map(a=>a.e+'{'+a.t+'}').join(', ')||'ninguna')));
+    c.appendChild(h('div','c12l1-m','bajas: '+(R.bajas.join(', ')||'ninguna')));
+  }else c.appendChild(h('div','c12l1-m','marca de la lista ('+R.sc.join(', ')+')'));
+  const o=h('div','c12l1-ops');
+  [['+50',50],['−300',-300]].forEach(x=>{const b=h('button',null,x[0]+' puntos');b.type='button';b.addEventListener('click',()=>{sumar(i,x[1]);E.nota=NOM[i]+' '+(x[1]>0?'suma ':'resta ')+Math.abs(x[1])+' puntos en su copia.';pinta();});o.appendChild(b);});
+  c.appendChild(o);
+  const o2=h('div','c12l1-ops');
+  const sel=h('select');sel.setAttribute('aria-label','Producto en '+NOM[i]);PROD.forEach(p=>sel.appendChild(h('option',null,p)));
+  const ba=h('button',null,'Agregar'),bq=h('button',null,'Quitar');ba.type='button';bq.type='button';
+  ba.addEventListener('click',()=>{agregar(i,sel.value);E.nota=NOM[i]+' agrega '+sel.value+' a su copia.';pinta();});
+  bq.addEventListener('click',()=>{quitar(i,sel.value);E.nota=NOM[i]+' quita '+sel.value+' de su copia.';pinta();});
+  o2.appendChild(sel);o2.appendChild(ba);o2.appendChild(bq);c.appendChild(o2);
+  return c;
+}
+function lectura(){
+  const eq=iguales();
+  const vals=E.r.map(valor);
+  let m=E.nota+'<br>';
+  if(eq){
+    m+='<b class="ok">Las tres réplicas son iguales.</b> puntos:2 = '+vals[0]+', carrito:15 = {'+carrito(E.r[0]).join(', ')+'}.';
+    if(E.modo==='crdt'){
+      if(vals[0]<0)m+=' <b class="warn">El saldo quedó negativo:</b> el CRDT convergió, pero ningún CRDT puede imponer «puntos ≥ 0» sin coordinarse.';
+    }else{
+      if(vals[0]!==E.ideal)m+=' <b class="warn">Se perdieron cambios:</b> sumando todas las operaciones el saldo debería ser '+E.ideal+' y quedó en '+vals[0]+'.';
+      m+=' El carrito es el de una sola réplica: los demás cambios se descartaron.';
+    }
+  }else{
+    m+='<b class="warn">Aún difieren.</b> puntos:2 = '+vals.map((v,i)=>NOM[i]+' '+v).join(' · ')+'. Sincroniza.';
+  }
+  if(E.modo==='crdt'&&!eq)m+=' Sumando todas las operaciones hechas, el saldo final será '+E.ideal+'.';
+  const o=$('#c12l1-out');o.textContent='';const sp=h('span');sp.innerHTML=m;o.appendChild(sp);
+}
+function pinta(){
+  const p=$('#c12l1-pan');p.textContent='';
+  for(let i=0;i<3;i++)p.appendChild(tarjeta(i));
+  $('#c12l1-sn').textContent=semilla;
+  lectura();
+}
+(function armaSync(){
+  const s=$('#c12l1-sync');
+  for(let a=0;a<3;a++)for(let b=0;b<3;b++){if(a===b)continue;
+    const x=h('button',null,NOM[a]+' ← '+NOM[b]);x.type='button';
+    x.addEventListener('click',()=>{sincro(a,b);pinta();});s.appendChild(x);}
+})();
+$('#c12l1-esc').addEventListener('click',()=>{
+  nuevo();
+  agregar(0,'Croissant');sumar(0,50);
+  quitar(1,'Capuchino');sumar(1,-300);
+  agregar(2,'Capuchino');sumar(2,-300);
+  E.nota='Sin conexión: n1 agregó un Croissant y sumó 50; n2 quitó el Capuchino y restó 300; n3 agregó un Capuchino y restó 300.';
+  pinta();
+});
+$('#c12l1-todo').addEventListener('click',()=>{
+  for(let ronda=0;ronda<2;ronda++)for(let a=0;a<3;a++)for(let b=0;b<3;b++)if(a!==b)mezcla(a,b);
+  E.nota='Todas recibieron el estado de todas, dos rondas.';pinta();
+});
+$('#c12l1-azar').addEventListener('click',()=>{azar();pinta();});
+$('#c12l1-sem').addEventListener('click',()=>{semilla++;pinta();});
+$('#c12l1-rs').addEventListener('click',nuevo);
+$('#c12l1-modo').addEventListener('change',nuevo);
+nuevo();
+})();
+</script>
+<script>
+(function(){
+const raiz=document.querySelector('[id="12-lab-2"]');
+const $=s=>raiz.querySelector(s);
+const BASE='Capuchino sin azúcar';
+const NOM=['n1','n2'],ROL=['teléfono','caja'];
+let E;
+function h(tag,cls,t){const e=document.createElement(tag);if(cls)e.className=cls;if(t!=null)e.textContent=t;return e;}
+function gt(a,b){return a[0]!==b[0]?a[0]>b[0]:a[1]>b[1];}
+function eq(a,b){return a[0]===b[0]&&a[1]===b[1];}
+function nuevaRga(){
+  const el=[];
+  for(let i=0;i<BASE.length;i++)el.push({id:[i+1,'n0'],ch:BASE[i],del:false,nv:false});
+  return {el:el,clk:BASE.length,txt:BASE};
+}
+function nuevo(){
+  const rga=$('#c12l2-modo').value==='rga';
+  E={rga:rga,r:[nuevaRga(),nuevaRga()],out:[[],[]],nota:'Las dos réplicas tienen «'+BASE+'». Edita en una, o carga un ejemplo.'};
+  pinta();
+}
+function visibles(R){return R.el.filter(x=>!x.del);}
+function texto(R){return E.rga?visibles(R).map(x=>x.ch).join(''):R.txt;}
+function indexDe(R,id){for(let i=0;i<R.el.length;i++)if(eq(R.el[i].id,id))return i;return -1;}
+function integra(R,op){
+  if(op.t==='ins'){
+    let i=op.ref?indexDe(R,op.ref)+1:0;
+    while(i<R.el.length&&gt(R.el[i].id,op.id))i++;
+    R.el.splice(i,0,{id:op.id,ch:op.ch,del:false,nv:true});
+    R.clk=Math.max(R.clk,op.id[0]);
+  }else{
+    const i=indexDe(R,op.id);if(i>=0)R.el[i].del=true;
+  }
+}
+function aplicaIdx(R,op){
+  if(op.t==='ins'){const p=Math.min(op.i,R.txt.length);R.txt=R.txt.slice(0,p)+op.ch+R.txt.slice(p);}
+  else if(op.i<R.txt.length)R.txt=R.txt.slice(0,op.i)+R.txt.slice(op.i+1);
+}
+function local(i,t,pos,s,k){
+  const R=E.r[i],ops=[];
+  if(E.rga){
+    if(t==='ins'){
+      const v=visibles(R);let ref=pos>0&&v[Math.min(pos,v.length)-1]?v[Math.min(pos,v.length)-1].id:null;
+      s.split('').forEach(ch=>{R.clk++;const op={t:'ins',id:[R.clk,NOM[i]],ch:ch,ref:ref};integra(R,op);ops.push(op);ref=op.id;});
+    }else{
+      const v=visibles(R);
+      for(let j=pos;j<Math.min(pos+k,v.length);j++){const op={t:'del',id:v[j].id};integra(R,op);ops.push(op);}
+    }
+  }else{
+    if(t==='ins')s.split('').forEach((ch,j)=>{const op={t:'ins',i:pos+j,ch:ch};aplicaIdx(R,op);ops.push(op);});
+    else for(let j=0;j<k;j++){const op={t:'del',i:pos};aplicaIdx(R,op);ops.push(op);}
+  }
+  E.out[i]=E.out[i].concat(ops);
+  if($('#c12l2-red').checked)vuelca();
+}
+function vuelca(){
+  for(let i=0;i<2;i++){
+    const j=1-i,ops=E.out[i];
+    ops.forEach(op=>{if(E.rga)integra(E.r[j],op);else aplicaIdx(E.r[j],op);});
+    E.out[i]=[];
+  }
+}
+function pendientes(){return E.out[0].length+E.out[1].length;}
+function tira(R){
+  const w=h('div','c12l2-tira'),f=h('div','c12l2-fila');
+  const mostrar=$('#c12l2-ids').checked;
+  if(E.rga){
+    let ix=0;
+    R.el.forEach(x=>{
+      if(x.del&&!mostrar)return;
+      const e=h('div','c12l2-el');
+      const c=h('div','c12l2-ch'+(x.del?' lap':(x.nv?' nv':'')),x.ch===' '?'␣':x.ch);
+      e.appendChild(c);
+      e.appendChild(h('div','c12l2-ix',x.del?'':String(ix)));
+      if(!x.del)ix++;
+      if(mostrar)e.appendChild(h('div','c12l2-id',x.id[0]+'·'+x.id[1]));
+      f.appendChild(e);
+    });
+  }else{
+    R.txt.split('').forEach((ch,ix)=>{const e=h('div','c12l2-el');e.appendChild(h('div','c12l2-ch',ch===' '?'␣':ch));e.appendChild(h('div','c12l2-ix',String(ix)));f.appendChild(e);});
+  }
+  w.appendChild(f);return w;
+}
+function tarjeta(i){
+  const R=E.r[i],ts=E.r.map(texto);
+  const c=h('div','c12l2-c'+(pendientes()===0?(ts[0]===ts[1]?' igual':' dif'):''));
+  c.appendChild(h('h4',null,'Réplica '+NOM[i]+' · '+ROL[i]));
+  c.appendChild(h('div','c12l2-txt','«'+texto(R)+'»'));
+  c.appendChild(tira(R));
+  if(E.rga){const tot=R.el.length,vis=visibles(R).length;c.appendChild(h('div','c12l2-m',tot+' elementos guardados, '+vis+' visibles, '+(tot-vis)+' lápidas'));}
+  const o=h('div','c12l2-ops');
+  o.appendChild(document.createTextNode('Insertar '));
+  const ti=h('input');ti.type='text';ti.value=i?' doble':' grande';ti.setAttribute('aria-label','Texto a insertar en '+NOM[i]);
+  o.appendChild(ti);o.appendChild(document.createTextNode(' en '));
+  const pi=h('input');pi.type='number';pi.min='0';pi.max='60';pi.value='9';pi.setAttribute('aria-label','Posición donde insertar en '+NOM[i]);o.appendChild(pi);
+  const bi=h('button',null,'Insertar');bi.type='button';
+  bi.addEventListener('click',()=>{if(!ti.value)return;local(i,'ins',Math.max(0,+pi.value||0),ti.value,0);E.nota=NOM[i]+' inserta «'+ti.value+'» en la posición '+(+pi.value||0)+'.';pinta();});
+  o.appendChild(bi);
+  const o2=h('div','c12l2-ops');
+  o2.appendChild(document.createTextNode('Borrar '));
+  const kd=h('input');kd.type='number';kd.min='1';kd.max='40';kd.value='4';kd.setAttribute('aria-label','Cuántas letras borrar en '+NOM[i]);o2.appendChild(kd);
+  o2.appendChild(document.createTextNode(' letras desde '));
+  const pd=h('input');pd.type='number';pd.min='0';pd.max='60';pd.value='10';pd.setAttribute('aria-label','Posición desde donde borrar en '+NOM[i]);o2.appendChild(pd);
+  const bd=h('button',null,'Borrar');bd.type='button';
+  bd.addEventListener('click',()=>{local(i,'del',Math.max(0,+pd.value||0),'',Math.max(1,+kd.value||1));E.nota=NOM[i]+' borra '+(+kd.value||1)+' letras desde la posición '+(+pd.value||0)+'.';pinta();});
+  o2.appendChild(bd);
+  c.appendChild(o);c.appendChild(o2);
+  if(E.out[i].length)c.appendChild(h('div','c12l2-m',E.out[i].length+' ediciones de esta réplica esperan red'));
+  return c;
+}
+function lectura(){
+  const t=E.r.map(texto),p=pendientes();
+  let m=E.nota+'<br>';
+  if(p){m+='<b class="warn">Hay '+p+' ediciones sin enviar.</b> Cada réplica ve solo lo suyo: «'+t[0]+'» y «'+t[1]+'». Pulsa «Reconectar y mezclar».';}
+  else if(t[0]===t[1]){
+    m+='<b class="ok">Las dos réplicas son iguales:</b> «'+t[0]+'».';
+    if(E.rga)m+=' Ninguna edición se perdió: cada letra nueva conservó su lugar respecto de las letras que tenía alrededor.';
+  }else{
+    m+='<b class="warn">Las réplicas divergieron.</b> El teléfono tiene «'+t[0]+'» y la caja, «'+t[1]+'». Cada una aplicó la posición numérica de la otra sobre un texto que ya había cambiado, y nada las junta de nuevo.';
+  }
+  const o=$('#c12l2-out');o.textContent='';const sp=h('span');sp.innerHTML=m;o.appendChild(sp);
+}
+function pinta(){
+  const p=$('#c12l2-pan');p.textContent='';
+  for(let i=0;i<2;i++)p.appendChild(tarjeta(i));
+  lectura();
+}
+function marca(){E.r.forEach(R=>{if(R.el)R.el.forEach(x=>x.nv=false);});}
+$('#c12l2-e1').addEventListener('click',()=>{
+  nuevo();$('#c12l2-red').checked=false;
+  local(0,'ins',9,' grande',0);local(1,'ins',9,' doble',0);
+  E.nota='Sin red: el teléfono insertó « grande» y la caja « doble», las dos justo después de «Capuchino».';pinta();
+});
+$('#c12l2-e2').addEventListener('click',()=>{
+  nuevo();$('#c12l2-red').checked=false;
+  local(0,'ins',0,'Doble ',0);local(1,'del',10,'',4);
+  E.nota='Sin red: el teléfono insertó «Doble » al principio y la caja borró «sin » (4 letras desde la posición 10).';pinta();
+});
+$('#c12l2-sync').addEventListener('click',()=>{marca();vuelca();E.nota='Reconectados: cada réplica recibió las ediciones de la otra, en el orden en que se hicieron.';pinta();});
+$('#c12l2-red').addEventListener('change',()=>{if($('#c12l2-red').checked){marca();vuelca();E.nota='Con red: las ediciones viajan al instante.';}pinta();});
+$('#c12l2-ids').addEventListener('change',pinta);
+$('#c12l2-rs').addEventListener('click',()=>{$('#c12l2-red').checked=false;nuevo();});
+$('#c12l2-modo').addEventListener('change',()=>{$('#c12l2-red').checked=false;nuevo();});
+nuevo();
+})();
+</script>
+</body>
+</html>
