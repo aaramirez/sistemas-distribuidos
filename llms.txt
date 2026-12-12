@@ -1,0 +1,37 @@
+# Sistemas distribuidos
+
+> Muchas máquinas que se comportan como una sola: fallas, relojes de Lamport y vectoriales, replicación, consistencia, CAP, consenso con Paxos y Raft, transacciones distribuidas y CRDT, con un almacén clave-valor replicado que se ve funcionar.
+
+Curso visual e interactivo de Alexander A. Ramírez M., con licencia CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/deed.es). Sitio: https://aaramirez.github.io/sistemas-distribuidos/
+
+Cada página tiene su versión en Markdown (el mismo nombre con .md). El curso entero en un solo archivo: https://aaramirez.github.io/sistemas-distribuidos/curso-completo.md
+
+## Tabla de contenido
+
+- [Tabla de contenido](https://aaramirez.github.io/sistemas-distribuidos/temario.md)
+
+## Parte 1 · Por qué es difícil
+
+- [01. Qué es un sistema distribuido](https://aaramirez.github.io/sistemas-distribuidos/01-que-es-un-sistema-distribuido.md)
+- [02. Modelos y fallas](https://aaramirez.github.io/sistemas-distribuidos/02-modelos-de-sistema-y-fallas.md)
+- [03. Tiempo y relojes](https://aaramirez.github.io/sistemas-distribuidos/03-tiempo-y-relojes.md)
+- [04. Difusión y estado global](https://aaramirez.github.io/sistemas-distribuidos/04-difusion-y-estado-global.md)
+
+## Parte 2 · Copiar y repartir
+
+- [05. Replicación](https://aaramirez.github.io/sistemas-distribuidos/05-replicacion.md)
+- [06. Particionado](https://aaramirez.github.io/sistemas-distribuidos/06-particionado.md)
+- [07. Consistencia y CAP](https://aaramirez.github.io/sistemas-distribuidos/07-modelos-de-consistencia.md)
+
+## Parte 3 · Ponerse de acuerdo
+
+- [08. Consenso y Paxos](https://aaramirez.github.io/sistemas-distribuidos/08-consenso-y-paxos.md)
+- [09. Raft](https://aaramirez.github.io/sistemas-distribuidos/09-raft.md)
+- [10. Tolerancia bizantina](https://aaramirez.github.io/sistemas-distribuidos/10-tolerancia-bizantina.md)
+- [11. Transacciones distribuidas](https://aaramirez.github.io/sistemas-distribuidos/11-transacciones-distribuidas.md)
+- [12. CRDT](https://aaramirez.github.io/sistemas-distribuidos/12-crdt.md)
+
+## Parte 4 · Sistemas reales y producción
+
+- [13. Sistemas reales](https://aaramirez.github.io/sistemas-distribuidos/13-sistemas-reales.md)
+- [14. Prompts de producción](https://aaramirez.github.io/sistemas-distribuidos/14-prompts-distribuidos-produccion.md)
