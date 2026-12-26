@@ -106,7 +106,7 @@ Sea $E_k$ la ejecución en la que A propone atacar y llegan exactamente los mens
 
 Para $j = k$, es la validez. Paso de $j$ a $j-1$: sea $m$ el último mensaje entregado de $E_j$, enviado por $X$ a $Y$. Sea $E_{j-1}$ la ejecución igual a $E_j$ salvo que $m$ se pierde (y también lo que $Y$ envíe después, que de todos modos no llega). Todo lo que $X$ observa es lo mismo en $E_{j-1}$ y en $E_j$, porque $X$ nunca se entera de si $m$ llegó. Como el protocolo es determinista, $X$ decide en $E_{j-1}$ lo mismo que en $E_j$: atacar. Por acuerdo, $Y$ también ataca en $E_{j-1}$.
 
-En $E_0$ no se entrega ningún mensaje y A propuso atacar, y ambos atacan. Sea $F$ la ejecución sin mensajes en la que A **no** propone atacar. B no ve diferencia entre $E_0$ y $F$: arranca igual y no recibe nada. Así que B ataca en $F$, y eso viola la validez, que exige que nadie ataque cuando A no lo propone. Contradicción. ∎
+En $E_0$ no se entrega ningún mensaje y A propuso atacar, y ambos atacan. Sea $F$ la ejecución sin mensajes en la que A **no** propone atacar. B no ve diferencia entre $E_0$ y $F$: arranca igual y no recibe nada. Así que B ataca en $F$, y eso viola la validez, que exige que nadie ataque cuando A no lo propone. Contradicción.
 
 ∎
 
@@ -182,7 +182,7 @@ Dos hechos hacen útil la clasificación. Primero, una transformación sencilla 
 
 **Demostración · [Teorema 2.10](https://aaramirez.github.io/sistemas-distribuidos/02-modelos-de-sistema-y-fallas.html#c2-latidos).** **Completitud.** Si $q$ cae, deja de enviar latidos. El plazo $T$ solo se duplica cuando llega un latido de un nodo sospechado, así que tras la caída deja de crecer y tiene un valor finito. Pasado ese plazo desde el último latido de $q$, todo nodo correcto sospecha de $q$, y como ya no llegan más latidos, la sospecha nunca se retira.
 
-**Exactitud eventual.** Sea $\Delta$ la cota de retardo que rige tras el GST. Después del GST, entre dos latidos consecutivos de un nodo correcto $q$ pasan, a lo sumo, $\tau + \Delta$ unidades de tiempo (el periodo más el retardo). Cada falsa alarma duplica el plazo, así que tras a lo sumo $\lceil \log_2((\tau+\Delta)/T_0) \rceil$ duplicaciones el plazo supera $\tau + \Delta$, y desde ese instante ningún nodo correcto es sospechado. El detector **no necesita conocer $\Delta$**: lo aprende. ∎
+**Exactitud eventual.** Sea $\Delta$ la cota de retardo que rige tras el GST. Después del GST, entre dos latidos consecutivos de un nodo correcto $q$ pasan, a lo sumo, $\tau + \Delta$ unidades de tiempo (el periodo más el retardo). Cada falsa alarma duplica el plazo, así que tras a lo sumo $\lceil \log_2((\tau+\Delta)/T_0) \rceil$ duplicaciones el plazo supera $\tau + \Delta$, y desde ese instante ningún nodo correcto es sospechado. El detector **no necesita conocer $\Delta$**: lo aprende.
 
 ∎
 
@@ -289,7 +289,7 @@ Sea $i$ la valencia de $e(C)$. Siguiendo un camino dentro de $\mathcal{C}$ desde
 
 *Caso $p' = p$.* Como el protocolo tolera la caída de $p$, hay una secuencia $\sigma$ desde $X$ en la que $p$ no da pasos y alguien decide, digamos $v$; sea $A = \sigma(X)$. Como $\sigma$ no involucra a $p$, conmuta con $e$ y con $e'$: $e(A) = \sigma(e(X))$ y $e(e'(A)) = \sigma(e(Y))$. Ambas se alcanzan desde $A$, donde ya hay una decisión $v$ que no cambia. Pero $e(A)$ es alcanzable desde la $i$-valente $e(X)$ y $e(e'(A))$ desde la $(1-i)$-valente $e(Y)$, así que $v = i$ y $v = 1-i$. Contradicción.
 
-**El teorema.** Se parte de una configuración inicial bivalente (Lema 2). Se lleva una cola con los procesos por turnos y los mensajes pendientes por antigüedad. En cada etapa, el proceso al frente de la cola recibe el mensaje más antiguo que le corresponde (o «nada»); ese paso es $e$, y por el Lema 3 hay una secuencia de pasos que **termina aplicando $e$** y deja al sistema en otra configuración bivalente. Repetida sin fin, la ejecución resultante es admisible (todos los procesos dan pasos infinitos y todo mensaje acaba entregándose; nadie cayó) y **todas sus configuraciones son bivalentes**: nadie llega a decidir. Eso viola la terminación. ∎
+**El teorema.** Se parte de una configuración inicial bivalente (Lema 2). Se lleva una cola con los procesos por turnos y los mensajes pendientes por antigüedad. En cada etapa, el proceso al frente de la cola recibe el mensaje más antiguo que le corresponde (o «nada»); ese paso es $e$, y por el Lema 3 hay una secuencia de pasos que **termina aplicando $e$** y deja al sistema en otra configuración bivalente. Repetida sin fin, la ejecución resultante es admisible (todos los procesos dan pasos infinitos y todo mensaje acaba entregándose; nadie cayó) y **todas sus configuraciones son bivalentes**: nadie llega a decidir. Eso viola la terminación.
 
 ∎
 

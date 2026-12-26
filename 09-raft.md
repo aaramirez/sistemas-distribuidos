@@ -336,7 +336,7 @@ Con las dos reglas, la completitud se puede demostrar.
 4. $V$ aún tenía $e$ al votar: los líderes de los términos entre $T$ y $U$ la contienen (por la minimalidad de $U$), ellos nunca borran, y un seguidor solo borra entradas que contradicen a su líder.
 5. $V$ votó por $L_U$, así que el log de $L_U$ es al menos tan actual como el de $V$. Si las últimas entradas de ambos tienen el mismo término, el log de $L_U$ es al menos tan largo y, por la coincidencia de logs, contiene todo lo que tiene $V$, incluida $e$: contradicción. Si no, la última entrada de $L_U$ tiene un término mayor, y es mayor que $T$ porque el último término de $V$ es al menos $T$. La creó un líder anterior a $U$, cuyo log contenía $e$ por la minimalidad de $U$; por la coincidencia de logs, el log de $L_U$ también contiene $e$: contradicción.
 
-No puede existir tal $U$. $\blacksquare$
+No puede existir tal $U$.
 
 ∎
 

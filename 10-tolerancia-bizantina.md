@@ -41,7 +41,7 @@ El resultado central del artículo es una cota exacta: con mensajes orales, el p
 2. **Escenario B:** $C$ es traidor y manda «atacar» a $T_1$ y «retirarse» a $T_2$. $T_2$ es leal y repite honestamente a $T_1$ que $C$ le ordenó «retirarse».
 3. En los dos escenarios, $T_1$ recibe lo mismo: «atacar» de $C$ y «$C$ me dijo retirarse» de $T_2$. No tiene forma de distinguirlos, así que decide lo mismo en ambos: atacar.
 4. **Escenario A′** (A con las órdenes cambiadas): $C$ es leal y manda «retirarse» a los dos; $T_1$ es traidor y le dice a $T_2$ que $C$ le ordenó «atacar». Por IC2, $T_2$ debe retirarse. En B, $T_2$ recibe «retirarse» de $C$ y «$C$ me dijo atacar» de $T_1$: lo mismo que en A′, así que también se retira.
-5. Entonces en B los dos tenientes leales deciden cosas distintas, y viola IC1. Contradicción. $\blacksquare$
+5. Entonces en B los dos tenientes leales deciden cosas distintas, y viola IC1. Contradicción.
 
 ∎
 

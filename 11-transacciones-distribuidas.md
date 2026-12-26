@@ -55,7 +55,7 @@ Primero, la seguridad (*safety*: nunca pasa algo malo, aquí que dos participant
 
 **Teorema 11.2** (2PC es seguro). En 2PC, aunque se caigan el coordinador y los participantes y se reinicien leyendo sus registros, dos participantes nunca deciden distinto, y nadie confirma si algún participante votó «no».
 
-**Demostración · [Teorema 11.2](https://aaramirez.github.io/sistemas-distribuidos/11-transacciones-distribuidas.html#c11-2pc-seguro).** El coordinador anota una sola decisión en su registro, antes de enviarla, y esa anotación no cambia. Cada participante decide únicamente lo que el coordinador anotó, ya sea porque se lo envió o porque lo consulta al reiniciarse. Como todos obedecen la misma anotación, no pueden decidir distinto: acuerdo. Para la validez, el coordinador solo anota `COMMIT` después de recibir un «sí» de cada participante; un participante que votó «no» ya abortó por su cuenta, y el coordinador, que no recibió su «sí», no puede anotar `COMMIT`. $\blacksquare$
+**Demostración · [Teorema 11.2](https://aaramirez.github.io/sistemas-distribuidos/11-transacciones-distribuidas.html#c11-2pc-seguro).** El coordinador anota una sola decisión en su registro, antes de enviarla, y esa anotación no cambia. Cada participante decide únicamente lo que el coordinador anotó, ya sea porque se lo envió o porque lo consulta al reiniciarse. Como todos obedecen la misma anotación, no pueden decidir distinto: acuerdo. Para la validez, el coordinador solo anota `COMMIT` después de recibir un «sí» de cada participante; un participante que votó «no» ya abortó por su cuenta, y el coordinador, que no recibió su «sí», no puede anotar `COMMIT`.
 
 ∎
 
@@ -63,7 +63,7 @@ Y ahora, la vivacidad (*liveness*: algo bueno termina por pasar, aquí que todos
 
 **Teorema 11.3** (2PC puede bloquearse). Si el coordinador se cae tras los votos y un participante preparado no puede comunicarse con ningún participante que conozca la decisión, ese participante **no puede decidir** sin arriesgar el acuerdo.
 
-**Demostración · [Teorema 11.3](https://aaramirez.github.io/sistemas-distribuidos/11-transacciones-distribuidas.html#c11-2pc-bloqueo).** Sea A un participante preparado, con la historia local «voté sí; no he recibido nada». Considera dos ejecuciones. En la primera, B también votó «sí», el coordinador anotó `COMMIT`, avisó a B, B confirmó y luego todos menos A se cayeron. En la segunda, B votó «no» y abortó, y el coordinador se cayó antes de avisar a A. Desde A, las dos ejecuciones son indistinguibles: su historia local es idéntica. Pero la decisión correcta es confirmar en la primera y abortar en la segunda. Si A confirma, rompe el acuerdo en la segunda; si aborta, lo rompe en la primera. Solo le queda esperar. $\blacksquare$
+**Demostración · [Teorema 11.3](https://aaramirez.github.io/sistemas-distribuidos/11-transacciones-distribuidas.html#c11-2pc-bloqueo).** Sea A un participante preparado, con la historia local «voté sí; no he recibido nada». Considera dos ejecuciones. En la primera, B también votó «sí», el coordinador anotó `COMMIT`, avisó a B, B confirmó y luego todos menos A se cayeron. En la segunda, B votó «no» y abortó, y el coordinador se cayó antes de avisar a A. Desde A, las dos ejecuciones son indistinguibles: su historia local es idéntica. Pero la decisión correcta es confirmar en la primera y abortar en la segunda. Si A confirma, rompe el acuerdo en la segunda; si aborta, lo rompe en la primera. Solo le queda esperar.
 
 ∎
 
@@ -358,7 +358,7 @@ Con eso, Spanner aplica dos reglas al coordinador de cada transacción:
 
 **Teorema 11.5** (las dos reglas dan consistencia externa). Si una transacción $T_1$ confirma, en tiempo absoluto, antes de que empiece $T_2$, entonces $s_1 < s_2$.
 
-**Demostración · [Teorema 11.5](https://aaramirez.github.io/sistemas-distribuidos/11-transacciones-distribuidas.html#c11-externa-spanner).** Sea $t_{abs}(e)$ el tiempo absoluto de un evento. Por la espera de confirmación, $T_1$ no se hace visible antes de que $s_1$ esté en el pasado: $s_1 < t_{abs}(e_1^{confirma})$. Por hipótesis, $T_1$ confirma antes de que empiece $T_2$: $t_{abs}(e_1^{confirma}) < t_{abs}(e_2^{inicio})$. La petición de confirmar de $T_2$ llega al coordinador después de su inicio: $t_{abs}(e_2^{inicio}) \le t_{abs}(e_2^{coordinador})$. Y por la regla de inicio, $s_2$ es al menos el límite superior de un intervalo que contiene $t_{abs}(e_2^{coordinador})$, luego $t_{abs}(e_2^{coordinador}) \le s_2$. Encadenando las cuatro desigualdades, $s_1 < s_2$. $\blacksquare$
+**Demostración · [Teorema 11.5](https://aaramirez.github.io/sistemas-distribuidos/11-transacciones-distribuidas.html#c11-externa-spanner).** Sea $t_{abs}(e)$ el tiempo absoluto de un evento. Por la espera de confirmación, $T_1$ no se hace visible antes de que $s_1$ esté en el pasado: $s_1 < t_{abs}(e_1^{confirma})$. Por hipótesis, $T_1$ confirma antes de que empiece $T_2$: $t_{abs}(e_1^{confirma}) < t_{abs}(e_2^{inicio})$. La petición de confirmar de $T_2$ llega al coordinador después de su inicio: $t_{abs}(e_2^{inicio}) \le t_{abs}(e_2^{coordinador})$. Y por la regla de inicio, $s_2$ es al menos el límite superior de un intervalo que contiene $t_{abs}(e_2^{coordinador})$, luego $t_{abs}(e_2^{coordinador}) \le s_2$. Encadenando las cuatro desigualdades, $s_1 < s_2$.
 
 ∎
 

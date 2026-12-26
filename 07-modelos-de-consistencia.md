@@ -297,7 +297,7 @@ En una conferencia de 2000, Eric Brewer planteó que un servicio web con datos r
 
 Un cliente envía a un nodo de $G_1$ la escritura $x \leftarrow v_1$, con $v_1 \ne v_0$. Por disponibilidad, ese nodo debe responder; como ningún mensaje sale de $G_1$ hacia $G_2$, la respuesta llega sin que $G_2$ sepa nada. Después de que esa escritura terminó, otro cliente envía a un nodo de $G_2$ la lectura de $x$. Por disponibilidad, ese nodo debe responder; como no recibió ningún mensaje de $G_1$, la ejecución, vista desde $G_2$, es idéntica a una en que la escritura nunca ocurrió, así que solo puede responder $v_0$ (o un valor que no sea $v_1$).
 
-Pero la lectura empezó después de que la escritura terminó. Por la condición 2 de la linealizabilidad, la lectura debe ir después de la escritura en el orden, y por la condición 1 debe devolver $v_1$. Contradicción: el servicio no es consistente. $\blacksquare$
+Pero la lectura empezó después de que la escritura terminó. Por la condición 2 de la linealizabilidad, la lectura debe ir después de la escritura en el orden, y por la condición 1 debe devolver $v_1$. Contradicción: el servicio no es consistente.
 
 ∎
 

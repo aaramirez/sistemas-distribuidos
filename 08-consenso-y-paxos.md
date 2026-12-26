@@ -49,7 +49,7 @@ Un **quórum** (*quorum*) es un subconjunto de nodos cuya respuesta basta para a
 
 **Demostración · [Teorema 8.2](https://aaramirez.github.io/sistemas-distribuidos/08-consenso-y-paxos.html#c8-mayorias).** Suficiencia: con $n = 2f + 1$ y a lo sumo $f$ caídas, siempre responden $n - f = f + 1$ nodos, que es una mayoría, así que un algoritmo puede esperar a una mayoría sin bloquearse; y dos mayorías se cruzan, porque $2(f+1) > 2f + 1$.
 
-Necesidad: sea $n \le 2f$. Dividamos los nodos en dos grupos $A$ y $B$, cada uno con a lo sumo $f$ nodos. Todos los de $A$ proponen 0 y todos los de $B$ proponen 1. En una primera ejecución, los de $B$ se caen al empezar: como se toleran $f$ caídas, los de $A$ deben decidir, y deciden 0, porque no pueden distinguir esta ejecución de una en que todos proponen 0, y allí la validez exige decidir 0. En una segunda, se caen los de $A$ y los de $B$ deciden 1, por lo mismo: no la distinguen de una en que todos proponen 1. En una tercera nadie se cae, pero todos los mensajes entre $A$ y $B$ se retrasan hasta que los dos grupos hayan decidido. Para $A$, esta ejecución es indistinguible de la primera, así que decide 0; para $B$, de la segunda, así que decide 1. Se viola el acuerdo. Por lo tanto, con $n \le 2f$ no existe tal algoritmo. $\blacksquare$
+Necesidad: sea $n \le 2f$. Dividamos los nodos en dos grupos $A$ y $B$, cada uno con a lo sumo $f$ nodos. Todos los de $A$ proponen 0 y todos los de $B$ proponen 1. En una primera ejecución, los de $B$ se caen al empezar: como se toleran $f$ caídas, los de $A$ deben decidir, y deciden 0, porque no pueden distinguir esta ejecución de una en que todos proponen 0, y allí la validez exige decidir 0. En una segunda, se caen los de $A$ y los de $B$ deciden 1, por lo mismo: no la distinguen de una en que todos proponen 1. En una tercera nadie se cae, pero todos los mensajes entre $A$ y $B$ se retrasan hasta que los dos grupos hayan decidido. Para $A$, esta ejecución es indistinguible de la primera, así que decide 0; para $B$, de la segunda, así que decide 1. Se viola el acuerdo. Por lo tanto, con $n \le 2f$ no existe tal algoritmo.
 
 ∎
 
@@ -227,7 +227,7 @@ El aceptador $a$ aceptó $(n, v)$ **antes** de prometer $n'$: si hubiera prometi
 
 El proponente toma el valor del par de mayor número entre las promesas de $R$. Ese número es al menos $m \ge n$ y, por la misma razón, menor que $n'$, de modo que por la hipótesis de inducción su valor es $v$. Entonces $v' = v$.
 
-Para la consecuencia: si dos propuestas $(n_1, v_1)$ y $(n_2, v_2)$ fueran elegidas con $n_1 \le n_2$, la propuesta $(n_2, v_2)$ se envió, así que $v_2 = v_1$: si $n_2 > n_1$ por lo anterior, y si $n_2 = n_1$ porque un número tiene un solo valor. $\blacksquare$
+Para la consecuencia: si dos propuestas $(n_1, v_1)$ y $(n_2, v_2)$ fueran elegidas con $n_1 \le n_2$, la propuesta $(n_2, v_2)$ se envió, así que $v_2 = v_1$: si $n_2 > n_1$ por lo anterior, y si $n_2 = n_1$ porque un número tiene un solo valor.
 
 ∎
 

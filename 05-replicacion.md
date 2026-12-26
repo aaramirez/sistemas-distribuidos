@@ -105,7 +105,7 @@ El tercer diseño elimina al líder. Es el de **Dynamo**, el almacén de Amazon 
 **Demostración · [Teorema 5.2](https://aaramirez.github.io/sistemas-distribuidos/05-replicacion.html#c5-interseccion).** Sean $Q_w$ el conjunto de escritura, con $|Q_w| = W$, y $Q_r$ el de lectura, con $|Q_r| = R$. Los dos son subconjuntos de las $N$ réplicas, así que $|Q_w \cup Q_r| \le N$. Por inclusión y exclusión,
 
 $$
-|Q_w \cap Q_r| = |Q_w| + |Q_r| - |Q_w \cup Q_r| \ge W + R - N \ge 1. \qquad \blacksquare
+|Q_w \cap Q_r| = |Q_w| + |Q_r| - |Q_w \cup Q_r| \ge W + R - N \ge 1.
 $$
 
 ∎
